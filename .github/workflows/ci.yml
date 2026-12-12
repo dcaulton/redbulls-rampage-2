@@ -1,0 +1,92 @@
+name: CI
+
+# 08_AGENT_WORKFLOW.md:204 "CI runs all gates." The five gate scripts have
+# existed since ARCH-001; this file is what makes them run on a PR rather than
+# only on one laptop.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 08_AGENT_WORKFLOW.md:453 permits a gate to skip only when it reports why.
+  # Skipping is allowed on PRs; flip to "1" on release tags so a silent skip
+  # becomes a red build. tools/ci/skip-gate.mjs and docker-build.sh honour it.
+  RBR2_NO_SKIPS: "0"
+
+jobs:
+  gates:
+    name: Lint / typecheck / tests / build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version comes from the root package.json "packageManager" field.
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint (eslint + import-boundary rules)
+        run: pnpm lint
+
+      - name: Typecheck (strict, every workspace + root test config)
+        run: pnpm typecheck
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Integration tests
+        run: pnpm test:integration
+
+      - name: Content validation (skips loudly until CONTENT-001)
+        run: pnpm content:validate
+
+      - name: Asset manifest validation (skips loudly until ART-001)
+        run: pnpm assets:validate
+
+      - name: Build
+        run: pnpm build
+
+      - name: Container build (skips loudly until DEPLOY-001 lands deploy/)
+        run: pnpm docker:build
+
+      - name: Browser smoke (skips loudly until SMOKE-001)
+        run: pnpm test:e2e
+
+      - name: Summarise skipped gates
+        if: always()
+        run: |
+          if [[ -f artifacts/gate-skips.json ]]; then
+            {
+              echo "## Gates that SKIPPED (not passes)"
+              jq -r '.skips[] | "- `\(.gate)` — owner: \(.owner) — \(.reason)"' \
+                artifacts/gate-skips.json
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No gates skipped on this run." | tee "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload gate skip records
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gate-skips
+          path: artifacts/gate-skips.json
+          if-no-files-found: ignore
+          retention-days: 14
