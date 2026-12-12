@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Redbulls Rampage 2 — internal build</title>
+    <!--
+      Internal codename only. "Redbulls Rampage 2" must never appear in a public
+      build (docs/context/00_PROJECT_BRIEF.md IP note).
+    -->
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app-root" class="app-root">
+      <canvas id="game-canvas" class="game-canvas" aria-label="Game viewport"></canvas>
+      <div id="ui-root" class="ui-root" aria-live="polite"></div>
+      <div id="debug-root" class="debug-root" hidden></div>
+      <p id="stub-notice" class="stub-notice" hidden></p>
+      <div id="boot-screen" class="boot-screen">
+        <p class="boot-title">Redbulls Rampage 2</p>
+        <p id="boot-status" class="boot-status">Booting…</p>
+      </div>
+      <div id="error-screen" class="error-screen" hidden>
+        <h1>Cannot start</h1>
+        <p id="error-detail"></p>
+        <ul id="error-diags"></ul>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

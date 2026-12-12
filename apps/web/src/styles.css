@@ -1,0 +1,109 @@
+:root {
+  --bg: #14100c;
+  --fg: #f4eee3;
+  --accent: #ffd23f;
+  --danger: #e23636;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font-family: system-ui, sans-serif;
+  overflow: hidden;
+}
+
+.app-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.game-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/*
+ * UI overlay must stay pointer-transparent by default; individual widgets opt in.
+ * Canon: 07 "UI overlay must stay transparent to pointer events unless a menu
+ * is active."
+ */
+.ui-root {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.debug-root {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  font: 11px/1.4 ui-monospace, monospace;
+  color: var(--accent);
+  background: rgb(0 0 0 / 55%);
+  padding: 6px 8px;
+  border-radius: 4px;
+  white-space: pre;
+  pointer-events: none;
+}
+
+/*
+ * Placeholder-renderer label (ARCH-001). apps/web reveals it only while the
+ * active renderer draws nothing, so an empty canvas reads as "nothing to draw
+ * yet" rather than "the build is broken". Pointer-transparent like the HUD.
+ */
+.stub-notice {
+  position: absolute;
+  bottom: 8px;
+  left: 8px;
+  max-width: min(46ch, calc(100% - 16px));
+  margin: 0;
+  font: 11px/1.4 ui-monospace, monospace;
+  color: var(--fg);
+  background: rgb(0 0 0 / 55%);
+  padding: 6px 8px;
+  border-radius: 4px;
+  border-left: 3px solid var(--accent);
+  pointer-events: none;
+}
+
+.boot-screen,
+.error-screen {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 0.5rem;
+  text-align: center;
+  background: var(--bg);
+}
+
+.boot-title {
+  font-size: 1.5rem;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+}
+
+.error-screen h1 {
+  color: var(--danger);
+}
+
+.error-screen ul {
+  font: 12px/1.6 ui-monospace, monospace;
+  color: #b9b0a2;
+  list-style: none;
+  padding: 0;
+}
+
+[hidden] {
+  display: none !important;
+}

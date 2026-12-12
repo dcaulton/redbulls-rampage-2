@@ -1,0 +1,9 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+  - "tools/*"
+
+# pnpm blocks dependency postinstall scripts by default; esbuild needs its
+# native-binary step for vite/vitest to run.
+allowBuilds:
+  esbuild: true

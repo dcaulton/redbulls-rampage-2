@@ -1,0 +1,19 @@
+{
+  "name": "@rbr2/content",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "JSON content, schemas, validators. Content is data, not code.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@rbr2/shared": "workspace:*"
+  }
+}

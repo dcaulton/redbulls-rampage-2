@@ -1,0 +1,118 @@
+/**
+ * Physics adapter contract.
+ *
+ * Verbatim shape from 07_TECH_ARCHITECTURE.md "Physics abstraction — IPhysics".
+ * Rapier is the only implementation and it lives in packages/physics-rapier.
+ */
+
+import type { EntityId } from "./ids";
+import type { AABB, Quaternion, Transform, Vector3 } from "./geometry";
+
+export interface PhysicsOptions {
+  readonly gravity: Vector3;
+  /** Fixed step the adapter is expected to be driven at. Canon: 60 Hz, 30 Hz fallback. */
+  readonly fixedStepHz: number;
+  /** Force the WASM entrypoint/URL. Used to decide bundled vs static asset. */
+  readonly wasmSource?: "bundled" | "static";
+}
+
+export interface CharacterDesc {
+  readonly halfHeight: number;
+  readonly radius: number;
+  readonly mass: number;
+  readonly standingUp: boolean;
+}
+
+export type ColliderShape =
+  | { readonly kind: "cuboid"; readonly halfExtents: Vector3 }
+  | { readonly kind: "ball"; readonly radius: number }
+  | { readonly kind: "capsule"; readonly halfHeight: number; readonly radius: number };
+
+export type BodyKind = "dynamic" | "fixed" | "kinematicPosition" | "kinematicVelocity";
+
+export interface RigidBodyDesc {
+  readonly kind: BodyKind;
+  readonly transform: Transform;
+  readonly collider: ColliderShape;
+  readonly restitution?: number;
+  readonly friction?: number;
+  readonly semanticTag?: string;
+}
+
+/** Movement intent, not force. Arcade movement is intent-driven by design. */
+export interface MovementIntent {
+  /** Normalised wish direction in world space, length <= 1. */
+  readonly wishDirection: Vector3;
+  readonly desiredSpeedMps: number;
+  readonly jump: boolean;
+  readonly vault: boolean;
+  readonly airControl: number;
+}
+
+export interface RayHit {
+  readonly entityId: EntityId;
+  readonly point: Vector3;
+  readonly normal: Vector3;
+  readonly distance: number;
+}
+
+export interface QueryFilter {
+  readonly excludeEntityIds?: readonly EntityId[];
+  readonly onlySemanticTags?: readonly string[];
+}
+
+export interface QueryResult {
+  readonly entityId: EntityId;
+  readonly distance: number;
+}
+
+export interface CollisionEvent {
+  readonly entityIdA: EntityId;
+  readonly entityIdB: EntityId;
+  readonly started: boolean;
+}
+
+export interface TriggerEvent {
+  readonly triggerId: EntityId;
+  readonly otherEntityId: EntityId;
+  readonly entered: boolean;
+}
+
+export interface IPhysics {
+  init(options: PhysicsOptions): Promise<void>;
+  step(dt: number): void;
+
+  createCharacter(id: EntityId, desc: CharacterDesc): void;
+  createBody(id: EntityId, desc: RigidBodyDesc): void;
+  removeBody(id: EntityId): void;
+
+  applyMovementIntent(id: EntityId, intent: MovementIntent): void;
+  applyImpulse(id: EntityId, impulse: Vector3): void;
+  setKinematicTarget(id: EntityId, target: Transform): void;
+
+  raycast(origin: Vector3, dir: Vector3, maxDist: number, filter?: QueryFilter): RayHit | null;
+  queryShape(shape: ColliderShape, pose: Transform, filter?: QueryFilter): QueryResult[];
+
+  drainCollisionEvents(): CollisionEvent[];
+  drainTriggerEvents(): TriggerEvent[];
+
+  dispose(): void;
+}
+
+/** Helper for debug overlay and tests: does the world exist yet? */
+export interface PhysicsStatus {
+  readonly initialised: boolean;
+  readonly wasmLoaded: boolean;
+  readonly bodyCount: number;
+  readonly stepHz: number;
+}
+
+export const DEFAULT_GRAVITY: Readonly<Vector3> = Object.freeze({ x: 0, y: -24, z: 0 });
+export const DEFAULT_FIXED_STEP_HZ = 60;
+
+export const aabbOverlaps = (a: AABB, b: AABB): boolean =>
+  a.min.x <= b.max.x && a.max.x >= b.min.x &&
+  a.min.y <= b.max.y && a.max.y >= b.min.y &&
+  a.min.z <= b.max.z && a.max.z >= b.min.z;
+
+export const identityQuaternion = (): Quaternion => ({ x: 0, y: 0, z: 0, w: 1 });

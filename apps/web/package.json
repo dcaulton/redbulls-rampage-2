@@ -1,0 +1,19 @@
+{
+  "name": "@rbr2/web",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "App shell / composition root: mount, boot, capability detection, driver loop, debug overlay.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@rbr2/shared": "workspace:*"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
