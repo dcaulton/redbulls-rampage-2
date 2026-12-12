@@ -1,0 +1,145 @@
+/**
+ * Content/asset validation gates (ARCH-001).
+ *
+ * These two commands are the only thing standing between a bad content id and a
+ * broken pack at load time, so the tests treat them as *CLIs*, not as modules: the
+ * entrypoint must run under plain `node` (Node 24 type-stripping — which is what
+ * `pnpm content:validate` / `assets:validate` actually execute), must speak
+ * machine-readable JSON when asked, and must fail with a non-zero exit code.
+ *
+ * The repo-default invocation is asserted green deliberately: while CONTENT-001
+ * and ART-001 are unowned, the gates have to be in CI without blocking anyone,
+ * which is exactly what the loud-skip path is for.
+ */
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+
+const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
+const rootPackage = JSON.parse(
+  readFileSync(join(REPO_ROOT, "package.json"), "utf8"),
+) as { scripts: Record<string, string> };
+
+interface Gate {
+  readonly script: string;
+  readonly cli: string;
+  readonly defaultRoot: string;
+  readonly clean: Record<string, string>;
+  readonly broken: Record<string, string>;
+  readonly brokenMatch: string;
+}
+
+const GATES: readonly Gate[] = [
+  {
+    script: "content:validate",
+    cli: "tools/content-validate/src/cli.ts",
+    defaultRoot: "packages/content/json",
+    clean: { "props.json": JSON.stringify({ props: [{ id: "prop.bleachers" }] }) },
+    broken: { "props.json": JSON.stringify({ props: [{ id: "prop.bleachers" }, { id: "prop.bleachers" }] }) },
+    brokenMatch: 'duplicate id "prop.bleachers"',
+  },
+  {
+    script: "assets:validate",
+    cli: "tools/asset-manifest/src/cli.ts",
+    defaultRoot: "assets",
+    clean: {
+      "manifest.json": JSON.stringify({ assets: [{ id: "vfx.slime_trail", path: "slime_trail.webp" }] }),
+      "slime_trail.webp": "placeholder",
+    },
+    broken: { "manifest.json": JSON.stringify({ assets: [{ id: "slime_trail", path: "slime_trail.webp" }] }) },
+    // Real wording (manifest.ts): `id "slime_trail" must be prefixed
+    // vfx./cue./bark./prop./item. and use snake_case`. Match on the reported id,
+    // which is what this test is actually about, rather than the prefix list.
+    brokenMatch: 'id "slime_trail"',
+  },
+];
+
+const tempDirs: string[] = [];
+
+function fixtureRoot(label: string, files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), `rbr2-gate-${label}-`));
+  tempDirs.push(root);
+  for (const [rel, body] of Object.entries(files)) {
+    const full = join(root, rel);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, body, "utf8");
+  }
+  return root;
+}
+
+/** A directory that exists but contains nothing. */
+function emptyRoot(label: string): string {
+  const root = mkdtempSync(join(tmpdir(), `rbr2-gate-${label}-`));
+  tempDirs.push(root);
+  return root;
+}
+
+function runCli(cli: string, args: readonly string[]): { status: number | null; stdout: string } {
+  const result = spawnSync(process.execPath, [join(REPO_ROOT, cli), ...args], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+  });
+  return { status: result.status, stdout: result.stdout };
+}
+
+interface ReportJson {
+  skipped: boolean;
+  skipReason: string | null;
+  issues: { severity: string; message: string }[];
+}
+
+function reportJson(stdout: string): ReportJson {
+  return JSON.parse(stdout) as ReportJson;
+}
+
+afterAll(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
+
+describe.each(GATES)("$script", ({ script, cli, defaultRoot, clean, broken, brokenMatch }) => {
+  it("is wired to a root package script", () => {
+    expect(rootPackage.scripts[script]).toBeDefined();
+  });
+
+  it("exits 0 and emits a parseable report for valid input", () => {
+    const result = runCli(cli, [fixtureRoot("clean", clean), "--json"]);
+    expect(result.stdout, result.stdout).toBeDefined();
+    expect(result.status).toBe(0);
+    const report = reportJson(result.stdout);
+    expect(report.skipped).toBe(false);
+    expect(report.issues).toEqual([]);
+  });
+
+  it("exits 1 and prints the offending id for invalid input", () => {
+    const result = runCli(cli, [fixtureRoot("broken", broken), "--json"]);
+    expect(result.status).toBe(1);
+    const report = reportJson(result.stdout);
+    expect(report.issues.some((i) => i.severity === "error" && i.message.includes(brokenMatch))).toBe(true);
+  });
+
+  it("exits 0 with skipped=true when its optional input has not landed", () => {
+    const missing = join(emptyRoot("skip"), "absent");
+    const result = runCli(cli, [missing, "--json"]);
+    expect(result.status).toBe(0);
+    const report = reportJson(result.stdout);
+    expect(report.skipped).toBe(true);
+    expect(report.skipReason).toMatch(/CONTENT-001|ART-001/);
+  });
+
+  it("says SKIPPED rather than OK in human output for the repo default", () => {
+    const result = runCli(cli, []);
+    expect(result.status, result.stdout).toBe(0);
+    if (!existsSync(join(REPO_ROOT, defaultRoot))) {
+      expect(result.stdout).toContain("SKIPPED (not a pass)");
+    }
+  });
+
+  it("runs the same CLI with no flags in human mode", () => {
+    const result = runCli(cli, [fixtureRoot("human", clean)]);
+    expect(result.status).toBe(0);
+    expect(result.stdout.trimStart().startsWith("{")).toBe(false);
+  });
+});

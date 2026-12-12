@@ -1,0 +1,24 @@
+{
+  "name": "@rbr2/content-validate",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "CLI that validates packages/content JSON against schemas with cross-reference checks.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "start": "node --experimental-strip-types src/cli.ts"
+  },
+  "bin": {
+    "rbr2-content-validate": "./src/cli.ts"
+  },
+  "dependencies": {
+    "@rbr2/shared": "workspace:*",
+    "ajv": "^8.17.1"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "name": "@rbr2/render-three",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Three.js WebGPU/WebGL2 renderer adapter. The only package allowed to import three. three itself is added by RNDR-001.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@rbr2/shared": "workspace:*"
+  }
+}
