@@ -10,3 +10,7 @@ coverage/
 *.log
 playwright-report/
 test-results/
+# Gate skip ledger written by tools/ci/skip-gate.mjs; CI renders it into the
+# run summary. Local scratch, never committed.
+artifacts/
+

@@ -21,25 +21,31 @@ const SKIP_REASONS = {
     reason:
       "Playwright is not installed in this workspace yet and apps/web has no gameplay to drive; " +
       "ARCH-001 ships the boot shell only.",
-    owner: "ARCH-004 (browser smoke) + CORE-002 (drivable game loop)",
+    owner: "SMOKE-001 (browser smoke) + CORE-002 (drivable game loop)",
     followUp: "tools/ci/README.md#e2e",
   },
   "test:e2e": {
     reason:
       "Alias of the e2e gate — Playwright is not installed in this workspace yet.",
-    owner: "ARCH-004 (browser smoke) + CORE-002 (drivable game loop)",
+    owner: "SMOKE-001 (browser smoke) + CORE-002 (drivable game loop)",
     followUp: "tools/ci/README.md#e2e",
   },
   perf: {
     reason:
       "No frame-time budget harness yet; measuring the empty driver loop would be meaningless.",
-    owner: "ARCH-005 (perf budget harness)",
+    owner: "unowned — no Wave 1 packet owns perf, see PACKETS.md backlog",
     followUp: "tools/ci/README.md#perf",
   },
   assets: {
     reason: "No committed asset pipeline yet — assets/ does not exist.",
-    owner: "ART-001 + CONTENT-001",
+    owner: "ART-001 (art pipeline) + CONTENT-001 (content ids)",
     followUp: "tools/ci/README.md#assets",
+  },
+  "docker:build": {
+    reason:
+      "deploy/Dockerfile has not landed; deploy/** is Deployment-workstream territory.",
+    owner: "DEPLOY-001 (Dockerfile + nginx + k8s base)",
+    followUp: "tools/ci/README.md#dockerbuild",
   },
 };
 
