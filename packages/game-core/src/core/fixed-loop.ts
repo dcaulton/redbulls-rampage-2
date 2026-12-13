@@ -17,7 +17,7 @@
  * without game-core importing either renderer.
  */
 
-import { SIM_STEP_HZ } from "../index";
+import { SIM_STEP_HZ } from "./sim-step";
 
 /** One simulation system. `deltaSeconds` is always exactly `fixedStepMs / 1000`. */
 export interface FixedLoopSystem {
