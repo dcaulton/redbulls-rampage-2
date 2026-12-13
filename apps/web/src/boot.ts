@@ -1,23 +1,38 @@
 import type {
   BootDependencies,
   BootReport,
+  CameraState,
   CharacterDesc,
   EntityId,
-  EventBus,
   IPhysics,
   IRenderer,
   PhysicsStatus,
-  QualityTier,
-  RendererBackend,
   RendererCapability,
+  SaveEnvelope,
+  SaveStatus,
   Transform,
   Vector3,
 } from "@rbr2/shared";
 import { DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
+import {
+  GameEventBus,
+  createFixedLoop,
+  createHeatSystem,
+  createLocalSaveStore,
+  createSaveService,
+  debugOverlayIdentity,
+  formatDebugOverlay,
+  formatDebugOverlayError,
+  type FixedFrameInfo,
+  type FixedLoop,
+  type FixedLoopSystem,
+  type HeatSystem,
+  type SaveService,
+  type StorageLike,
+} from "@rbr2/game-core";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { PlaceholderRenderer } from "./placeholder-renderer";
-import { TemporaryEventBus } from "./temporary-event-bus";
 
 /**
  * Boot sequence.
@@ -25,21 +40,36 @@ import { TemporaryEventBus } from "./temporary-event-bus";
  * Follows the canonical order in 07_TECH_ARCHITECTURE.md "Boot sequence".
  * Stages not yet owned by a delivered package are explicit no-op records rather
  * than silent gaps, so the boot report shows exactly how far the game got.
+ *
+ * CORE-001b makes this the composition root in the full sense: it constructs the event
+ * bus, the save stack and the heat system, and `start()` builds game-core's fixed loop.
+ * The loop owns the frame pump while `apps/web` keeps the renderer calls and the camera,
+ * which is what keeps game-core from ever seeing a frame object (07:187, packet Note 7).
+ * What `boot()` still substitutes for tests is only what has no headless implementation:
+ * canvas/GPU, the Rapier WASM, and `localStorage`.
  */
 
 export interface GameHandle {
-  readonly bus: EventBus;
+  /** The one bus every system shares — game-core's implementation since CORE-001b. */
+  readonly bus: GameEventBus;
   readonly renderer: IRenderer;
   readonly physics: PhysicsBinding;
+  /** Heat system; registered on the fixed loop by `start()`. */
+  readonly heat: HeatSystem;
+  readonly save: SaveService;
   readonly report: BootReport;
+  /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
+  readonly loop: FixedLoop | null;
   /**
-   * Start the fixed-step driver loop. Returns a stop function.
+   * Start the fixed-step loop. Returns a stop function.
    *
    * `overrides` exists so the integration project can drive the loop off an injected
    * clock instead of `requestAnimationFrame`/`performance.now`, which `node` does not
    * have. Production calls it with no arguments.
    */
   start(overrides?: DriverLoopOverrides): () => void;
+  /** Latest storage status without re-reading the envelope from disk. */
+  saveStatus(): SaveStatus;
   dispose(): void;
 }
 
@@ -67,31 +97,40 @@ export interface PhysicsBinding {
   readonly world: PhysicsWorld;
 }
 
-/** The slice of the physics stage the driver loop uses: drive it, report on it. */
-export interface PhysicsDriver {
-  readonly backend: string;
-  step(dt: number): void;
-  status(): PhysicsStatus;
-}
-
 /**
  * `BootDependencies` (packages/shared, Architecture-owned) has no seam for
  * substituting adapters, and GRND-001's no-touch list forbids widening it, so the
- * injection points live on the composition root's own options type. Production
- * passes none of these and gets the real adapters; tests pass a renderer factory,
- * a physics binding and a capability probe so `boot()` can run in `node` with no
- * GPU, no DOM and no browser feature detection.
+ * injection points live on the composition root's own options type (packet Note 8 —
+ * still an open Architecture request). Production passes none of these and gets the
+ * real adapters: the Rapier world, the localStorage save adapter, game-core's bus.
+ * Tests pass a renderer factory, a physics binding, a capability probe and a storage
+ * double so `boot()` can run in `node` with no GPU, no WASM, no DOM and no browser
+ * feature detection.
  */
 export interface BootOptions extends BootDependencies {
   readonly capabilityProbe?: CapabilityProbe;
   readonly createRenderer?: (capability: RendererCapability) => IRenderer;
   readonly createPhysics?: () => PhysicsBinding;
+  /**
+   * Storage behind the save adapter. Omitted means production: game-core's
+   * `detectStorage()` finds `localStorage`, or reports saves unavailable where it is
+   * blocked (private mode, blocked third-party storage). `null` boots with saving
+   * deliberately off — a different case from omitted, which is why the type is
+   * `StorageLike | null` rather than optional-only. A double supplies a known envelope.
+   */
+  readonly storage?: StorageLike | null;
+  /**
+   * Where the save-error line is printed. Optional because `index.html` (Architecture's
+   * file, untouched here) has no element for it yet — `main.ts` mounts one under
+   * `#debug-root`, and a test may leave the panel unmounted.
+   */
+  readonly debugErrorRoot?: HTMLElement;
 }
 
 /**
  * Hard stop for 07:399 — "If Rapier WASM fails, show a clear error screen and do
- * not pretend the game is running." Thrown out of {@link boot} so the driver loop
- * never starts; `main.ts` renders {@link ./fatal-screen} from it. Carries the
+ * not pretend the game is running." Thrown out of {@link boot} so the loop never
+ * starts; `main.ts` renders {@link ./fatal-screen} from it. Carries the
  * adapter's own message because the WASM loader's error text is the diagnostic a
  * developer needs (bad bundle, missing `wasm-unsafe-eval`, unsupported browser).
  */
@@ -128,12 +167,17 @@ const defaultPhysicsBinding = (): PhysicsBinding => ({
   world: createPhysics(),
 });
 
-const identityOf = (backend: RendererBackend | null, tier: QualityTier | null): string =>
-  `${backend ?? "none"}/${tier ?? "none"}`;
-
 export async function boot(deps: BootOptions): Promise<GameHandle> {
   const messages: string[] = [];
-  const bus = new TemporaryEventBus();
+  // 07 "Event bus": systems are decoupled over exactly one bus instance, so it is
+  // constructed here and handed to everything else — never re-created per system.
+  const bus = new GameEventBus();
+  const saveStore = createLocalSaveStore(deps.storage === undefined ? {} : { storage: deps.storage });
+  const save = createSaveService({ store: saveStore, bus });
+  // Heat starts cold because there is nothing to seed it from: `SaveEnvelope`
+  // (packages/shared/src/save.ts) persists settings, progress and the locker stash, and
+  // has no heat field. Persisting heat across sessions is not this packet's call.
+  const heat = createHeatSystem({ bus });
   let reached: BootReport["reached"] = "shell-mounted";
 
   const record = (stage: BootReport["reached"], message: string): void => {
@@ -149,8 +193,20 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // 3. UI — UI-001 pending.
   record("ui-initialised", "not implemented; ui package stubbed");
 
-  // 4. Save — CORE-001 pending.
-  record("save-loaded", "no save adapter yet; starting from defaults");
+  // 4. Save (07:131 step 4, D-705): the adapter reads the envelope before the renderer
+  // is built, because the envelope carries `settings.showDebugOverlay` and a quality
+  // preference. This replaces CORE-001a's "no save adapter yet" placeholder stage.
+  let envelope: SaveEnvelope | null = null;
+  try {
+    envelope = await save.load();
+  } catch (cause) {
+    // `LocalSaveStore` already turns every storage failure it can see into `null` plus a
+    // recorded status, and 07 "Error handling" forbids a save problem from aborting the
+    // boot. A throw escaping the adapter is therefore unexpected: report it and continue
+    // from defaults rather than let it reach `main.ts`'s fatal screen.
+    messages.push(`save: unexpected load failure — ${String(cause)}`);
+  }
+  record("save-loaded", describeSaveLoad(envelope, saveStore.status()));
 
   // 5. Audio user-gesture gate — audio packets pending.
   record("audio-gate", "not implemented; deferred to first user gesture");
@@ -170,9 +226,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     qualityTier: capability.qualityTier,
     onStatus: (message: string) => messages.push(`renderer: ${message}`),
   });
+  // One identity function for the boot log and the overlay (game-core owns it as of
+  // CORE-001), so the two surfaces can no longer print different answers.
   record(
     "renderer-detected",
-    `${identityOf(capability.backend, capability.qualityTier)} — ${capability.reason}`,
+    `${debugOverlayIdentity(capability.backend, capability.qualityTier)} — ${capability.reason}`,
   );
 
   record("content-loaded", "no content loaded; content package stubbed");
@@ -204,18 +262,71 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
 
   reached = "loop-started";
 
-  // The loop drives physics and reports on it; it has no business creating or removing
-  // bodies, so it gets that two-member view instead of the whole world.
-  const physicsDriver: PhysicsDriver = {
-    backend: physics.backend,
-    step: (dt: number): void => physics.world.step(dt),
-    status: (): PhysicsStatus => physics.world.status(),
+  // The two systems the loop ticks. Physics is the fixed-rate authority; heat decays on
+  // simulated time inside the same tick (heat.ts, D-302 as this packet read it), which is
+  // why neither of them may be driven from the render path.
+  const physicsSystem: FixedLoopSystem = {
+    name: "physics",
+    tick: (deltaSeconds: number): void => {
+      physics.world.step(deltaSeconds);
+    },
+  };
+
+  // D-708: the camera is render-side state. game-core's loop has no idea a renderer
+  // exists (Note 7), so the composition root holds it and passes it to `update`/`render`.
+  const camera: CameraState = {
+    target: { x: 0, y: 0, z: 0 },
+    distance: 6,
+    yaw: 0,
+    pitch: -0.25,
+    fieldOfViewDeg: 60,
+  };
+
+  let loop: FixedLoop | null = null;
+
+  /**
+   * The overlay line, rebuilt every rendered frame through game-core's formatter — the
+   * hand-rolled string and the local `identityOf` are gone (07:389's field list is now
+   * the formatter's contract, asserted in `debug-overlay.test.ts`).
+   */
+  const renderOverlay = (info: FixedFrameInfo, fixedStepMs: number): void => {
+    const status = saveStore.status();
+    const world = physics.world.status();
+    deps.debugRoot.textContent = formatDebugOverlay({
+      backend: capability.backend,
+      qualityTier: capability.qualityTier,
+      ticks: info.stats.ticks,
+      frames: info.stats.frames,
+      fps: info.fps,
+      frameMs: info.stats.lastFrameMs,
+      fixedStepMs,
+      listeners: bus.listenerCount(),
+      backlogDrops: info.stats.backlogDrops,
+      droppedTicks: info.stats.droppedTicks,
+      physics: { backend: physics.backend, bodyCount: world.bodyCount, stepHz: world.stepHz },
+      // Read the live envelope rather than the boot-time one: `setCurrentZone` is how
+      // WRLD-001 will announce a zone change, and the panel should follow it.
+      zone: save.current().progress.currentZoneId ?? null,
+      heat: heat.level,
+      heatValue: heat.value,
+      // Reserved: PRNK-001 owns score emitters, AUTH-001 the authority states, and the
+      // content validator's live count is CONTENT's — the formatter prints n/a / none.
+      score: null,
+      authorities: null,
+      contentErrors: null,
+      save: status,
+    });
+    if (deps.debugErrorRoot) {
+      deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);
+    }
   };
 
   return {
     bus,
     renderer,
     physics,
+    heat,
+    save,
     report: {
       reached,
       backend: capability.backend,
@@ -223,19 +334,47 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       physicsWasmLoaded: physicsStatus.wasmLoaded,
       messages,
     },
+    get loop(): FixedLoop | null {
+      return loop;
+    },
+    saveStatus: (): SaveStatus => saveStore.status(),
     start: (overrides = {}) => {
-      const loop = startDriverLoop({
-        bus,
-        renderer,
-        physics: physicsDriver,
-        debugRoot: deps.debugRoot,
-        backend: capability.backend,
-        qualityTier: capability.qualityTier,
-        ...overrides,
+      if (loop !== null) {
+        throw new Error("boot(): start() called twice; stop the running loop first");
+      }
+      // The loop's step and the adapter's `world.timestep` must agree, so both derive
+      // from DEFAULT_FIXED_STEP_HZ (game-core's SIM_STEP_HZ is the same 60 Hz, D-708).
+      const fixedStepMs = overrides.fixedStepMs ?? 1000 / DEFAULT_FIXED_STEP_HZ;
+      const active = createFixedLoop({
+        fixedStepMs,
+        maxStepsPerFrame: overrides.maxStepsPerFrame,
+        now: overrides.now,
+        requestFrame: overrides.requestFrame,
+        cancelFrame: overrides.cancelFrame,
+        systems: [physicsSystem, heat],
+        onFrame: (info: FixedFrameInfo): void => {
+          // One render per animation frame, interpolated against the last tick (D-708).
+          // `update` and `render` both take the frame: the old boot called `update` once
+          // per tick inside the accumulator, which made the alpha meaningless — the
+          // interpolation factor only means something per frame.
+          const frame = { tick: info.tick, alpha: info.alpha, camera };
+          renderer.update(frame);
+          renderer.render(frame);
+          renderOverlay(info, fixedStepMs);
+        },
       });
-      return () => loop.stop();
+      loop = active;
+      active.start();
+      return (): void => {
+        active.stop();
+        if (loop === active) loop = null;
+      };
     },
     dispose: () => {
+      // Stop the frame pump before the adapters: a disposed renderer throws on the next
+      // frame, and a leaked rAF handle outlives a hot reload.
+      loop?.stop();
+      loop = null;
       renderer.dispose();
       // Frees the Rapier world's WASM handles; a booted game left alive across a
       // hot reload would otherwise leak one world per reload.
@@ -245,133 +384,60 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
 }
 
 /**
- * Fixed-step simulation accumulator with variable-rate render (D-708): 60 Hz
- * sim, 30 Hz fallback, render every animation frame.
- *
- * The tick body drives physics and nothing else — game systems subscribe to the
- * bus and take over the tick once CORE-002 lands. The accumulator, the
- * spiral-of-death guard, and the debug counters are real so performance regressions
- * are measurable now.
+ * Whether the debug overlay panel is mounted, per 07:131 step 4 ("load save — settings
+ * first"): the loaded envelope's `settings.showDebugOverlay` is the shipped switch and
+ * wins whenever it is present, in both directions. The `?debug=` default therefore only
+ * applies to a save that never recorded the setting (a first run, or a save written by an
+ * older build), so a user who turned the panel off keeps it off after a reload. Lives in
+ * the composition root rather than `main.ts` so the rule is unit-testable: `main.ts` runs
+ * `main()` on import and cannot be imported by a test.
  */
-export interface DriverLoopOptions {
-  readonly bus: EventBus;
-  readonly renderer: IRenderer;
-  /** Stepped once per fixed tick at exactly `fixedStepMs / 1000` seconds. */
-  readonly physics: PhysicsDriver;
-  readonly debugRoot: HTMLElement;
-  /** Shown on the overlay: 09 "Debug overlay shows the selected backend and quality tier". */
-  readonly backend: RendererBackend;
-  readonly qualityTier: QualityTier;
-  readonly fixedStepMs?: number;
-  readonly now?: () => number;
-  readonly requestFrame?: (cb: (t: number) => void) => number;
-  readonly cancelFrame?: (id: number) => void;
-  readonly maxStepsPerFrame?: number;
+export function resolveShowDebugOverlay(saved: boolean | undefined, devDefault: boolean): boolean {
+  return saved ?? devDefault;
 }
 
 /**
- * Clock seam for driving the loop by hand: the integration project runs in `node`
- * (vitest.integration.config.ts), which has no `requestAnimationFrame`. Everything
- * that decides *when* a frame happens is injectable already, so `GameHandle.start`
- * just forwards these.
+ * Clock seam for driving the fixed loop by hand: the integration project runs in `node`
+ * (vitest.integration.config.ts), which has no `requestAnimationFrame`. Everything that
+ * decides *when* a frame happens is injectable in `createFixedLoop`, so `GameHandle.start`
+ * forwards these five and nothing else — the systems registered on the loop are the
+ * composition root's decision, not the test's.
  */
-export type DriverLoopOverrides = Partial<
-  Pick<DriverLoopOptions, "fixedStepMs" | "maxStepsPerFrame" | "now" | "requestFrame" | "cancelFrame">
->;
-
-export interface DriverLoop {
-  readonly stats: {
-    ticks: number;
-    frames: number;
-    lastFrameMs: number;
-    backlogDrops: number;
-  };
-  stop(): void;
-  /** Drive N frames by hand; used by integration tests without rAF. */
-  pump(deltaMs: number): void;
+export interface DriverLoopOverrides {
+  /** Fixed-step period in ms. Defaults to `1000 / DEFAULT_FIXED_STEP_HZ`.
+   * Tests pass an exact integer so tick counts never depend on float rounding. */
+  readonly fixedStepMs?: number;
+  /** Spiral-of-death cap; defaults to game-core's loop default (5 steps). */
+  readonly maxStepsPerFrame?: number;
+  readonly now?: () => number;
+  readonly requestFrame?: (callback: (timeMs: number) => void) => number;
+  readonly cancelFrame?: (frameHandle: number) => void;
 }
 
-export function startDriverLoop(options: DriverLoopOptions): DriverLoop {
-  const fixedStepMs = options.fixedStepMs ?? 1000 / 60;
-  const maxSteps = options.maxStepsPerFrame ?? 5;
-  const now = options.now ?? ((): number => performance.now());
-  const requestFrame = options.requestFrame ?? ((cb): number => requestAnimationFrame(cb));
-  const cancelFrame =
-    options.cancelFrame ??
-    ((id: number): void => {
-      cancelAnimationFrame(id);
-    });
-
-  const stats = { ticks: 0, frames: 0, lastFrameMs: 0, backlogDrops: 0 };
-  const identity = identityOf(options.backend, options.qualityTier);
-  const camera = {
-    target: { x: 0, y: 0, z: 0 },
-    distance: 6,
-    yaw: 0,
-    pitch: -0.25,
-    fieldOfViewDeg: 60,
-  };
-
-  let accumulator = 0;
-  let last = now();
-  let tick = 0;
-  let frameId = 0;
-  let stopped = false;
-
-  const pump = (deltaMs: number): void => {
-    stats.frames += 1;
-    stats.lastFrameMs = deltaMs;
-    accumulator += deltaMs;
-
-    // Rapier wants a stable timestep in seconds (rapier-physics.ts sets
-    // `world.timestep` from it), so physics is stepped at the fixed rate only — never
-    // at the variable frame rate the renderer runs at (D-708).
-    const fixedStepSec = fixedStepMs / 1000;
-
-    let steps = 0;
-    while (accumulator >= fixedStepMs && steps < maxSteps) {
-      accumulator -= fixedStepMs;
-      steps += 1;
-      tick += 1;
-      stats.ticks += 1;
-      options.physics.step(fixedStepSec);
-      options.renderer.update({ tick, alpha: accumulator / fixedStepMs, camera });
-    }
-    if (steps >= maxSteps && accumulator >= fixedStepMs) {
-      stats.backlogDrops += 1;
-      accumulator = 0;
-    }
-
-    options.renderer.render({ tick, alpha: accumulator / fixedStepMs, camera });
-
-    const fps = stats.lastFrameMs > 0 ? Math.round(1000 / stats.lastFrameMs) : 0;
-    const physics = options.physics.status();
-    // Identity leads the line: 09_ACCEPTANCE_AND_RISKS.md "Boot and renderer"
-    // requires the overlay to show which backend and tier were selected. The physics
-    // segment carries backend / body count / step Hz (GRND-001 deliverable).
-    options.debugRoot.textContent =
-      `${identity}  ticks ${stats.ticks}  fps ${fps}  step ${fixedStepMs.toFixed(1)}ms  listeners ${options.bus.listenerCount()}` +
-      `  physics: ${options.physics.backend} · bodies ${physics.bodyCount} · ${physics.stepHz} Hz`;
-  };
-
-  const frameLoop = (): void => {
-    if (stopped) return;
-    const t = now();
-    pump(Math.min(t - last, 250));
-    last = t;
-    frameId = requestFrame(frameLoop);
-  };
-
-  frameId = requestFrame(frameLoop);
-
-  return {
-    stats,
-    stop(): void {
-      stopped = true;
-      cancelFrame(frameId);
-    },
-    pump,
-  };
+/**
+ * The `save-loaded` stage message, built from the adapter's own status rather than a
+ * guess: 07:389 wants save status readable, and the boot log is where a developer looks
+ * first. `lastError` is quoted in full here — unlike the overlay, this line is not
+ * competing with an fps counter for width.
+ */
+function describeSaveLoad(envelope: SaveEnvelope | null, status: SaveStatus): string {
+  if (!status.available) {
+    return "storage unavailable; starting from defaults, saving is disabled";
+  }
+  if (envelope !== null) {
+    const currentZone = envelope.progress.currentZoneId;
+    const zone = currentZone === undefined ? "" : ` in ${currentZone}`;
+    const overlay =
+      envelope.settings.showDebugOverlay === undefined
+        ? ""
+        : `, debug overlay ${envelope.settings.showDebugOverlay ? "on" : "off"}`;
+    const stamp = status.lastWrittenAt === null ? "" : ` (saved ${status.lastWrittenAt})`;
+    return `loaded v${envelope.version}${zone}${overlay}${stamp}`;
+  }
+  if (status.lastError !== null) {
+    // Corrupt, unreadable or from a newer build: the envelope is refused, not repaired,
+    // and the raw bytes stay put (local-save-store.ts, packet Note 5).
+    return `save refused: ${status.lastError}; starting from defaults`;
+  }
+  return "no save found; starting from defaults";
 }
-
-export { identityOf };

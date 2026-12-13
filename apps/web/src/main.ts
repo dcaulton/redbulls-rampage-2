@@ -1,4 +1,4 @@
-import { boot, type GameHandle } from "./boot";
+import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
 import { fatalNoticeFor } from "./fatal-screen";
 import { placeholderNoticeText, PlaceholderRenderer } from "./placeholder-renderer";
 import type { QualityTier, RendererBackend } from "@rbr2/shared";
@@ -40,6 +40,25 @@ function requireDom(): DomRefs {
     errorDetail: get("error-detail"),
     errorDiags: get("error-diags"),
   };
+}
+
+/**
+ * The save-error line under the one-line overlay.
+ *
+ * `index.html` is Architecture-owned and untouched by this packet, so it has no element
+ * for the second line `formatDebugOverlayError` produces. The shell creates one as a
+ * child of `#debug-root` instead: the panel's `hidden` flag then governs both lines
+ * together, and a later ARCH packet can lift it into the markup without touching boot.
+ */
+function mountSaveErrorLine(debugRoot: HTMLElement): HTMLElement {
+  const existing = debugRoot.querySelector("#debug-error");
+  if (existing instanceof HTMLElement) return existing;
+  const line = document.createElement("p");
+  line.id = "debug-error";
+  line.className = "debug-error";
+  line.textContent = "none";
+  debugRoot.appendChild(line);
+  return line;
 }
 
 /**
@@ -97,19 +116,27 @@ function mountResizeHandler(canvas: HTMLCanvasElement, handle: GameHandle): () =
 async function main(): Promise<void> {
   const dom = requireDom();
   const dev = readDevParams();
-  dom.debugRoot.hidden = !dev.showDebug;
+  // The line exists before boot so `boot()` can already print the save status it is
+  // about to read; the panel's visibility is settled once the envelope is in hand.
+  const saveErrorLine = mountSaveErrorLine(dom.debugRoot);
+  dom.debugRoot.hidden = true;
 
   try {
     const handle = await boot({
       canvas: dom.canvas,
       overlayRoot: dom.uiRoot,
       debugRoot: dom.debugRoot,
+      debugErrorRoot: saveErrorLine,
       ...(dev.forceBackend ? { forceBackend: dev.forceBackend } : {}),
       ...(dev.reducedQuality ? { reducedQuality: true } : {}),
     });
 
     const unbindResize = mountResizeHandler(dom.canvas, handle);
     dom.bootScreen.hidden = true;
+    dom.debugRoot.hidden = !resolveShowDebugOverlay(
+      handle.save.current().settings.showDebugOverlay,
+      dev.showDebug,
+    );
 
     // The shell has nothing to draw yet: PlaceholderRenderer satisfies IRenderer
     // but paints no pixels, which otherwise looks identical to a broken build.
@@ -130,6 +157,11 @@ async function main(): Promise<void> {
     globalThis.addEventListener("beforeunload", () => {
       stop();
       unbindResize();
+      // 03_CORE_LOOP.md "Save system": pending saves flush on tab close. `flush()`
+      // returns a promise a `beforeunload` handler cannot await, but the localStorage
+      // adapter's `setItem` runs synchronously inside it, so the bytes are in storage by
+      // the time this handler returns — nothing to await, and nothing to lose.
+      void handle.save.flush();
       handle.dispose();
     });
 

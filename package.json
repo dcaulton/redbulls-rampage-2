@@ -31,6 +31,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
+    "@rbr2/game-core": "workspace:*",
     "@rbr2/shared": "workspace:*",
     "@rbr2/testing": "workspace:*",
     "@types/node": "^24.0.0",

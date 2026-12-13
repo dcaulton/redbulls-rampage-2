@@ -27,10 +27,10 @@ import type { AuthorityState, HeatLevel, QualityTier, RendererBackend, SaveStatu
 import { SIM_STEP_HZ } from "./sim-step";
 
 /**
- * Same shape as `apps/web/src/boot.ts`'s local `identityOf`. Duplication is deliberate
- * and temporary: `apps/web` is not importable from a package (eslint's package-boundary
- * rule), and CORE-001b makes `boot.ts` import *this* module and drop its local copy, so
- * only one implementation survives the two packets.
+ * The only implementation of the overlay's identity segment. GRND-001b grew a local copy in
+ * `apps/web/src/boot.ts` while this module was being written; CORE-001b deleted it, so the
+ * panel and any log line built from the same pair cannot drift apart. `apps/web` imports it
+ * from here — the package-boundary rule in eslint forbids the reverse direction.
  */
 export const debugOverlayIdentity = (
   backend?: RendererBackend | null,
