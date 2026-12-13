@@ -26,6 +26,9 @@
     "docker:build": "bash tools/ci/docker-build.sh",
     "clean": "node -e \"process.exit(0)\""
   },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0"
+  },
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@rbr2/shared": "workspace:*",
