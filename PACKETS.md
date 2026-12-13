@@ -5,11 +5,16 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `ARCH-002` — implemented and pushed on
-`task/ARCH-002-workflow` (branch head); PR into `main` not open yet (the agent's
-GitHub token has repo read + push but 403s on `pull_requests` and Actions).
-**Previous packet:** `ARCH-001` — merged in PR #1 (`932a3c7`); its task branch is
-still on origin and should be deleted after this one merges (08:207).
+**Current packet:** `GRND-001b` — the boot-wiring half of GRND-001 (the split
+that packet's own "Scope budget" section pre-authorises). Implemented and pushed
+on `task/GRND-001b-rapier-boot` (head `06a64b9`). PR into `main` not open yet: the
+agent's GitHub token still has repo read + push but 403s on `pull_requests`
+(re-confirmed while opening this one). Open it from
+[`compare/main...task/GRND-001b-rapier-boot`](https://github.com/dcaulton/redbulls-rampage-2/compare/main...task/GRND-001b-rapier-boot?expand=1).
+**Previous packets:** `GRND-001` — merged in PR #3 (`4cc26a1`); `ARCH-002` —
+merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1 (`932a3c7`). Three task
+branches are still on origin and should be deleted after their packets merged
+(08:207).
 
 ## How to tell what is happening right now
 
@@ -77,6 +82,12 @@ made by the human, not by the agent executing a packet.
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ARCH-001 | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | ARCH-002 | pass | pass | pass | pass | pass | skip | skip | skip | skip |
+| GRND-001b | pass | pass | pass | pass | pass | skip | skip | skip | skip |
+
+The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
+unit tests, 14 integration tests, and `pnpm build` emits a separate `rapier-*.js`
+chunk (4,337 kB, 1,645 kB gzip) carrying the WASM. GRND-001 itself has no row — it
+merged in PR #3 before this table carried one.
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);
 the workflow renders them into every run summary so a skip can never be read as
