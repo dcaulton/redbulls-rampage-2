@@ -4,18 +4,21 @@
 CORE-001 next (08:410 says the human re-sequences; the human picked this packet by
 name, not its path list — see "Owned files / paths" for what that implies).**
 
-**Status on `task/CORE-001-core-loop` (checkpoint commit): executing the split this
-packet's own "Scope budget" section pre-authorises — CORE-001a (game-core modules + unit
-tests) then CORE-001b (apps/web swap + root integration test + lint exception).**
-Landed so far, all inside `packages/game-core/src/core/**`: the save adapter of
-deliverable 4 (`save/errors.ts`, `save/local-save-store.ts`, `save/migrations.ts`,
-`save/save-service.ts`) with 41 unit tests, and the implementations of deliverables 1-3
-(`event-bus.ts`, `fixed-loop.ts`, `heat.ts`) **without** their unit suites. Not started:
-deliverable 5 (`debug-overlay.ts` + `formatDebugOverlay` export), and every CORE-001b
-path — `apps/web/**`, `apps/web/package.json`, `pnpm-lock.yaml`, `eslint.config.js`,
-`test/core-loop-and-save.test.ts`. The Definition-of-done checklist below describes the
-**finished packet**, not this checkpoint; the integration-test box is unchecked because
-that test belongs to CORE-001b.
+**Status on `task/CORE-001-core-loop`: CORE-001a is complete, on the split this packet's
+own "Scope budget" section pre-authorises — CORE-001a (game-core modules + unit tests)
+then CORE-001b (apps/web swap + root integration test + lint exception).**
+Landed, all inside `packages/game-core/src/core/**`: deliverables 1-5 — `event-bus.ts`,
+`fixed-loop.ts`, `heat.ts`, `debug-overlay.ts` and the save adapter (`save/errors.ts`,
+`save/local-save-store.ts`, `save/migrations.ts`, `save/save-service.ts`) — each with its
+unit suite beside it. 19 bus, 27 loop, 19 heat, 20 overlay and 18 save-service tests join
+the 41 that already covered the store and the migrations: 144 unit tests in
+`@rbr2/game-core`, 257 repo-wide. `formatDebugOverlay` / `DebugOverlayInput` joined the
+root exports, and the fixed-rate constants moved to `core/sim-step.ts` (Notes 10).
+Not started: every CORE-001b path — `apps/web/**`, `apps/web/package.json`,
+`pnpm-lock.yaml`, `eslint.config.js`, `test/core-loop-and-save.test.ts`. The
+Definition-of-done checklist below describes the **finished packet**; the integration-test
+box stays unchecked because that test belongs to CORE-001b, and the smoke box because it
+needs a browser this environment does not have.
 
 ## Packet ID
 
@@ -139,8 +142,10 @@ From `@rbr2/shared`, unchanged: `EventBus`, `GameEventMap`, `GameEventName`,
   `HeatSystem` / `HEAT_MAX_LEVEL` / `HEAT_COOLDOWN_SECONDS` / `heatLevelFor`;
   `createLocalSaveStore`; `runSaveMigrations` / `SaveStoreError`; `createSaveService`
   with `SaveService`; `formatDebugOverlay` with `DebugOverlayInput`.
-- Existing `SIM_STEP_HZ` / `SIM_STEP_FALLBACK_HZ` stay put and become the loop's
-  default rate instead of sitting unused.
+- Existing `SIM_STEP_HZ` / `SIM_STEP_FALLBACK_HZ` keep their values (60 / 30) and become
+  the loop's default rate instead of sitting unused. Their definitions move to
+  `core/sim-step.ts` and the barrel re-exports them, so the public surface of
+  `@rbr2/game-core` does not change (Notes 10).
 - No new events. Every event this packet emits (`heat.changed`, `heat.capped`,
   `save.requested`, `save.completed`, `save.failed`) already exists in `GameEventMap`.
 
@@ -252,18 +257,21 @@ From `@rbr2/shared`, unchanged: `EventBus`, `GameEventMap`, `GameEventName`,
 
 ## Definition of done checklist
 
-- [ ] Lint passes — verified for `packages/game-core/src/core/save/**` at this checkpoint;
-      repo-wide `pnpm lint` not re-run here
-- [x] Typecheck passes — `tsc --noEmit` for `@rbr2/game-core` and the root tests project
-- [ ] Unit tests added and passing — **partly**: 41 tests across the save module
-      (`save/local-save-store.test.ts`, `save/migrations.test.ts`). `event-bus.ts`,
-      `fixed-loop.ts`, `heat.ts` and `save-service.ts` still need the suites this packet's
-      "Acceptance tests" section specifies — that is the rest of CORE-001a.
+- [x] Lint passes — `eslint .` over the whole repo is clean (that is what the `pnpm lint`
+      gate runs; `pnpm` itself is unavailable in this environment, so the underlying binary
+      was invoked directly)
+- [x] Typecheck passes — `tsc --noEmit` for `@rbr2/game-core`, every other workspace
+      package, the root tests project and `apps/web`
+- [x] Unit tests added and passing — every module in deliverables 1-5 now has its suite:
+      `event-bus.test.ts` (19), `fixed-loop.test.ts` (27), `heat.test.ts` (19),
+      `debug-overlay.test.ts` (20), `save/save-service.test.ts` (18), on top of the 41
+      already covering `save/local-save-store.test.ts` and `save/migrations.test.ts`.
+      144 unit tests in game-core, 257 repo-wide, all green.
 - [ ] Integration tests added and passing (loop + bus + heat + save through `boot()`) —
       owned by CORE-001b; not in this commit
 - [x] Content validation passes (n/a — no content changed; gate still runs and skip-logs)
-- [ ] Build passes — `vitest run` (144/144) and both typechecks are green at this
-      checkpoint; `vite build` has not been re-run since the save module landed
+- [x] Build passes — `vite build` for `apps/web` succeeds (chunk-size warning only, no
+      error); `vitest run` is 257/257 unit and the integration project is 14/14
 - [ ] Container build passes (n/a — `deploy/**` untouched; gate skip-logs)
 - [ ] Playwright smoke passes (n/a — the gate is still skip-gated and owned by
       SMOKE-001; the loop/overlay changes are covered by the node integration test)
@@ -332,6 +340,18 @@ Both halves are committed separately so the split is cheap to review either way.
    tests need. The unit suite for `GameEventBus` asserts the same semantics the double
    pins, so the two cannot drift silently — that duplication is deliberate and is what
    ARCH-003's conformance kit is meant to replace.
+10. **The barrel was a load-order trap and the overlay would have stepped in it.**
+   `index.ts` re-exports every core module, so a core module that imports the step rate
+   back from `../index` reads a binding the barrel has not evaluated yet — `fixed-loop.ts`
+   did exactly that. It stayed harmless while the rate was only read inside a factory call,
+   and stopped being harmless the moment `debug-overlay.ts` needed
+   `DEFAULT_OVERLAY_STEP_MS = 1000 / SIM_STEP_HZ` at module scope, which would have
+   published `NaN` as an exported constant. Both modules now read the rate from the leaf
+   module `core/sim-step.ts`, the barrel re-exports it, and `debug-overlay.test.ts` pins the
+   constant so a reintroduced cycle fails a test instead of shipping a blank overlay. No
+   `packages/shared` type is involved: it names no step-rate constant, so the pair was born
+   in game-core and stays there.
+
 
 
 
