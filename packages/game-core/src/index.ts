@@ -7,6 +7,81 @@
 
 export const GAME_CORE_PACKAGE = "@rbr2/game-core";
 
-/** Fixed simulation rate from D-708. 30 Hz is the documented fallback. */
-export const SIM_STEP_HZ = 60;
-export const SIM_STEP_FALLBACK_HZ = 30;
+/*
+ * Fixed simulation rate from D-708 (60 Hz, 30 Hz fallback). Defined in `core/sim-step.ts`
+ * and re-exported here: a core module that uses the rate at module scope cannot read it
+ * from this barrel without creating an import cycle.
+ */
+export { SIM_STEP_HZ, SIM_STEP_FALLBACK_HZ } from "./core/sim-step";
+
+/*
+ * CORE-001 surface. Everything here is typed against `@rbr2/shared` contracts and
+ * reaches no renderer or physics object (07:187).
+ */
+
+export {
+  GameEventBus,
+  type GameEventBusOptions,
+  type ListenerErrorHandler,
+} from "./core/event-bus";
+
+export {
+  createFixedLoop,
+  type FixedFrameInfo,
+  type FixedLoop,
+  type FixedLoopOptions,
+  type FixedLoopStats,
+  type FixedLoopSystem,
+} from "./core/fixed-loop";
+
+export {
+  createHeatSystem,
+  heatLevelFor,
+  HEAT_COOLDOWN_SECONDS,
+  HEAT_LEVEL_EPSILON,
+  HEAT_MAX_LEVEL,
+  HEAT_MAX_VALUE,
+  HEAT_MIN_VALUE,
+  HEAT_SECONDS_PER_LEVEL,
+  type HeatSystem,
+  type HeatSystemOptions,
+} from "./core/heat";
+
+export {
+  createLocalSaveStore,
+  detectStorage,
+  SAVE_STORAGE_KEY,
+  type LocalSaveStore,
+  type LocalSaveStoreOptions,
+  type StorageLike,
+} from "./core/save/local-save-store";
+
+export {
+  emptySaveEnvelope,
+  parseStoredEnvelope,
+  runSaveMigrations,
+  SAVE_MIGRATIONS,
+} from "./core/save/migrations";
+
+export { isQuotaError, SaveStoreError, type SaveFailureReason } from "./core/save/errors";
+
+export {
+  createSaveService,
+  SAVE_DEBOUNCE_MS,
+  type SaveCancelFn,
+  type SaveOutcome,
+  type SaveScheduleFn,
+  type SaveService,
+  type SaveServiceOptions,
+  type SaveTimerHandle,
+} from "./core/save/save-service";
+
+export {
+  debugOverlayIdentity,
+  DEFAULT_OVERLAY_STEP_MS,
+  formatDebugOverlay,
+  formatDebugOverlayError,
+  type DebugOverlayInput,
+  type DebugOverlayPhysics,
+} from "./core/debug-overlay";
+
