@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
     "@rbr2/shared": "workspace:*"
   }
 }
