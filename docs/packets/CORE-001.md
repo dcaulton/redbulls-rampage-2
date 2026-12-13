@@ -4,21 +4,44 @@
 CORE-001 next (08:410 says the human re-sequences; the human picked this packet by
 name, not its path list — see "Owned files / paths" for what that implies).**
 
-**Status on `task/CORE-001-core-loop`: CORE-001a is complete, on the split this packet's
-own "Scope budget" section pre-authorises — CORE-001a (game-core modules + unit tests)
-then CORE-001b (apps/web swap + root integration test + lint exception).**
-Landed, all inside `packages/game-core/src/core/**`: deliverables 1-5 — `event-bus.ts`,
+**Status: both halves of the split this packet's own "Scope budget" section pre-authorises
+are complete — CORE-001a (game-core modules + unit tests) on `task/CORE-001-core-loop`,
+merged in PR #5 (`6ce13b1`); CORE-001b (apps/web swap + root integration test + lint
+exception) on `task/CORE-001b-web-boot`.**
+
+CORE-001a landed inside `packages/game-core/src/core/**`: deliverables 1-5 — `event-bus.ts`,
 `fixed-loop.ts`, `heat.ts`, `debug-overlay.ts` and the save adapter (`save/errors.ts`,
 `save/local-save-store.ts`, `save/migrations.ts`, `save/save-service.ts`) — each with its
 unit suite beside it. 19 bus, 27 loop, 19 heat, 20 overlay and 18 save-service tests join
 the 41 that already covered the store and the migrations: 144 unit tests in
-`@rbr2/game-core`, 257 repo-wide. `formatDebugOverlay` / `DebugOverlayInput` joined the
-root exports, and the fixed-rate constants moved to `core/sim-step.ts` (Notes 10).
-Not started: every CORE-001b path — `apps/web/**`, `apps/web/package.json`,
-`pnpm-lock.yaml`, `eslint.config.js`, `test/core-loop-and-save.test.ts`. The
-Definition-of-done checklist below describes the **finished packet**; the integration-test
-box stays unchecked because that test belongs to CORE-001b, and the smoke box because it
-needs a browser this environment does not have.
+`@rbr2/game-core`. `formatDebugOverlay` / `DebugOverlayInput` joined the root exports, and
+the fixed-rate constants moved to `core/sim-step.ts` (Notes 10).
+
+CORE-001b is deliverable 6 plus the packet's integration test. `boot()` now constructs the
+one `GameEventBus`, `createLocalSaveStore` (behind `BootOptions.storage`), `createSaveService`
+and `createHeatSystem`; the `save-loaded` stage is built from the adapter's own `status()`,
+so a missing, refused or unavailable save each reports differently instead of the old "no
+save adapter yet" line. `GameHandle.start()` builds `createFixedLoop` with exactly two
+systems — the physics step and the heat system — and one `renderer.update` +
+`renderer.render` + `formatDebugOverlay` pass runs per animation frame, which moved the
+renderer off the tick path where GRND-001b had left it. `temporary-event-bus.ts` is deleted,
+`resolveShowDebugOverlay` gives the loaded `settings.showDebugOverlay` precedence over the
+`?debug=` default, and `main.ts` flushes a pending save on `beforeunload`. Test counts:
+`apps/web/src/boot.test.ts` 11 → 24 cases, and `test/core-loop-and-save.test.ts` (the path
+this packet's list named) adds 5 integration cases over `@rbr2/testing`'s doubles.
+`apps/web/package.json` gained `@rbr2/game-core`, and `eslint.config.js` admits that root
+export to `apps/web/src` through the same `ADMITTED_ROOT_EXPORTS` shape as GRND-001b's
+physics grant.
+
+**Two paths outside the packet's list changed, declared rather than edited silently.** Root
+`package.json` gained `@rbr2/game-core` as a root devDependency: `test/core-loop-and-save.test.ts`
+belongs to the root tests project, and pnpm links a workspace package only into a project
+that declares it. `packages/game-core/src/core/debug-overlay.ts` changed by a comment only —
+its note describing boot's duplicate `identityOf` as pending work described CORE-001b, which
+has now deleted that copy.
+
+The Definition-of-done checklist below describes the **finished packet**; the smoke box
+stays unchecked because it needs a browser this environment does not have.
 
 ## Packet ID
 
@@ -266,12 +289,20 @@ From `@rbr2/shared`, unchanged: `EventBus`, `GameEventMap`, `GameEventName`,
       `event-bus.test.ts` (19), `fixed-loop.test.ts` (27), `heat.test.ts` (19),
       `debug-overlay.test.ts` (20), `save/save-service.test.ts` (18), on top of the 41
       already covering `save/local-save-store.test.ts` and `save/migrations.test.ts`.
-      144 unit tests in game-core, 257 repo-wide, all green.
-- [ ] Integration tests added and passing (loop + bus + heat + save through `boot()`) —
-      owned by CORE-001b; not in this commit
+      144 unit tests in game-core. CORE-001b then grew `apps/web/src/boot.test.ts` from 11
+      cases to 24 — bus identity, the save stage's four storage states, the heat system on
+      the loop, overlay content through `formatDebugOverlay`, and the physics-fatal path —
+      for 270 unit tests repo-wide, all green.
+- [x] Integration tests added and passing (loop + bus + heat + save through `boot()`) —
+      `test/core-loop-and-save.test.ts`, 5 cases on the integration project: the stage order
+      with `handle.loop` null before `start()`, mock physics stepped once per fixed tick at
+      the fixed dt while every frame renders, heat decay published as `heat.changed 0→3` and
+      `heat.capped` on the handle's own bus, the envelope written to the fake `StorageLike`
+      with `save.completed`, and a corrupt save booting from defaults without touching the
+      bad bytes. Integration project: 19 tests in 3 files, green.
 - [x] Content validation passes (n/a — no content changed; gate still runs and skip-logs)
 - [x] Build passes — `vite build` for `apps/web` succeeds (chunk-size warning only, no
-      error); `vitest run` is 257/257 unit and the integration project is 14/14
+      error); `vitest run` is 270/270 unit and the integration project is 19/19
 - [ ] Container build passes (n/a — `deploy/**` untouched; gate skip-logs)
 - [ ] Playwright smoke passes (n/a — the gate is still skip-gated and owned by
       SMOKE-001; the loop/overlay changes are covered by the node integration test)

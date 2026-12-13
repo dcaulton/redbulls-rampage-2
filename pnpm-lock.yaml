@@ -192,6 +192,9 @@ importers:
       '@eslint/js':
         specifier: ^9.39.5
         version: 9.39.5
+      '@rbr2/game-core':
+        specifier: workspace:*
+        version: link:packages/game-core
       '@rbr2/shared':
         specifier: workspace:*
         version: link:packages/shared
@@ -231,6 +234,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@rbr2/game-core':
+        specifier: workspace:*
+        version: link:../../packages/game-core
       '@rbr2/physics-rapier':
         specifier: workspace:*
         version: link:../../packages/physics-rapier

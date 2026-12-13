@@ -11,7 +11,9 @@
 //   packages/**        @rbr2/shared only — so game-core cannot reach Three.js
 //                      or Rapier internals even by accident
 //   tools/**           @rbr2/shared only
-//   apps/web/src       @rbr2/shared only; test dirs additionally @rbr2/testing
+//   apps/web/src       @rbr2/shared plus the ADMITTED_ROOT_EXPORTS below (the
+//                      concrete adapters the composition root is allowed to
+//                      name); test dirs additionally @rbr2/testing
 import eslint from "@eslint/js";
 import tseslint from "typescript-eslint";
 
@@ -45,6 +47,21 @@ const NO_TESTING_IMPORT = {
     },
   ],
 };
+
+/*
+ * Root exports beyond @rbr2/shared that apps/web — and the tests that drive it —
+ * are allowed to *name*. Each entry is a grant with a packet behind it:
+ * `@rbr2/physics-rapier` from GRND-001b (the shell builds the Rapier world), and
+ * `@rbr2/game-core` from CORE-001b (the shell consumes the fixed loop, the event
+ * bus, the heat system, the save adapter and the debug-overlay formatter — the
+ * things ARCH-001 left as placeholders here).
+ *
+ * The `!` exemptions match the bare package name only, so a deep import such as
+ * `@rbr2/game-core/src/core/heat` is still caught by the deep-pattern entry
+ * (`@rbr2/` plus two wildcards), and vendor internals (`@dimforge/rapier3d-compat`)
+ * stay reachable only from packages/physics-rapier.
+ */
+const ADMITTED_ROOT_EXPORTS = ["!@rbr2/physics-rapier", "!@rbr2/game-core"];
 
 export default tseslint.config(
   {
@@ -124,11 +141,12 @@ export default tseslint.config(
   {
     // Composition root. It is the one place allowed to *name* a concrete adapter
     // (07: "apps/web wires together: renderer backend selection, audio
-    // user-gesture gate, save adapter selection"), so GRND-001b admits the ROOT
-    // EXPORT of @rbr2/physics-rapier here. Vendor internals stay out of reach:
-    // `@dimforge/rapier3d-compat` remains importable only from
-    // packages/physics-rapier, and deep `@rbr2/physics-rapier/...` imports are
-    // still caught by the `@rbr2/*/*` pattern. Test doubles stay banned below.
+    // user-gesture gate, save adapter selection"), so the ADMITTED_ROOT_EXPORTS
+    // list grants the ROOT EXPORT of each adapter package here — physics-rapier
+    // from GRND-001b, game-core from CORE-001b. Vendor internals stay out of
+    // reach: `@dimforge/rapier3d-compat` remains importable only from
+    // packages/physics-rapier, and deep `@rbr2/<name>/...` imports are still
+    // caught by the `@rbr2/*/*` pattern. Test doubles stay banned below.
     files: ["apps/web/src/**/*.ts"],
     rules: {
       "no-restricted-imports": [
@@ -137,9 +155,9 @@ export default tseslint.config(
           patterns: [
             {
               ...SHARED_ONLY.patterns[0],
-              group: [...SHARED_ONLY.patterns[0].group, "!@rbr2/physics-rapier"],
+              group: [...SHARED_ONLY.patterns[0].group, ...ADMITTED_ROOT_EXPORTS],
               message:
-                "Composition-root boundary (07 'Dependency rule'): apps/web may import @rbr2/shared and the root export of a concrete adapter package. Vendor internals, deep package imports, and test doubles stay forbidden.",
+                "Composition-root boundary (07 'Dependency rule'): apps/web may import @rbr2/shared and the root export of an admitted adapter package. Vendor internals, deep package imports, and test doubles stay forbidden.",
             },
             SHARED_ONLY.patterns[1],
             ...NO_TESTING_IMPORT.patterns,
@@ -157,9 +175,13 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing"],
+              // `@rbr2/game-core` joins this list for CORE-001b: `boot.test.ts`
+              // asserts the shell really installed game-core's bus and its loop,
+              // which is an `instanceof` / `systemCount()` assertion, not a
+              // behavioural guess. Root export only — internals stay banned.
+              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core"],
               message:
-                "Tests may import @rbr2/shared and @rbr2/testing only; deep-importing another package's internals hides real boundary breakage.",
+                "Tests may import @rbr2/shared, @rbr2/testing and @rbr2/game-core only; deep-importing another package's internals hides real boundary breakage.",
             },
           ],
         },
@@ -175,9 +197,12 @@ export default tseslint.config(
         {
           patterns: [
             {
-              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing"],
+              // Same reason as above: the integration project's job (07 "Testing")
+              // is asserting that real cross-package wiring is wired, so it names
+              // the package under test — here the real save adapter and bus.
+              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core"],
               message:
-                "Root integration tests import @rbr2/shared and @rbr2/testing by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
+                "Root integration tests import @rbr2/shared, @rbr2/testing and @rbr2/game-core by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
             },
             {
               group: ["**/packages/**", "**/tools/**"],
