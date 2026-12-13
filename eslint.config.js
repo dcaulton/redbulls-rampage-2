@@ -122,10 +122,30 @@ export default tseslint.config(
   },
 
   {
-    // Composition root. Still never touches engine internals or test doubles.
+    // Composition root. It is the one place allowed to *name* a concrete adapter
+    // (07: "apps/web wires together: renderer backend selection, audio
+    // user-gesture gate, save adapter selection"), so GRND-001b admits the ROOT
+    // EXPORT of @rbr2/physics-rapier here. Vendor internals stay out of reach:
+    // `@dimforge/rapier3d-compat` remains importable only from
+    // packages/physics-rapier, and deep `@rbr2/physics-rapier/...` imports are
+    // still caught by the `@rbr2/*/*` pattern. Test doubles stay banned below.
     files: ["apps/web/src/**/*.ts"],
     rules: {
-      "no-restricted-imports": ["error", { ...SHARED_ONLY, patterns: [...SHARED_ONLY.patterns, ...NO_TESTING_IMPORT.patterns] }],
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              ...SHARED_ONLY.patterns[0],
+              group: [...SHARED_ONLY.patterns[0].group, "!@rbr2/physics-rapier"],
+              message:
+                "Composition-root boundary (07 'Dependency rule'): apps/web may import @rbr2/shared and the root export of a concrete adapter package. Vendor internals, deep package imports, and test doubles stay forbidden.",
+            },
+            SHARED_ONLY.patterns[1],
+            ...NO_TESTING_IMPORT.patterns,
+          ],
+        },
+      ],
     },
   },
 

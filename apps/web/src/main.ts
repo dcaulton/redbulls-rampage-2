@@ -1,5 +1,5 @@
 import { boot, type GameHandle } from "./boot";
-import { RendererUnavailableError } from "./capability";
+import { fatalNoticeFor } from "./fatal-screen";
 import { placeholderNoticeText, PlaceholderRenderer } from "./placeholder-renderer";
 import type { QualityTier, RendererBackend } from "@rbr2/shared";
 
@@ -65,23 +65,17 @@ function showFatal(dom: DomRefs, error: unknown): void {
   dom.bootScreen.hidden = true;
   dom.errorScreen.hidden = false;
 
-  if (error instanceof RendererUnavailableError) {
-    dom.errorDetail.textContent =
-      "This browser supports neither WebGPU nor WebGL2, so the game cannot render.";
-    dom.errorDiags.replaceChildren(
-      ...[
-        `WebGPU: ${error.webgpu.adapterPresent ? "adapter present" : (error.webgpu.error ?? "unavailable")}`,
-        `WebGL2: ${error.webgl2.available ? "available" : (error.webgl2.error ?? "unavailable")}`,
-        "Try a recent Chrome, Edge, Firefox, or Safari build with hardware acceleration enabled.",
-      ].map((text) => {
-        const li = document.createElement("li");
-        li.textContent = text;
-        return li;
-      }),
-    );
-  } else {
-    dom.errorDetail.textContent = error instanceof Error ? error.message : String(error);
-  }
+  // The copy — including the 07:399 "do not pretend the game is running" wording —
+  // is decided in fatal-screen.ts so it is unit-testable without a DOM.
+  const notice = fatalNoticeFor(error);
+  dom.errorDetail.textContent = notice.detail;
+  dom.errorDiags.replaceChildren(
+    ...notice.diagnostics.map((text) => {
+      const li = document.createElement("li");
+      li.textContent = text;
+      return li;
+    }),
+  );
 
   console.error("[rbr2] fatal boot error", error);
 }
