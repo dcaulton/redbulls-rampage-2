@@ -1,0 +1,42 @@
+{
+  "$comment": "North Entrance and Bus Loop blockout (05:56-59 zone card; 05:382 \"North entrance blockout exists with bus stop context, student stream stub, and PA speaker hook\"). Metrics are map-agent blockout values under D-501, not canon. Convention: -Z is north (the facade), +Z is south into the school, yawRadians 0 faces +Z. CONTENT-001.",
+  "zones": [
+    {
+      "id": "zone.north_entrance",
+      "displayName": "North Entrance and Bus Loop",
+      "debugLabel": "NORTH_ENTRANCE",
+      "floor": 1,
+      "bounds": {
+        "min": { "x": -14, "y": 0, "z": -24 },
+        "max": { "x": 14, "y": 4, "z": 10 }
+      },
+      "anchor": { "x": 0, "y": 0, "z": -6 },
+      "connections": [
+        {
+          "toZoneId": "zone.hallway_north_1",
+          "position": { "x": 0, "y": 0, "z": 10 }
+        }
+      ],
+      "spawnPoints": [
+        {
+          "name": "north_doors",
+          "position": { "x": 0, "y": 0, "z": -6 },
+          "yawRadians": 0,
+          "use": "fresh_session",
+          "tags": ["arrival", "boot"]
+        }
+      ],
+      "crowd": {
+        "targetCount": 12,
+        "arrivalWindowSeconds": 300,
+        "priority": "boot",
+        "routes": [
+          { "x": 0, "y": 0, "z": -18 },
+          { "x": 0, "y": 0, "z": -8 },
+          { "x": 0, "y": 0, "z": 4 }
+        ]
+      },
+      "tags": ["entrance", "exterior", "morning_arrival"]
+    }
+  ]
+}

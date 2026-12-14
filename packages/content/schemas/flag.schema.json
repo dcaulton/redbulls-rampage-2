@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/flag",
+  "title": "World flag (05 \"World Flags\")",
+  "description": "A boolean game-state flag that content conditions on (07 validation rule: \"Safe zone conditions reference known flags\"). Shipped flags are declared here so a condition can be checked against them.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "displayName", "debugLabel", "initialValue"],
+  "properties": {
+    "id": { "$ref": "#/definitions/flagId" },
+    "displayName": { "type": "string", "minLength": 1 },
+    "debugLabel": { "$ref": "#/definitions/debugLabel" },
+    "initialValue": { "type": "boolean" },
+    "description": { "type": "string", "minLength": 1 },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$" }
+    }
+  },
+  "definitions": {
+    "flagId": { "type": "string", "pattern": "^flag\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+    "debugLabel": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$" }
+  }
+}

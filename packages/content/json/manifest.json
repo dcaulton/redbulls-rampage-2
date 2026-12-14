@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "bootZoneId": "zone.north_entrance",
+  "packs": [
+    {
+      "name": "core",
+      "zones": ["zone.north_entrance"],
+      "flags": ["flag.world.time.morning_arrival"]
+    }
+  ]
+}
