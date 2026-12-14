@@ -1,0 +1,88 @@
+{
+  "characters": [
+    {
+      "id": "char.roger",
+      "displayName": "Roger Clapsaddle",
+      "debugLabel": "ROGER",
+      "species": "orangutan",
+      "ageYears": 14,
+      "grade": 10,
+      "role": "Player character; high-school student; cafeteria sous chef; prankster; member of The Redbulls",
+      "playerCharacter": true,
+      "authority": false,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.6,
+        "massKg": 1.8
+      },
+      "silhouette": ["orangutan_arms", "sideways_cap", "orange_jersey_block", "loose_limbs"],
+      "colorIdentity": ["orange", "black"],
+      "outfits": [
+        {
+          "name": "default_school",
+          "wornWhen": "default",
+          "items": [
+            "Orange Chicago Bears jersey",
+            "Black baseball cap worn sideways",
+            "Orange Bears jumpsuit"
+          ]
+        },
+        {
+          "name": "kitchen_apron",
+          "wornWhen": "kitchen",
+          "items": ["Apron worn only in the kitchen or cafeteria work context"]
+        }
+      ],
+      "carriedItems": ["backpack"],
+      "movementSet": [
+        "walk",
+        "run",
+        "sprint",
+        "jump",
+        "climb",
+        "vault",
+        "parkour",
+        "ragdoll_stunt",
+        "ride_vehicle"
+      ],
+      "interactionVerbs": ["interact", "pull", "open", "ride", "prank"],
+      "animationClips": {
+        "idle": { "states": ["idle"], "loop": true },
+        "impatient": { "states": ["idle"], "loop": true },
+        "bored_in_class": { "states": ["idle"], "loop": true },
+        "walk": { "states": ["walk"], "loop": true },
+        "run": { "states": ["run"], "loop": true },
+        "sprint": { "states": ["sprint"], "loop": true },
+        "jump": { "states": ["jump"], "loop": false },
+        "land": { "states": ["land"], "loop": false },
+        "climb": { "states": ["climb"], "loop": true },
+        "vault": { "states": ["vault"], "loop": false },
+        "parkour_traverse": { "states": ["parkour"], "loop": false },
+        "ragdoll_stumble": { "states": ["ragdoll"], "loop": false },
+        "ragdoll_recover": { "states": ["recover"], "loop": false },
+        "interact_locker": { "states": ["interact"], "loop": false },
+        "interact_fire_alarm": { "states": ["interact"], "loop": false },
+        "interact_bottle_rocket": { "states": ["interact"], "loop": false },
+        "enter_mop_bucket": { "states": ["interact", "vehicle"], "loop": false },
+        "enter_floor_waxer": { "states": ["interact", "vehicle"], "loop": false },
+        "apron_on": { "states": ["kitchen"], "loop": false },
+        "cook_pizza": { "states": ["kitchen"], "loop": true },
+        "sloppy_joe_serving": { "states": ["kitchen"], "loop": true },
+        "sous_chef_work": { "states": ["kitchen"], "loop": true },
+        "prank_pull_my_finger": { "states": ["prank"], "loop": false },
+        "prank_crop_dusting": { "states": ["prank"], "loop": false },
+        "prank_locker_gag": { "states": ["prank"], "loop": false },
+        "prank_bottle_rocket_launch": { "states": ["prank"], "loop": false },
+        "ride_mop_bucket": { "states": ["vehicle"], "loop": true },
+        "ride_floor_waxer": { "states": ["vehicle"], "loop": true },
+        "ride_motorcycle": { "states": ["vehicle"], "loop": true },
+        "motorcycle_wheelie": { "states": ["vehicle"], "loop": true },
+        "busted_chore_face": { "states": ["busted"], "loop": true },
+        "busted_detention_slouch": { "states": ["busted"], "loop": true },
+        "busted_call_to_mom": { "states": ["busted"], "loop": false }
+      },
+      "tags": ["player", "redbulls", "sous_chef", "prankster"]
+    }
+  ]
+}
