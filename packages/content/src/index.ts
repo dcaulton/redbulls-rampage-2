@@ -18,7 +18,10 @@
  * its records under a key equal to the plural of the record kind (`{ "props": [ … ] }`),
  * because the validator's walker collects "any array of objects carrying an `id`" exactly
  * as ARCH-001 wrote it. A record's content ID prefix must match its kind: `prop.*` records
- * live under `props/` and are checked by `prop.schema.json`.
+ * live under `props/` and are checked by `prop.schema.json`. The schema file is named after
+ * the **prefix**, because that is what the CLI matches on (`schemaKindForPrefix`): `char.*`
+ * records live under `characters/` and are checked by `char.schema.json` (CHAR-001), the one
+ * kind whose stem and prefix are not the same word.
  *
  * The content ID grammar lives in `@rbr2/shared` (`CONTENT_ID_PREFIXES`,
  * `contentIdPrefixOf`); content ids are stable strings — "changing IDs is a breaking
@@ -52,7 +55,10 @@ export interface ContentRecordKind {
   readonly recordKey: string;
   /** Content ID prefix every record of this kind must carry (`@rbr2/shared` grammar). */
   readonly prefix: string;
-  /** Schema file name, or null while the kind is authored but not yet schema-covered. */
+  /**
+   * Schema file name — the record's content-ID prefix plus `.schema.json` — or null while the kind
+   * is authored but not yet schema-covered.
+   */
   readonly schema: string | null;
 }
 
@@ -111,7 +117,7 @@ export const CONTENT_RECORD_KINDS: readonly ContentRecordKind[] = Object.freeze(
     dir: `${CONTENT_JSON_DIR}/characters`,
     recordKey: "characters",
     prefix: "char",
-    schema: null,
+    schema: "char.schema.json",
   }),
   Object.freeze({
     kind: "bark",

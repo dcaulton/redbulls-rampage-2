@@ -45,12 +45,24 @@ describe("loadContentSchemas — shipped schemas", () => {
 
   it("loads every schema file in packages/content/schemas", () => {
     expect(shipped.loaded).toBe(true);
-    expect(shipped.files).toEqual(["flag.schema.json", "manifest.schema.json", "prop.schema.json", "zone.schema.json"]);
+    expect(shipped.files).toEqual([
+      "char.schema.json",
+      "flag.schema.json",
+      "manifest.schema.json",
+      "prop.schema.json",
+      "zone.schema.json",
+    ]);
     expect(shipped.problems).toEqual([]);
   });
 
   it("registers one validator per kind, named by the file stem", () => {
-    expect([...shipped.byKind.keys()].sort()).toEqual(["flag", "manifest", "prop", "zone"]);
+    expect([...shipped.byKind.keys()].sort()).toEqual([
+      "char",
+      "flag",
+      "manifest",
+      "prop",
+      "zone",
+    ]);
     expect(shipped.byKind.get("prop")).toBeTypeOf("function");
     expect(manifestSchema(shipped)).toBe(shipped.byKind.get(MANIFEST_SCHEMA_KIND));
   });
@@ -60,6 +72,10 @@ describe("loadContentSchemas — shipped schemas", () => {
     expect(schemaForContentId(shipped, "zone.north_entrance")?.kind).toBe("zone");
     expect(schemaForContentId(shipped, "flag.morning_arrival")?.kind).toBe("flag");
     expect(schemaForContentId(shipped, "prop.locker_12")?.validate).toBe(shipped.byKind.get("prop"));
+    // The character kind is "character" in @rbr2/content's table but `char.` in the id grammar, and
+    // this registry resolves by prefix — which is why the file is char.schema.json (CHAR-001).
+    expect(schemaForContentId(shipped, "char.roger")?.kind).toBe("char");
+    expect(schemaForContentId(shipped, "char.roger")?.validate).toBe(shipped.byKind.get("char"));
   });
 
   it("returns null for an id outside the content grammar and for an unregistered kind", () => {
@@ -212,6 +228,141 @@ describe("schema error reporting", () => {
     expect(details.some((detail) => detail.startsWith("requiredVerb:"))).toBe(true);
     // The missing `z` is reported against the field that is missing, not just its parent.
     expect(details.some((detail) => detail.startsWith("position.z:"))).toBe(true);
+  });
+});
+
+describe("char.schema.json — the character kind (CHAR-001)", () => {
+  const shipped = loadContentSchemas(repoDefaultSchemaDir());
+
+  /** The smallest record `char.schema.json` accepts — eleven fields, every one transcribed from 02. */
+  const characterRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "char.fat_freddy",
+    displayName: "Fat Freddy",
+    debugLabel: "FAT_FREDDY",
+    species: "orangutan",
+    role: "Redbulls member, interactable stash/food NPC",
+    playerCharacter: false,
+    authority: false,
+    modelStage: "placeholder",
+    stance: { capsuleRadiusMetres: 0.35, capsuleHalfHeightMetres: 0.6, massKg: 1.8 },
+    movementSet: ["walk", "run", "ragdoll_stunt"],
+    animationClips: { idle: { states: ["idle"], loop: true } },
+    ...over,
+  });
+
+  /** Both verdicts at once: the shape-check plus the field paths the report would print. */
+  function check(record: Record<string, unknown>): { ok: boolean; details: string[] } {
+    // Resolved by a fixed id, not by `record.id` — several cases below hand in a deliberately broken
+    // id, and the schema's own `characterId` pattern is what has to reject those.
+    const validate = schemaForContentId(shipped, "char.fat_freddy")?.validate;
+    if (validate === undefined) throw new Error("char.schema.json is not registered for prefix char.");
+    const ok = validate(record);
+    return { ok, details: formatSchemaErrors(validate.errors) };
+  }
+
+  it("accepts a bare cast member and Roger's shipped shape with every optional field", () => {
+    expect(check(characterRecord()).ok).toBe(true);
+    expect(
+      check(
+        characterRecord({
+          id: "char.roger",
+          displayName: "Roger Clapsaddle",
+          debugLabel: "ROGER",
+          playerCharacter: true,
+          ageYears: 14, // 02:45
+          grade: 10, // 02:44
+          silhouette: ["orangutan_arms", "sideways_cap", "orange_jersey_block"],
+          colorIdentity: ["orange", "black"], // 02:68
+          outfits: [
+            { name: "default_school", wornWhen: "default", items: ["Orange Chicago Bears jersey"] },
+            { name: "kitchen_apron", wornWhen: "kitchen", items: ["Apron worn only in the kitchen"] },
+          ],
+          carriedItems: ["backpack"], // D-203
+          interactionVerbs: ["interact", "pull", "open", "ride", "prank"], // 02:77
+          tags: ["player", "redbulls", "sous_chef"],
+        }),
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("keeps `role` free text and puts the machine-readable split in the two booleans", () => {
+    // 02's Role column is one prose cell ("Cafeteria Lunch Lady, cafeteria-area authority") and never
+    // fixes a taxonomy, so an enum here would invent canon. Systems branch on `playerCharacter`
+    // (D-201) and `authority` (the Authority column of 02:22-34) — that is what these two booleans are.
+    expect(check(characterRecord({ role: "Cafeteria Lunch Lady, cafeteria-area authority" })).ok).toBe(true);
+    expect(check(characterRecord({ role: ["lunch lady"] })).ok).toBe(false);
+    expect(check(characterRecord({ playerCharacter: "yes" })).ok).toBe(false);
+  });
+
+  it("refuses a species outside the three the roster carries", () => {
+    // 02:22-34 lists only orangutan/chimp/human and 02:36 makes every unlisted character human by
+    // assumption, so a fourth species is a canon change that has to be argued, not typed in.
+    expect(check(characterRecord({ species: "feline" })).ok).toBe(false);
+    expect(check(characterRecord({ species: "human" })).ok).toBe(true);
+  });
+
+  it("demands the stance GRND-001 hands this kind and refuses a degenerate capsule", () => {
+    // "CHAR-001 owns stance, CONTENT-001 owns geometry." A capsule radius of zero gives the physics
+    // body no volume, so the three numbers having *names* is not enough — they must be present and positive.
+    expect(check(characterRecord({ stance: { capsuleHalfHeightMetres: 0.6, massKg: 1.8 } })).ok).toBe(false);
+    expect(
+      check(characterRecord({ stance: { capsuleRadiusMetres: 0.35, capsuleHalfHeightMetres: 0.6 } })).details.some(
+        (detail) => detail.startsWith("stance.massKg:"),
+      ),
+    ).toBe(true);
+    expect(
+      check(characterRecord({ stance: { capsuleRadiusMetres: 0, capsuleHalfHeightMetres: 0.6, massKg: 1.8 } })).ok,
+    ).toBe(false);
+    // `crouch` is a stance *state*, not content data — it belongs to the animation set, so an extra key
+    // inside the capsule is refused rather than silently ignored.
+    expect(
+      check(
+        characterRecord({
+          stance: { capsuleRadiusMetres: 0.35, capsuleHalfHeightMetres: 0.6, massKg: 1.8, crouch: true },
+        }),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("keeps movement to the canon vocabulary rather than accepting any verb", () => {
+    // 02:75 plus D-104 and 09:76-78 fix what the animation and physics layers may be asked for; an
+    // unlisted member would be a request for a capability no packet has scoped.
+    expect(check(characterRecord({ movementSet: ["walk", "fly"] })).ok).toBe(false);
+    expect(check(characterRecord({ movementSet: [] })).ok).toBe(false);
+    expect(
+      check(
+        characterRecord({
+          movementSet: ["walk", "run", "sprint", "jump", "climb", "vault", "parkour", "ragdoll_stunt", "ride_vehicle"],
+        }),
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("keys animation clips by name, because 07 addresses a clip by name", () => {
+    // 07:368's step is `{"type":"anim","actor":"char.beulah","clip":"charge_run"}`. An array of
+    // unnamed clips cannot answer that address, so the keying is the contract, not a stylistic choice.
+    expect(check(characterRecord({ animationClips: [{ name: "idle", loop: true }] })).ok).toBe(false);
+    expect(check(characterRecord({ animationClips: {} })).ok).toBe(false);
+    expect(
+      check(characterRecord({ animationClips: { Charge_Run: { states: ["run"], loop: true } } })).ok,
+    ).toBe(false);
+    expect(
+      check(characterRecord({ animationClips: { charge_run: { states: ["run"], loop: true } } })).ok,
+    ).toBe(true);
+    // The name is free, the state it belongs to is not: states are the animation-layer vocabulary.
+    expect(
+      check(characterRecord({ animationClips: { charge_run: { states: ["teleport"], loop: true } } })).ok,
+    ).toBe(false);
+  });
+
+  it("refuses an unknown field, an off-grammar id, a lowercase label, and a fourth model stage", () => {
+    // `additionalProperties: false` is what turns "did someone mean to add a field?" into a gate
+    // failure instead of a field no loader ever reads. `modelStage` carries 02:523's
+    // placeholder/approved split so CHAR-001's placeholder cannot be mistaken for final art.
+    expect(check(characterRecord({ teleportTo: "zone.north_entrance" })).ok).toBe(false);
+    expect(check(characterRecord({ id: "character.fat_freddy" })).ok).toBe(false);
+    expect(check(characterRecord({ debugLabel: "fat_freddy" })).ok).toBe(false);
+    expect(check(characterRecord({ modelStage: "final" })).ok).toBe(false);
   });
 });
 
