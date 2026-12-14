@@ -1,0 +1,612 @@
+import { describe, expect, it, vi } from "vitest";
+import { BoxGeometry, Color, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, type Scene, type Camera, type Material, type Object3D } from "three";
+import type {
+  CameraState,
+  IRenderer,
+  QualityTier,
+  RenderEntity,
+  RenderFrame,
+  RendererBackend,
+  VfxCue,
+  ZoneId,
+} from "@rbr2/shared";
+
+import {
+  BackendConflictError,
+  BackendUnavailableError,
+  type BackendLoaderMap,
+  type BackendRenderStats,
+  type BackendRenderer,
+} from "./backend-port";
+import { DEFAULT_CAMERA_STATE } from "./camera-rig";
+import { HALLWAY_MAIN_ZONE, HALLWAY_MAIN_ZONE_LITERAL, HALLWAY_STUB_RENDERABLES } from "./hallway-stub";
+import {
+  createThreeRenderer,
+  DEFAULT_ZONE_STUB_FOR,
+  RendererDisposedError,
+  SCENE_BACKGROUND_COLOR,
+  ThreeRenderer,
+  type ThreeRendererOptions,
+} from "./render-three";
+import { VFX_LIFETIME_TICKS } from "./vfx-ledger";
+import { BACKEND_BUDGET_LIMITS } from "./budgets";
+
+const CANVAS = {
+  addEventListener: () => {},
+  removeEventListener: () => {},
+} as unknown as HTMLCanvasElement;
+
+const HALLWAY = HALLWAY_MAIN_ZONE satisfies ZoneId;
+
+/** A backend that records what the adapter asked of it — no canvas, no GPU. */
+interface FakeBackend {
+  renderer: BackendRenderer;
+  resizeCalls: Array<{ width: number; height: number; dpr: number }>;
+  renders: Array<{ scene: Scene; camera: Camera }>;
+  deviceLostHandlers: Array<() => void>;
+  disposeCount(): number;
+}
+
+function fakeBackend(backend: RendererBackend = "webgl2"): FakeBackend {
+  const resizeCalls: FakeBackend["resizeCalls"] = [];
+  const renders: FakeBackend["renders"] = [];
+  const deviceLostHandlers: Array<() => void> = [];
+  let disposed = 0;
+  const renderer: BackendRenderer = {
+    backend,
+    resize: (width, height, dpr) => {
+      resizeCalls.push({ width, height, dpr });
+    },
+    render: (scene, camera) => {
+      renders.push({ scene, camera });
+    },
+    info: (): BackendRenderStats => ({ drawCalls: 7, triangles: 21 }),
+    onDeviceLost: (handler) => {
+      deviceLostHandlers.push(handler);
+    },
+    dispose: () => {
+      disposed += 1;
+    },
+  };
+  return { renderer, resizeCalls, renders, deviceLostHandlers, disposeCount: () => disposed };
+}
+
+interface Rig {
+  renderer: ThreeRenderer;
+  fake: FakeBackend;
+  warnings: string[];
+}
+
+function rig(
+  backend: RendererBackend = "webgl2",
+  qualityTier: QualityTier = "high",
+  options: Omit<ThreeRendererOptions, "warn"> = {},
+): Rig {
+  const fake = fakeBackend(backend);
+  const warnings: string[] = [];
+  const renderer = new ThreeRenderer(backend, qualityTier, {
+    ...options,
+    backends: options.backends ?? ({ [backend]: async () => fake.renderer } as BackendLoaderMap),
+    warn: (message) => warnings.push(message),
+  });
+  return { renderer, fake, warnings };
+}
+
+async function initialised(backend: RendererBackend = "webgl2", tier: QualityTier = "high"): Promise<Rig> {
+  const setup = rig(backend, tier);
+  await setup.renderer.init(CANVAS, {});
+  return setup;
+}
+
+function frame(tick: number, alpha = 0, camera: CameraState = DEFAULT_CAMERA_STATE): RenderFrame {
+  return { tick, alpha, camera };
+}
+
+function boxAt(entityId: string, x: number, size = 1): RenderEntity {
+  return {
+    entityId,
+    primitive: { kind: "box", size: { x: size, y: size, z: size } },
+    transform: { position: { x, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+  };
+}
+
+function cueAt(vfxId: `vfx.${string}` = "vfx.smoke_bomb", x = 0): VfxCue {
+  return { vfxId, position: { x, y: 1, z: 0 } };
+}
+
+function cameraOf(renderer: ThreeRenderer): PerspectiveCamera {
+  const camera = renderer.sceneGraph().getObjectByName("rbr2.camera");
+  if (!(camera instanceof PerspectiveCamera)) throw new Error("expected the chase camera in the scene graph");
+  return camera;
+}
+
+function meshOf(renderer: ThreeRenderer, entityId: string): Mesh {
+  const mesh = renderer.sceneGraph().getObjectByName(`entity:${entityId}`);
+  if (!(mesh instanceof Mesh)) throw new Error(`expected a mesh for ${entityId}`);
+  return mesh;
+}
+
+function named(scene: Scene, name: string): Object3D | undefined {
+  return scene.getObjectByName(name);
+}
+
+describe("ThreeRenderer scene graph", () => {
+  it("names every root node an inspector or a test needs to find", () => {
+    const { renderer } = rig();
+    const scene = renderer.sceneGraph();
+    expect(scene.name).toBe("rbr2.scene");
+    for (const name of [
+      "rbr2.zones",
+      "rbr2.entities",
+      "rbr2.vfx",
+      "rbr2.light.hemisphere",
+      "rbr2.light.key",
+      "rbr2.camera",
+    ]) {
+      expect(named(scene, name)).toBeDefined();
+    }
+    const background = renderer.sceneGraph().background;
+    expect(background instanceof Color ? background.getHex() : null).toBe(SCENE_BACKGROUND_COLOR);
+  });
+
+  it("installs two scene lights and no shadow caster (06 baked lighting)", () => {
+    const { renderer } = rig();
+    expect(renderer.stats.dynamicLights).toBe(2);
+    expect(named(renderer.sceneGraph(), "rbr2.light.key")?.castShadow).toBe(false);
+    expect(renderer.sceneRenderables()).toBe(0);
+  });
+
+  it("satisfies the app-facing IRenderer contract", () => {
+    const renderer: IRenderer = new ThreeRenderer("webgpu", "low");
+    expect(renderer.backend).toBe("webgpu");
+    expect(renderer.qualityTier).toBe("low");
+    expect(typeof renderer.init).toBe("function");
+    expect(typeof renderer.onDeviceLost).toBe("function");
+    renderer.dispose();
+  });
+});
+
+describe("ThreeRenderer.init", () => {
+  it("loads the backend it was constructed for and reports status", async () => {
+    const setup = rig("webgl2", "medium");
+    const statuses: string[] = [];
+    await setup.renderer.init(CANVAS, { onStatus: (message) => statuses.push(message) });
+    expect(statuses).toHaveLength(2);
+    expect(statuses[0]).toContain("loading three webgl2 backend");
+    expect(statuses[1]).toContain("webgl2 backend ready at dpr");
+  });
+
+  it("hands the loader the tier and the quality-capped pixel ratio", async () => {
+    const contexts: Array<{ qualityTier: QualityTier; dpr: number }> = [];
+    const fake = fakeBackend("webgpu");
+    const renderer = new ThreeRenderer("webgpu", "low", {
+      backends: {
+        webgpu: async (context) => {
+          contexts.push({ qualityTier: context.qualityTier, dpr: context.dpr });
+          return fake.renderer;
+        },
+      },
+    });
+    renderer.resize(1280, 720, 3);
+    await renderer.init(CANVAS, {});
+    // D-704: a 3x device on the low tier renders at 1x, and a surface sized before
+    // init() must still reach the backend that arrives later.
+    expect(contexts).toEqual([{ qualityTier: "low", dpr: 1 }]);
+    expect(fake.resizeCalls).toEqual([{ width: 1280, height: 720, dpr: 1 }]);
+  });
+
+  it("refuses a second init rather than leaking a second GPU context", async () => {
+    const setup = await initialised();
+    await expect(setup.renderer.init(CANVAS, {})).rejects.toThrow(/init\(\) called twice/);
+  });
+
+  it("refuses a forceBackend that contradicts the constructed backend", async () => {
+    const setup = rig("webgl2");
+    await expect(setup.renderer.init(CANVAS, { forceBackend: "webgpu" })).rejects.toBeInstanceOf(
+      BackendConflictError,
+    );
+  });
+
+  it("accepts a forceBackend that agrees with it", async () => {
+    const setup = rig("webgl2");
+    await expect(setup.renderer.init(CANVAS, { forceBackend: "webgl2" })).resolves.toBeUndefined();
+  });
+
+  it("names the missing loader when this build cannot produce the backend", async () => {
+    const other = fakeBackend("webgl2");
+    const setup = rig("webgpu", "high", { backends: { webgl2: async () => other.renderer } });
+    await expect(setup.renderer.init(CANVAS, {})).rejects.toBeInstanceOf(BackendUnavailableError);
+    await setup.renderer.init(CANVAS, {}).catch((error: BackendUnavailableError) => {
+      expect(error.backend).toBe("webgpu");
+      expect(error.available).toEqual(["webgl2"]);
+    });
+  });
+
+  it("rejects init after dispose", async () => {
+    const setup = rig();
+    setup.renderer.dispose();
+    await expect(setup.renderer.init(CANVAS, {})).rejects.toBeInstanceOf(RendererDisposedError);
+  });
+
+  it("routes backend device loss to the shell's handler", async () => {
+    const setup = rig();
+    const noticed = vi.fn();
+    setup.renderer.onDeviceLost(noticed);
+    await setup.renderer.init(CANVAS, {});
+    expect(setup.fake.deviceLostHandlers).toHaveLength(1);
+    setup.fake.deviceLostHandlers.forEach((handler) => handler());
+    expect(noticed).toHaveBeenCalledTimes(1);
+  });
+
+  it("survives device loss before the shell registers a handler", async () => {
+    const setup = await initialised();
+    expect(() => setup.fake.deviceLostHandlers.forEach((handler) => handler())).not.toThrow();
+  });
+});
+
+describe("ThreeRenderer.resize", () => {
+  it("caps the pixel ratio by quality tier and keeps the camera aspect correct", () => {
+    const { renderer } = rig("webgl2", "low");
+    renderer.resize(1280, 720, 3);
+    expect(renderer.stats.surface).toEqual({ width: 1280, height: 720, dpr: 1 });
+    expect(cameraOf(renderer).aspect).toBeCloseTo(1280 / 720, 6);
+  });
+
+  it("passes the capped ratio to the backend, not the device ratio", async () => {
+    const setup = await initialised("webgl2", "medium");
+    setup.fake.resizeCalls.length = 0;
+    setup.renderer.resize(800, 600, 2);
+    expect(setup.fake.resizeCalls).toEqual([{ width: 800, height: 600, dpr: 1.5 }]);
+  });
+});
+
+describe("ThreeRenderer entities", () => {
+  it("builds a named mesh under the entity root", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 3));
+    expect(renderer.stats.entities).toBe(1);
+    expect(renderer.sceneRenderables()).toBe(1);
+    const mesh = meshOf(renderer, "entity.roger");
+    expect(mesh.position.x).toBe(3);
+    expect(mesh.parent?.name).toBe("rbr2.entities");
+  });
+
+  it("draws the interpolated pose, not the last descriptor received", () => {
+    const { renderer } = rig();
+    renderer.update(frame(1, 0));
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    expect(meshOf(renderer, "entity.roger").position.x).toBe(0);
+
+    renderer.update(frame(2, 0));
+    expect(meshOf(renderer, "entity.roger").position.x).toBe(0);
+
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 10));
+    // The mesh stays at the last sampled pose until the next frame tells it where
+    // half-way between ticks looks like.
+    expect(meshOf(renderer, "entity.roger").position.x).toBe(0);
+
+    renderer.update(frame(2, 0.5));
+    expect(meshOf(renderer, "entity.roger").position.x).toBeCloseTo(5, 6);
+  });
+
+  it("places an entity created before any frame at its descriptor transform", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.crate", 4));
+    expect(meshOf(renderer, "entity.crate").position.x).toBe(4);
+  });
+
+  it("restyles an entity inside one tick without nudging it", () => {
+    const { renderer } = rig();
+    renderer.update(frame(1, 0));
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    renderer.update(frame(2, 0));
+    renderer.createOrUpdateEntity({ ...boxAt("entity.roger", 0), color: 0xff0000 });
+    renderer.update(frame(2, 0));
+    expect(meshOf(renderer, "entity.roger").position.x).toBe(0);
+    renderer.update(frame(2, 0));
+    expect(meshOf(renderer, "entity.roger").position.x).toBe(0);
+  });
+
+  it("shares cached geometry and materials across entities", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.a", 0));
+    renderer.createOrUpdateEntity(boxAt("entity.b", 5));
+    expect(meshOf(renderer, "entity.b").geometry).toBe(meshOf(renderer, "entity.a").geometry);
+    expect(renderer.sceneRenderables()).toBe(2);
+  });
+
+  it("removes an entity and forgets its pose", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 1));
+    renderer.removeEntity("entity.roger");
+    expect(renderer.stats.entities).toBe(0);
+    expect(renderer.sceneRenderables()).toBe(0);
+    expect(renderer.sceneGraph().getObjectByName("entity:entity.roger")).toBeUndefined();
+    expect(() => renderer.removeEntity("entity.never.existed")).not.toThrow();
+  });
+
+  it("re-places an entity from the pose buffer after a re-send", () => {
+    const { renderer } = rig();
+    renderer.update(frame(1, 0));
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    renderer.update(frame(2, 0));
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 8));
+    renderer.update(frame(2, 0.25));
+    expect(meshOf(renderer, "entity.roger").position.x).toBeCloseTo(2, 6);
+  });
+});
+
+describe("ThreeRenderer debug labels", () => {
+  it("registers a label with the mesh position it belongs to", () => {
+    const { renderer } = rig();
+    renderer.update(frame(1, 0));
+    renderer.createOrUpdateEntity({ ...boxAt("entity.interactable.door", 2), debugLabel: "door.main" });
+    renderer.update(frame(1, 0));
+    expect(renderer.debugLabels()).toEqual([
+      { entityId: "entity.interactable.door", label: "door.main", position: { x: 2, y: 0, z: 0 } },
+    ]);
+    expect(meshOf(renderer, "entity.interactable.door").userData.debugLabel).toBe("door.main");
+  });
+
+  it("drops a label when the descriptor stops carrying one", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity({ ...boxAt("entity.roger", 0), debugLabel: "roger" });
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    expect(renderer.debugLabels()).toEqual([]);
+    expect(meshOf(renderer, "entity.roger").userData.debugLabel).toBeUndefined();
+  });
+
+  it("drops the label with the entity", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity({ ...boxAt("entity.roger", 0), debugLabel: "roger" });
+    renderer.removeEntity("entity.roger");
+    expect(renderer.debugLabels()).toEqual([]);
+  });
+});
+
+describe("ThreeRenderer zone streaming", () => {
+  it("streams the hallway blockout in and back out", async () => {
+    const { renderer } = rig();
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    expect(renderer.stats.activeZones).toEqual([HALLWAY]);
+    expect(renderer.sceneRenderables()).toBe(HALLWAY_STUB_RENDERABLES);
+    expect(renderer.sceneGraph().getObjectByName(`zone:${HALLWAY}`)?.parent?.name).toBe("rbr2.zones");
+
+    await renderer.setActiveZones([]);
+    expect(renderer.sceneRenderables()).toBe(0);
+    expect(renderer.stats.activeZones).toEqual([]);
+  });
+
+  it("accepts the hallway spelling the content docs use", async () => {
+    const { renderer } = rig();
+    await renderer.setActiveZones([{ zoneId: HALLWAY_MAIN_ZONE_LITERAL as ZoneId, weight: 1 }]);
+    expect(renderer.sceneRenderables()).toBe(HALLWAY_STUB_RENDERABLES);
+  });
+
+  it("warns and carries on for a zone with no content yet", async () => {
+    const { renderer, warnings } = rig();
+    await renderer.setActiveZones([{ zoneId: "zone.classroom.101" as ZoneId, weight: 1 }]);
+    expect(renderer.sceneRenderables()).toBe(0);
+    expect(renderer.stats.activeZones).toEqual([]);
+    expect(warnings.some((message) => message.includes("no scene stub"))).toBe(true);
+  });
+
+  it("keeps entity renderables and zone renderables counted together", async () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    expect(renderer.sceneRenderables()).toBe(HALLWAY_STUB_RENDERABLES + 1);
+  });
+
+  it("holds a cross-fading zone visible at partial weight", async () => {
+    const { renderer } = rig();
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 0.5 }]);
+    expect(renderer.sceneGraph().getObjectByName(`zone:${HALLWAY}`)?.visible).toBe(true);
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 0 }]);
+    expect(renderer.sceneGraph().getObjectByName(`zone:${HALLWAY}`)?.visible).toBe(false);
+    expect(renderer.stats.activeZones).toEqual([HALLWAY]);
+  });
+});
+
+describe("ThreeRenderer VFX", () => {
+  it("places a pooled marker and ages it out on the simulation clock", () => {
+    const { renderer } = rig();
+    renderer.update(frame(100, 0));
+    renderer.spawnVfx(cueAt());
+    expect(renderer.stats.vfxActive).toBe(1);
+    expect(renderer.sceneRenderables()).toBe(1);
+
+    renderer.update(frame(100 + VFX_LIFETIME_TICKS - 1, 0));
+    expect(renderer.stats.vfxActive).toBe(1);
+    renderer.update(frame(100 + VFX_LIFETIME_TICKS, 0));
+    expect(renderer.stats.vfxActive).toBe(0);
+    expect(renderer.sceneRenderables()).toBe(0);
+  });
+
+  it("shares one marker geometry across cues", () => {
+    const { renderer } = rig();
+    renderer.spawnVfx(cueAt("vfx.smoke_bomb", 0));
+    renderer.spawnVfx(cueAt("vfx.tart", 2));
+    const markers = renderer.sceneGraph().getObjectByName("rbr2.vfx")?.children ?? [];
+    const first = markers[0];
+    const second = markers[1];
+    if (!(first instanceof Mesh) || !(second instanceof Mesh)) throw new Error("expected two markers");
+    expect(second.geometry).toBe(first.geometry);
+    expect(second.material).toBe(first.material);
+  });
+
+  it("drops cues past the backend VFX ceiling instead of stalling the frame", () => {
+    const { renderer, warnings } = rig("webgl2");
+    const limit = BACKEND_BUDGET_LIMITS.webgl2.vfxInstances;
+    for (let index = 0; index < limit + 3; index += 1) {
+      renderer.spawnVfx(cueAt(index % 2 === 0 ? "vfx.smoke_bomb" : "vfx.tart", index));
+    }
+    expect(renderer.stats.vfxActive).toBe(limit);
+    expect(renderer.stats.vfxDropped).toBe(3);
+    expect(warnings.some((message) => message.includes("VFX budget full"))).toBe(true);
+  });
+});
+
+describe("ThreeRenderer camera", () => {
+  it("applies a camera state set outside the frame loop", () => {
+    const { renderer } = rig();
+    const state: CameraState = {
+      target: { x: 0, y: 1, z: 0 },
+      distance: 6,
+      yaw: Math.PI / 2,
+      pitch: 0,
+      fieldOfViewDeg: 60,
+    };
+    renderer.setCameraState(state);
+    expect(renderer.currentCameraState()).toBe(state);
+    expect(cameraOf(renderer).position.x).toBeCloseTo(6, 6);
+    expect(cameraOf(renderer).position.y).toBeCloseTo(1, 6);
+  });
+
+  it("lets the frame's camera win, per frame", () => {
+    const { renderer } = rig();
+    renderer.setCameraState({ ...DEFAULT_CAMERA_STATE, yaw: Math.PI / 2 });
+    renderer.update(frame(1, 0, DEFAULT_CAMERA_STATE));
+    expect(renderer.currentCameraState()).toBe(DEFAULT_CAMERA_STATE);
+    expect(cameraOf(renderer).position.x).toBeCloseTo(0, 5);
+    expect(cameraOf(renderer).position.z).toBeCloseTo(
+      DEFAULT_CAMERA_STATE.distance * Math.cos(DEFAULT_CAMERA_STATE.pitch),
+      5,
+    );
+  });
+});
+
+describe("ThreeRenderer frame calls", () => {
+  it("pushes the scene and camera to the backend and records its counters", async () => {
+    const setup = await initialised();
+    setup.renderer.render(frame(1, 0));
+    expect(setup.fake.renders).toHaveLength(1);
+    expect(setup.fake.renders[0]?.scene).toBe(setup.renderer.sceneGraph());
+    expect(setup.fake.renders[0]?.camera).toBe(cameraOf(setup.renderer));
+    expect(setup.renderer.stats.framesRendered).toBe(1);
+    expect(setup.renderer.stats.backendStats).toEqual({ drawCalls: 7, triangles: 21 });
+  });
+
+  it("renders without a backend while the shell has not initialised one", () => {
+    const { renderer } = rig();
+    expect(() => renderer.render(frame(1, 0))).not.toThrow();
+    expect(renderer.stats.framesRendered).toBe(1);
+    expect(renderer.stats.backendStats).toEqual({ drawCalls: null, triangles: null });
+  });
+
+  it("keeps update and render idempotent for the same frame", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    renderer.update(frame(2, 0.5));
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 10));
+    renderer.update(frame(2, 0.5));
+    const first = meshOf(renderer, "entity.roger").position.x;
+    renderer.render(frame(2, 0.5));
+    renderer.render(frame(2, 0.5));
+    expect(meshOf(renderer, "entity.roger").position.x).toBeCloseTo(first, 6);
+    expect(renderer.stats.framesUpdated).toBe(2);
+    expect(renderer.stats.framesRendered).toBe(2);
+  });
+
+  it("advances render state while paused without painting", () => {
+    const { renderer } = rig();
+    renderer.update(frame(1, 0));
+    renderer.update(frame(2, 0));
+    expect(renderer.stats.framesUpdated).toBe(2);
+    expect(renderer.stats.framesRendered).toBe(0);
+  });
+});
+
+describe("ThreeRenderer budgets", () => {
+  it("reports no violations for a scene inside the backend budget", () => {
+    const { renderer, warnings } = rig();
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    expect(renderer.stats.budgetViolations).toEqual([]);
+    expect(warnings).toEqual([]);
+  });
+
+  it("warns once while the scene stays over the draw-call budget", async () => {
+    const geometry = new BoxGeometry(1, 1, 1);
+    const material = new MeshBasicMaterial();
+    const limit = BACKEND_BUDGET_LIMITS.webgl2.drawCalls;
+    const { renderer, warnings } = rig("webgl2", "high", {
+      zoneStubFor: () => {
+        const root = new Group();
+        for (let index = 0; index < limit + 1; index += 1) root.add(new Mesh(geometry, material));
+        return { root };
+      },
+    });
+
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    renderer.update(frame(1, 0));
+    renderer.update(frame(2, 0));
+
+    expect(renderer.stats.budgetViolations.map((violation) => violation.dimension)).toEqual(["drawCalls"]);
+    expect(warnings.filter((message) => message.includes("drawCalls"))).toHaveLength(1);
+    renderer.dispose();
+  });
+
+  it("keeps the scene's two lights inside the WebGL2 light budget", () => {
+    const { renderer } = rig("webgl2");
+    expect(renderer.stats.dynamicLights).toBeLessThan(BACKEND_BUDGET_LIMITS.webgl2.dynamicLights);
+  });
+});
+
+describe("ThreeRenderer dispose", () => {
+  it("frees the backend, the shared resources and the scene graph", async () => {
+    const setup = await initialised();
+    const { renderer, fake } = setup;
+    renderer.createOrUpdateEntity(boxAt("entity.roger", 0));
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+
+    const mesh = meshOf(renderer, "entity.roger");
+    const geometryDispose = vi.spyOn(mesh.geometry, "dispose");
+    const materialDispose = vi.spyOn(mesh.material as Material, "dispose");
+
+    renderer.dispose();
+
+    expect(fake.disposeCount()).toBe(1);
+    expect(geometryDispose).toHaveBeenCalledTimes(1);
+    expect(materialDispose).toHaveBeenCalledTimes(1);
+    expect(renderer.sceneGraph().children).toHaveLength(0);
+    expect(renderer.stats.disposed).toBe(true);
+    expect(renderer.stats.entities).toBe(0);
+    expect(renderer.debugLabels()).toEqual([]);
+  });
+
+  it("is idempotent and never disposes the backend twice", async () => {
+    const setup = await initialised();
+    setup.renderer.dispose();
+    setup.renderer.dispose();
+    expect(setup.fake.disposeCount()).toBe(1);
+  });
+
+  it("rejects every frame-loop call after dispose", async () => {
+    const setup = await initialised();
+    setup.renderer.dispose();
+    const { renderer } = setup;
+    expect(() => renderer.resize(10, 10, 1)).toThrow(RendererDisposedError);
+    expect(() => renderer.update(frame(1, 0))).toThrow(RendererDisposedError);
+    expect(() => renderer.render(frame(1, 0))).toThrow(RendererDisposedError);
+    expect(() => renderer.createOrUpdateEntity(boxAt("entity.roger", 0))).toThrow(RendererDisposedError);
+    expect(() => renderer.removeEntity("entity.roger")).toThrow(RendererDisposedError);
+    expect(() => renderer.spawnVfx(cueAt())).toThrow(RendererDisposedError);
+    expect(() => renderer.setCameraState(DEFAULT_CAMERA_STATE)).toThrow(RendererDisposedError);
+    await expect(renderer.setActiveZones([])).rejects.toBeInstanceOf(RendererDisposedError);
+  });
+});
+
+describe("renderer factory helpers", () => {
+  it("createThreeRenderer maps a detected capability onto the adapter", () => {
+    const renderer = createThreeRenderer({ backend: "webgpu", qualityTier: "medium" });
+    expect(renderer.backend).toBe("webgpu");
+    expect(renderer.qualityTier).toBe("medium");
+    renderer.dispose();
+  });
+
+  it("DEFAULT_ZONE_STUB_FOR knows only the hallway blockout", () => {
+    expect(DEFAULT_ZONE_STUB_FOR(HALLWAY)).not.toBeNull();
+    expect(DEFAULT_ZONE_STUB_FOR(HALLWAY_MAIN_ZONE_LITERAL as ZoneId)).not.toBeNull();
+    expect(DEFAULT_ZONE_STUB_FOR("zone.gymnasium" as ZoneId)).toBeNull();
+  });
+});
