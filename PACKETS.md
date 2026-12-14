@@ -5,24 +5,30 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CORE-002` — authority state machine stub: patrol → suspicious → chase →
-catch → BUSTED stub → return (D-307). Implemented on `task/CORE-002-authority-state-machine` as
-a single packet — the pre-authorised CORE-002a/002b split was not needed:
-`packages/game-core/src/authorities/movement.ts`, `tuning.ts` and `state-machine.ts` with their
-three suites (59 unit tests), the barrel exports in `src/index.ts`, and
-`test/authority-state-machine.test.ts` on the integration project (5 cases: the whole D-307
-chain asserted as a bus trace, BUSTED counted in simulated seconds, escape by breaking line of
-sight, 30 Hz versus 60 Hz catching at the same simulated second, and the overlay's authority
-segment through `formatDebugOverlay`). The machine stays pure game-core: no three, no Rapier,
-no DOM, and no `packages/shared` edit — `catch` and `BUSTED`, which `AuthorityState` cannot
-name, ride on `AuthorityPhase` plus `authority.caught` / `busted.started` /
-`busted.finished`. 503 unit and 24 integration tests green, lint and every typecheck project
-clean, `pnpm build` unchanged from the RNDR-001b baseline, content and asset gates still
-loud-skipping. Not done: browser smoke evidence — nothing is registered in
-`apps/web/src/boot.ts` (Architecture-owned), so the overlay keeps printing
-`authorities: none` until an authority is wired, and SMOKE-001's slice line still waits on that
-seam. Packet file: [`docs/packets/CORE-002.md`](docs/packets/CORE-002.md).
-**Previous packets:** `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
+**Current packet:** `CONTENT-001` — content schemas + validator CLI + north entrance zone data +
+debug labels (D-301, D-304, D-308, D-501, D-502, D-504). In progress on
+`task/CONTENT-001-content-schemas` as a single packet. `@rbr2/content` now owns the layout contract
+(`CONTENT_DIRS`, `CONTENT_KIND_DIRECTORIES`, `CONTENT_PACK_SCHEMA_VERSION`) and ships four draft-07
+JSON Schemas (`zone`, `prop`, `flag`, `manifest`) as data under `packages/content/schemas/` — data,
+not TS constants, because the eslint import boundary admits only `@rbr2/shared` into
+`tools/*/src/**` (CCR-3). `tools/content-validate` gained the schema half: Ajv 8 in strict mode, a
+schema registered per id prefix, and rules for manifest-registered kinds, directory/prefix
+agreement, whole-file conformance, manifest ownership of zones, boot-zone validity (`zone.*` +
+`streamingPriority: "boot"`, unresolvable = error), reverse edges for every zone connection, D-502
+interactable density along the boot path (1.2 m/s × 15 s), and debug-label format/uniqueness — all
+behind ARCH-001's CLI contract, exit codes, `--json` shape and loud-skip behaviour. The pack itself is
+`manifest.json` + `zones/north_entrance.json` + six `props/north_entrance.json` records +
+`world_flags/morning_arrival.json`, and `pnpm content:validate` exits 0 with zero errors and exactly
+one allowed warning: the pending `toZoneId` reference to `zone.hallway_north_1`, which CONTENT-002
+lands as a record. 559 unit and 24 integration tests green, lint and every typecheck project clean,
+`pnpm build` byte-for-byte the CORE-002 chunks (`apps/web` reads no content yet); the content gate is
+a real pass for the first time, assets still loud-skip. Not done: nothing loads the pack at runtime —
+07:134's boot-time pack load lives in `apps/web` (Architecture) and `DEFAULT_BOOT_ZONE_ID` is still
+`zone.hallway.main`; CCR-2 proposes the packet that owns that, and with it the no-screenshot call is
+recorded in the packet's Notes 8. Packet file:
+[`docs/packets/CONTENT-001.md`](docs/packets/CONTENT-001.md).
+
+**Previous packets:** `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
 (`7676f2a`); `CORE-001` — CORE-001b merged in PR #6 (`4319ce2`), CORE-001a merged in PR #5
 (`6ce13b1`); `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR #3
 (`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
@@ -98,6 +104,7 @@ made by the human, not by the agent executing a packet.
 | GRND-001b | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | CORE-001b | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | CORE-002 | pass | pass | pass | pass | pass | skip | skip | skip | skip |
+| CONTENT-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
 unit tests, 14 integration tests, and `pnpm build` emits a separate `rapier-*.js`
@@ -117,6 +124,18 @@ integration tests (4 files — the new `test/authority-state-machine.test.ts` co
 emitting the same chunks as RNDR-001b (4,336.73 kB `rapier-*.js`, 797.75 kB app chunk) because
 `apps/web` does not import the new module yet. `docker:build` and `e2e` were not run locally and
 stay skip-gated (DEPLOY-001 / SMOKE-001).
+
+The CONTENT-001 row was measured on `task/CONTENT-001-content-schemas`: 559 unit tests (30 files —
+`tools/content-validate` contributes 61 across three suites, `packages/content/src/index.test.ts` 10),
+24 integration tests (4 files — `test/tooling-gates.test.ts` contributes 12 after its granted fixture
+grew from one bare record to a whole pack fragment), `eslint .` clean, every typecheck project and
+`tsconfig.tests.json` clean, and `pnpm build` emitting the same chunks as CORE-002 (4,336.73 kB
+`rapier-*.js`, 797.75 kB app chunk) because `apps/web` reads no content. **The content column is a
+pass rather than a skip for the first time:** `pnpm content:validate` exits 0 over the shipped pack —
+4 files, 0 errors, 1 warning — and the warning is the packet's own pending edge into
+`zone.hallway_north_1` (CONTENT-002 turns it into a record). `recordCount` in that output is ARCH-001's
+object-node count, not a record count; per-kind truth is in `kindCounts` (flag 1, props 6, zone 1). The
+assets gate is still a loud skip — no packet has produced media for `content/palettes` yet.
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);
 the workflow renders them into every run summary so a skip can never be read as

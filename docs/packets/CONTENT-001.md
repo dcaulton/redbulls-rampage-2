@@ -143,7 +143,9 @@ IDs are not created (Notes 2).
   `json/world_flags/morning_arrival.json`.
 - **Code** — `packages/content/src/index.ts` (declared layout + constants),
   `tools/content-validate/src/schemas.ts` (load + registry + document classification),
-  `tools/content-validate/src/validate.ts` (schema pass, pack semantics, report wording).
+  `tools/content-validate/src/validate.ts` (schema pass, pack semantics, report wording), and
+  `tools/content-validate/src/index.ts` (package entry now re-exports both halves, so a later packet
+  can drive validation without going through the CLI).
 - **Tests** — `packages/content/src/index.test.ts` (pack/layout invariants),
   `tools/content-validate/src/schemas.test.ts` (each schema accepts its own record and rejects
   realistic mistakes), `tools/content-validate/src/pack.test.ts` (the shipped pack is clean through
@@ -205,6 +207,28 @@ IDs are not created (Notes 2).
 - [x] No-touch paths untouched (only `packages/content/**`, `tools/content-validate/**`,
   `docs/packets/`, `PACKETS.md`, plus the granted `test/tooling-gates.test.ts` fixture)
 - [x] No new canon invented (Notes 4 lists every authored number as a map-agent metric under D-501)
+
+## Verification (measured on `task/CONTENT-001-content-schemas`)
+
+- **Content gate** — `pnpm content:validate` exits 0 and is not a skip for the first time:
+  `content:validate: 4 file(s), 51 record(s), 0 error(s), 1 warning(s)` plus
+  `kinds — flag: 1, props: 6, zone: 1; manifest: yes; 4 schema(s) from …/packages/content/schemas`.
+  The single warning is the one pending edge the packet allows:
+  `zones/north_entrance.json: field "toZoneId" references "zone.hallway_north_1" which no content
+  record declares`. The 8 records show as 51 because `recordCount` keeps ARCH-001's object-node
+  semantics (Notes 9); `kindCounts` is the per-kind truth and the `--json` report carries both.
+- **Unit** — `pnpm test`: 559 tests across 30 files green. This packet adds
+  `packages/content/src/index.test.ts` (10), `tools/content-validate/src/schemas.test.ts` (16) and
+  `tools/content-validate/src/pack.test.ts` (29); `validate.test.ts` (16) carries the ARCH-001 rules.
+- **Integration** — `pnpm test:integration`: 24 tests across 4 files green;
+  `test/tooling-gates.test.ts` contributes 12 (six per validator), including the repo-default
+  no-flags CLI run against the real pack.
+- **Lint / typecheck / build** — `eslint .` clean; `pnpm -r typecheck` and `pnpm typecheck:root`
+  (`tsconfig.tests.json`) clean; `pnpm build` emits the same chunks as the CORE-002 baseline
+  (4,336.73 kB `rapier-*.js`, 797.75 kB app chunk) because `apps/web` does not read content yet.
+- **Bad records stay red** — the granted fixture's duplicate-id case exits 1 naming `prop.bleachers`
+  (`test/tooling-gates.test.ts`), and the schema-shape mistakes are covered record-by-record in
+  `schemas.test.ts` / `pack.test.ts` rather than by a manual step.
 
 ## Scope budget
 
@@ -300,6 +324,17 @@ candidates that were deliberately left out: `prank.*` / `stunt.*` / `challenge.*
     needs it); 05's free-form hook targets (`inventory.add('item.bottle_rocket')`) stay plain strings
     and are *not* reference-checked, so `hooks` cannot smuggle behaviour the schema has not seen.
     Request CCR-1 asks 05 to adopt the same spellings.
+11. **`packages/content/src/index.test.ts` deliberately reads no files.** `packages/content/tsconfig.json`
+     extends `tsconfig.base.json`, whose `"types": []` means `@types/node` is not visible anywhere in
+     this package (and the package has to stay browser-safe to import at boot, D-310). So the layout
+     rules that are constant-level — one directory per kind, every prefix inside the shared grammar, an
+     explicit schema/no-schema decision per kind, uniqueness, frozen data — are asserted there against
+     `CONTENT_DIRS` / `CONTENT_KIND_DIRECTORIES` / `CONTENT_PACK_SCHEMA_VERSION`; the rules that need the
+     shipped files (the four files and their record counts, unique `SCREAMING_SNAKE_CASE` debug labels,
+     the directories actually in use) run in `tools/content-validate/src/pack.test.ts`, which has node
+     types and owns the validator. The CLI cannot close that loop itself: Notes 1's boundary admits only
+     `@rbr2/shared`, so the directory assertion there is pinned as literals and cross-referenced by
+     comment to this package's table.
 
 ### Context Change Requests (D-807 — for the human to apply)
 
@@ -341,6 +376,12 @@ candidates that were deliberately left out: `prank.*` / `stunt.*` / `challenge.*
   for the fixture; once per-record schemas exist the record is genuinely invalid, so the fixture —
   not the assertion — is what must change. **Status: approved by the human for this packet only**
   before work began. **Blocking: yes** without the grant (any strict schema would red a Tooling test).
+  **What landed (one step wider than the request, same grant):** the fixture is a whole pack fragment
+  — `manifest.json`, two zones joined by a connection in each direction, and the `prop.bleachers`
+  record — not the record alone. A lone record cannot satisfy the rules this packet adds:
+  `zone.schema.json` puts `minItems: 1` on `connections` (05: connections are bidirectional), the
+  connection needs a target zone, and every declared zone must be owned by a `manifest.pack[]` entry.
+  Still exactly one fixture, no assertion weakened, no `assets:validate` case touched.
 - Nothing else outside Content / Map was written. `packages/shared/**`, `eslint.config.js`,
   `pnpm-lock.yaml`, `apps/web/**` and every other workstream package are untouched —
   `git diff --name-only main...HEAD` is the evidence.
