@@ -252,8 +252,8 @@ with no gain, suspicion decays at `suspicionDecayPerSecond`.
 
 ## Definition of done checklist
 
-See "Finished state" at the foot of this file — filled in with the implementation commit,
-which is how CORE-001a recorded the same thing.
+Checked in the "Finished state" section at the foot of this file, which is how CORE-001a
+recorded the same thing.
 
 ## Scope budget
 
@@ -351,7 +351,147 @@ test + wiring request. It did not overrun, so it ships as one packet.
 
 ## Finished state
 
-_To be written by the implementation commit._
+Branch `task/CORE-002-authority-state-machine`, one implementation commit plus this
+bookkeeping. The packet did not overrun its 2-hour budget, so CORE-002a/002b ship together.
+
+### Files added / changed
+
+| File | Lines | What it is |
+| --- | --- | --- |
+| `packages/game-core/src/authorities/movement.ts` | 80 | `distanceBetween`, `moveToward` (arrives exactly, never overshoots), `nearestWaypoint`, `isFiniteVector`, `copyVector` |
+| `packages/game-core/src/authorities/movement.test.ts` | 130 | 16 cases |
+| `packages/game-core/src/authorities/tuning.ts` | 218 | `AuthorityTuning` (17 named thresholds), `DEFAULT_AUTHORITY_TUNING`, `BUSTED_SEQUENCE_SECONDS`, `sightRadiusFor`, `suspicionRateFor`, `noiseSuspicionFor`, `clampSuspicion`, `resolveTuning` |
+| `packages/game-core/src/authorities/tuning.test.ts` | 185 | 21 cases |
+| `packages/game-core/src/authorities/state-machine.ts` | 491 | `createAuthorityStateMachine` — a `FixedLoopSystem` over the injected bus + heat system, plus `AuthorityPhase` / `AuthorityStatus` |
+| `packages/game-core/src/authorities/state-machine.test.ts` | 480 | 22 cases |
+| `packages/game-core/src/index.ts` | +27 | Barrel: the three modules' public names (nothing else re-exported) |
+| `test/authority-state-machine.test.ts` | 313 | 5 integration cases on the `integration` vitest project |
+| `docs/packets/CORE-002.md` | — | This file |
+| `PACKETS.md` | — | Current-packet block, rows 4/5/6 statuses, one gate-state row |
+
+No `packages/shared`, `apps/web`, config, or `docs/context/**` file is touched. No new
+dependency in `packages/game-core/package.json`.
+
+### Behaviour, as built
+
+`tick(fixedDt)` runs an ordered cycle: **refresh perception → evaluate escalation → advance
+the BUSTED sequence → apply phase-specific steering → commit suspicion → publish transitions
+→ re-evaluate a catch**. The ordering is load-bearing and each step carries a comment:
+
+- Catch is evaluated *last* so the steering step cannot move the authority after the catch
+  has parked it, and the BUSTED park is honoured by every steering step (patrol, suspicious
+  walk and chase all bail out while the phase is not `active`).
+- A witnessed `prank.effect` is attributed **immediately** — the effect is credited before the
+  per-second suspicion integration, so a prank seen end-to-end cannot cool below the threshold
+  on the tick that witnessed it. That is why `suspicionWitnessBonus` is 0.75 rather than
+  exactly `suspicionThreshold` 0.6: decay runs before the threshold is judged on some paths,
+  and a bonus that only just reached 0.6 could be nudged back under it by its own tick.
+- A catch requires `distance <= catchRadiusMps` **and** line of sight; losing sight while the
+  phase is `catch` reverts to chase rather than busting a Roger who is no longer there.
+- Chase steers toward `lastSeenPosition`, not live target reports, so an authority that lost
+  sight is still walking to where Roger *was* (03:141). It picks the target up again the
+  moment he re-enters `sightRadiusFor(heat)`.
+- Noise never makes a chase: it raises suspicion and moves the *investigation point*
+  (D-304/D-305 — the source cannot be attributed).
+- BUSTED advances only on fixed ticks; `skipBusted()` is not on the tick path, so it works
+  even if a cutscene holds the loop (Note 10).
+- `dispose()` detaches every bus listener the machine added, and construction validates the
+  route, the start waypoint and the tuning overrides (a bad option throws at boot instead of
+  producing an authority that chases nothing).
+
+### Commands run, with results
+
+All from the repo root on the branch, Node 24:
+
+| Command | Result |
+| --- | --- |
+| `pnpm --filter @rbr2/game-core test -- src/authorities` | pass — 3 files, 59 tests (movement 16, tuning 21, state-machine 22) |
+| `pnpm --filter @rbr2/game-core typecheck` | pass — 0 `error TS` |
+| `pnpm lint` (`eslint .`) | pass — 0 problems repo-wide |
+| `pnpm test` (unit project) | pass — 27 files, **503 tests** |
+| `pnpm typecheck` (every workspace package + `apps/web`) | pass — 0 `error TS` |
+| `pnpm typecheck:root` (`tsconfig.tests.json`) | pass |
+| `npx vitest run --config vitest.integration.config.ts test/authority-state-machine.test.ts` | pass — 5 tests |
+| `pnpm test:integration` | pass — 4 files, **24 tests** |
+| `pnpm build` | pass — `rapier-*.js` 4,336.73 kB (1,645.19 gzip) and `index-*.js` 797.75 kB (209.55 gzip), unchanged from the RNDR-001b baseline; only the standing chunk-size warning |
+| `pnpm content:validate` | exit 0, **loud SKIP** (`packages/content/json` absent — CONTENT-001) |
+| `pnpm assets:validate` | exit 0, **loud SKIP** (`assets/` absent — ART-001) |
+| `pnpm docker:build` / `pnpm test:e2e` | not run here; unchanged and skip-gated (DEPLOY-001 / SMOKE-001) |
+
+### Acceptance criteria → where they are proven
+
+| Acceptance line | Code | Test |
+| --- | --- | --- |
+| D-307 six-state chain | `state-machine.ts` transitions + `AuthorityPhase` | `state-machine.test.ts` escalation and catch/BUSTED cases; integration case 1 asserts the whole bus trace `authority.suspicious → authority.chase → authority.caught → busted.started → busted.finished → …→ patrol` |
+| Suspicion from noise **cannot** chase (D-304/305) | out-of-sight `prank.effect` sets `investigationPoint`, never `targetId` | unit "far noise raises suspicion but never starts a chase"; integration case 1's opening legs |
+| A witnessed prank escalates | `suspicionWitnessBonus` 0.75 > 0.6 threshold | unit "witnessed prank escalates in one tick"; `tuning.test.ts` pins the margin over threshold |
+| Suspicion decays back to patrol | `suspicionDecayPerSecond` + `authority.lost` (`reason: "suspicion cooled"`) | unit "suspicion decays to patrol and publishes authority.lost" |
+| Chase ends in escape (D-308) | `loseInterestSeconds` = 6 without sight → `authority.lost` → `return` | unit "loss of interest ends chase"; integration case 3 (escape branch) |
+| Catch → BUSTED, heat cleared | catch sets `phase = "catch"`, publishes `authority.caught` + `busted.started` (`durationMs: 30000`), calls `heat.clearHeat()` | unit "catch publishes caught/busted.started and clears heat"; integration case 1 asserts heat is 0 *during* the sequence |
+| 30 seconds of **simulated** time (03:151) | `bustedSecondsLeft` decremented by `fixedDt` only | unit "BUSTED counts simulated seconds, not wall clock"; integration case 2 |
+| Skippable (D-315) | `skipBusted()` outside the tick path | unit "skipBusted finishes the sequence"; integration case 2 reaches `busted.finished` through the timer, not the skip |
+| Return rejoins the route, patrol resumes | `tickReturn` + `nearestWaypoint` | unit "return rejoins the nearest waypoint"; integration case 1 asserts waypoint 0 and the rejoin position |
+| Heat scales perception (D-302) | `sightRadiusFor`, `suspicionRateFor` | unit "heat 3 sees farther than heat 0 on identical geometry"; `tuning.test.ts` monotonicity |
+| Frame-rate independence (D-708) | everything moves on `fixedDt` | integration case 4: 30 Hz and 60 Hz catch and bust at the same simulated second, same trace, same final state, positions within 0.25 m |
+| Overlay shows authority states (07:394) | `status().state` is an `AuthorityState` | integration case 5: `formatDebugOverlay({ authorities: [state] })` prints the authority segment; unit asserts the machine never leaves the four-value union |
+| Debug label | `AuthorityStatus.debugLabel` = injected `authorityId` | unit factory/lifecycle cases |
+| Bad configuration fails loudly | route, start-waypoint and tuning validation in the factory | unit "invalid route / start waypoint / tuning throws"; "start waypoint and start position are honored" |
+
+### Definition of done
+
+- [x] Unit tests added and passing — 59 new cases across three suites beside their modules.
+- [x] Integration test added and passing — 5 cases; the integration project is 24 tests in 4 files.
+- [x] Lint passes — `eslint .` clean repo-wide.
+- [x] Typecheck passes — every workspace package, `apps/web`, and the root tests project.
+- [x] Build passes — chunk sizes unchanged; game-core's new module is not imported by the app, so nothing extra is bundled.
+- [x] Content / asset validation ran — loud SKIP, exit 0, inputs still not landed.
+- [x] No-touch paths untouched — no `packages/shared`, `apps/web`, config, or `docs/context/**` edit.
+- [x] No new canon invented — ids are constructor arguments; test fixtures are unexported.
+- [x] Docs updated via packet + tracker only.
+- [ ] Container / Playwright gates — skip-gated, unchanged by this packet.
+- [ ] Browser smoke evidence — **cannot**: nothing reaches the browser yet (deviation 3).
+
+### Deviations from the packet, stated plainly
+
+1. **`AuthorityState` was not widened** (Notes 1 stands). `catch` and `BUSTED` ride on
+   `AuthorityPhase = "active" | "catch" | "busted"` plus `authority.caught`, `busted.started`
+   and `busted.finished`. `authority.stateChanged` never leaves the shipped four-value union,
+   so no consumer receives a value its type forbids. The ARCH-003 request — widen the union or
+   rule the six-state chain a game-core detail — stays open; if the union widens,
+   `AuthorityPhase` is deleted and the same transitions read `state` directly.
+2. **`suspicionWitnessBonus` is 0.75, not the 0.6 this packet drafted.** Decay is applied before
+   the threshold is judged on some tick paths, so a bonus that only just reached the threshold
+   could be pushed back under it by the tick that witnessed the prank. The value is now pinned
+   by an explicit "decisively above threshold" assertion in `tuning.test.ts` instead of being an
+   accidental coincidence with the threshold.
+3. **No browser wiring** (Notes 8 stands). `apps/web/src/boot.ts` does not construct an
+   authority; the overlay keeps printing `authorities: none` until Architecture registers one.
+   The integration test — real bus, real `createFixedLoop`, real `createHeatSystem`, real
+   `formatDebugOverlay` — is the executable substitute for the smoke evidence.
+4. **Zone-break escape is not modelled** (Notes 6 stands). `zone.entered` / `zone.exited` carry
+   no `entityId`, so a zone change cannot be attributed to Roger; escape works through distance
+   and the lose-interest timer only.
+5. **Catch is visibility-gated.** Contact inside `catchRadiusMps` while the target is outside
+   `sightRadiusFor(heat)` does not bust — otherwise an authority would punish a Roger who had
+   already broken line of sight (D-308). The packet's transition table did not say either way;
+   the choice is one line in `evaluateCatch` if the balance packet disagrees.
+6. **Kinematic movement, deterministic detection, one authority** — Notes 9, 11 and 12 stand
+   unchanged.
+
+### Handed on
+
+- **ARCH-003**: the `AuthorityState` ruling (Notes 1) and the entity-scoped zone event
+  (Notes 6).
+- **Architecture**: authority wiring in `boot.ts` plus `authorities: [authority.status().state]`
+  into the overlay (Notes 8) — the remaining gate between this machine and SMOKE-001's slice
+  line (08:437).
+- **Workstream 5** (`characters/**`): which canon authority owns the route, Mario's anger
+  meter, the Lunch Lady trigger, and zone-restricted rosters.
+- **The future BUSTED manager** (`packages/game-core/src/busted/**`, PRNK): replaces the
+  duration-only phase; `busted.started` / `busted.finished` are already the contract it needs.
+- **Whoever tunes authority balance**: `DEFAULT_AUTHORITY_TUNING` is the single table, and every
+  number in it is a declared placeholder except `bustedSequenceSeconds` (03:151).
+
 
 
 

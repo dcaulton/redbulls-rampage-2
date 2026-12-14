@@ -5,27 +5,29 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CORE-001` — fixed loop, event bus, heat system, save adapter,
-debug overlay. Executed as the two halves the packet's own "Scope budget" section
-pre-authorises: **CORE-001a** (`packages/game-core/src/core/**` modules + their unit
-tests) on `task/CORE-001-core-loop`, merged in PR #5 (`6ce13b1`), and **CORE-001b**
-(`apps/web` swap + root integration test + `eslint.config.js` exception) on
-`task/CORE-001b-web-boot`. All five module deliverables (`core/event-bus.ts`,
-`core/fixed-loop.ts`, `core/heat.ts`, `core/debug-overlay.ts`, `core/save/**`) ship with
-their unit suites — 144 unit tests in `@rbr2/game-core`. CORE-001b is complete on its
-branch: `apps/web/src/boot.ts` now builds game-core's bus, save stack and heat system and
-runs them on `createFixedLoop`, the `save-loaded` stage reports the adapter's real status,
-`apps/web/src/temporary-event-bus.ts` is deleted, `main.ts` honours
-`settings.showDebugOverlay` and flushes a pending save on unload, `eslint.config.js`
-admits the `@rbr2/game-core` root export, and `test/core-loop-and-save.test.ts` is the
-root integration test the packet's path list named. 270 unit and 19 integration tests
-green, all gates pass with the usual four skips. Not done: the browser smoke evidence,
-which this environment cannot produce. Packet file:
-[`docs/packets/CORE-001.md`](docs/packets/CORE-001.md).
-**Previous packets:** `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR
-#3 (`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
-(`932a3c7`). Task branches for merged packets may still be on origin and should be
-deleted (08:207).
+**Current packet:** `CORE-002` — authority state machine stub: patrol → suspicious → chase →
+catch → BUSTED stub → return (D-307). Implemented on `task/CORE-002-authority-state-machine` as
+a single packet — the pre-authorised CORE-002a/002b split was not needed:
+`packages/game-core/src/authorities/movement.ts`, `tuning.ts` and `state-machine.ts` with their
+three suites (59 unit tests), the barrel exports in `src/index.ts`, and
+`test/authority-state-machine.test.ts` on the integration project (5 cases: the whole D-307
+chain asserted as a bus trace, BUSTED counted in simulated seconds, escape by breaking line of
+sight, 30 Hz versus 60 Hz catching at the same simulated second, and the overlay's authority
+segment through `formatDebugOverlay`). The machine stays pure game-core: no three, no Rapier,
+no DOM, and no `packages/shared` edit — `catch` and `BUSTED`, which `AuthorityState` cannot
+name, ride on `AuthorityPhase` plus `authority.caught` / `busted.started` /
+`busted.finished`. 503 unit and 24 integration tests green, lint and every typecheck project
+clean, `pnpm build` unchanged from the RNDR-001b baseline, content and asset gates still
+loud-skipping. Not done: browser smoke evidence — nothing is registered in
+`apps/web/src/boot.ts` (Architecture-owned), so the overlay keeps printing
+`authorities: none` until an authority is wired, and SMOKE-001's slice line still waits on that
+seam. Packet file: [`docs/packets/CORE-002.md`](docs/packets/CORE-002.md).
+**Previous packets:** `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
+(`7676f2a`); `CORE-001` — CORE-001b merged in PR #6 (`4319ce2`), CORE-001a merged in PR #5
+(`6ce13b1`); `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR #3
+(`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
+(`932a3c7`). Task branches for merged packets may still be on origin and should be deleted
+(08:207).
 
 ## How to tell what is happening right now
 
@@ -50,9 +52,9 @@ made by the human, not by the agent executing a packet.
 | 1 | ARCH-001 | Monorepo scaffold, Vite boot, renderer selection stub, CI skeleton | — | **MERGED** (PR #1, `932a3c7`) |
 | 2 | ARCH-002 | ~~Shared interfaces v0~~ → **re-scoped**: CI on GitHub, PR template, packet template, this tracker | ARCH-001 | **IN PROGRESS** (`task/ARCH-002-workflow`) |
 | 3 | GRND-001 | Rapier WASM adapter stub + character capsule + WebGL2 smoke boot | ARCH-002 | PACKET DRAFTED — awaiting approval |
-| 4 | RNDR-001 | render-three adapter stub: WebGPU/WebGL2 detection, camera, empty hallway floor stub | ARCH-002 | QUEUED |
-| 5 | CORE-001 | Fixed loop, event bus implementation, heat system, save adapter stub, debug overlay | ARCH-002 | **IN PROGRESS** (`task/CORE-001b-web-boot`) — CORE-001a merged (PR #5), CORE-001b implemented, awaiting PR |
-| 6 | CORE-002 | Authority state machine stub: patrol → suspicious → chase → catch → BUSTED stub → return | CORE-001 | QUEUED |
+| 4 | RNDR-001 | render-three adapter stub: WebGPU/WebGL2 detection, camera, empty hallway floor stub | ARCH-002 | **MERGED** (RNDR-001a PR #7 `7676f2a`, RNDR-001b PR #8 `e2eaabd`) |
+| 5 | CORE-001 | Fixed loop, event bus implementation, heat system, save adapter stub, debug overlay | ARCH-002 | **MERGED** (CORE-001a PR #5 `6ce13b1`, CORE-001b PR #6 `4319ce2`) |
+| 6 | CORE-002 | Authority state machine stub: patrol → suspicious → chase → catch → BUSTED stub → return | CORE-001 | **IN PROGRESS** (`task/CORE-002-authority-state-machine`) |
 | 7 | CONTENT-001 | Content schemas + validator CLI + north entrance zone data + debug labels | ARCH-002 | QUEUED |
 | 8 | CONTENT-002 | Hallway zone blockout data: lockers, fire alarm, bottle rocket locker, mop bucket, PA speaker | CONTENT-001 | QUEUED |
 | 9 | CHAR-001 | Roger placeholder model data + movement animation stubs | CONTENT-001, CORE-001 | QUEUED |
@@ -95,6 +97,7 @@ made by the human, not by the agent executing a packet.
 | ARCH-002 | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | GRND-001b | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | CORE-001b | pass | pass | pass | pass | pass | skip | skip | skip | skip |
+| CORE-002 | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
 unit tests, 14 integration tests, and `pnpm build` emits a separate `rapier-*.js`
@@ -106,6 +109,14 @@ The CORE-001b row was measured on `task/CORE-001b-web-boot` before commit: 270 u
 files — the new `test/core-loop-and-save.test.ts` contributes 5), every typecheck project
 clean, and a build unchanged from GRND-001b's: the same 4,337 kB `rapier-*.js` chunk plus
 29 kB of app code.
+
+The CORE-002 row was measured on `task/CORE-002-authority-state-machine`: 503 unit tests (27
+files — `packages/game-core/src/authorities/` contributes 59 of them across three suites), 24
+integration tests (4 files — the new `test/authority-state-machine.test.ts` contributes 5),
+`eslint .` clean, every typecheck project and `tsconfig.tests.json` clean, and `pnpm build`
+emitting the same chunks as RNDR-001b (4,336.73 kB `rapier-*.js`, 797.75 kB app chunk) because
+`apps/web` does not import the new module yet. `docker:build` and `e2e` were not run locally and
+stay skip-gated (DEPLOY-001 / SMOKE-001).
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);
 the workflow renders them into every run summary so a skip can never be read as
