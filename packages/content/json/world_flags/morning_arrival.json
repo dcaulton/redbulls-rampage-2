@@ -1,0 +1,13 @@
+{
+  "$comment": "World flags shipped with the core pack (05 \"World Flags\": world.time.morning_arrival = 7:50 AM before school, buses and students streaming in). Declaring flags as records is what makes 07's \"safe zone conditions reference known flags\" check possible. CONTENT-001.",
+  "flags": [
+    {
+      "id": "flag.world.time.morning_arrival",
+      "displayName": "World time: morning arrival",
+      "debugLabel": "WORLD_TIME_MORNING_ARRIVAL",
+      "initialValue": true,
+      "description": "05 World Flags: 7:50 AM, school starts in 10 minutes; buses are stopping and students stream in around Roger (D-301).",
+      "tags": ["time", "morning_arrival"]
+    }
+  ]
+}

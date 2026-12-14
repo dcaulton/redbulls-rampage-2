@@ -1,0 +1,109 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/prop",
+  "title": "Interactable / blockout prop (05 \"Interactable prop taxonomy v0.3\" base schema)",
+  "description": "One flat record kind. 05's vehicle.* / food.* / sign.* / pa.speaker.* example IDs are not representable in @rbr2/shared's CONTENT_ID_PREFIXES, so those categories are prop records discriminated by `kind` (packet note 2).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "displayName", "debugLabel", "kind", "zoneId", "floor", "position", "interactable"],
+  "properties": {
+    "id": { "$ref": "#/definitions/propId" },
+    "displayName": { "type": "string", "minLength": 1 },
+    "debugLabel": { "$ref": "#/definitions/debugLabel" },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "door",
+        "bus_stop",
+        "notice_board",
+        "pa_speaker",
+        "locker",
+        "vehicle",
+        "food_source",
+        "world_sign",
+        "fire_alarm",
+        "safe_zone",
+        "bottle_rocket",
+        "roof_interaction",
+        "storage",
+        "generic"
+      ],
+      "description": "Canon categories from 05 \"Canon prop categories\" plus the three the north entrance card needs (05:58: doors, bus stop, notice boards)."
+    },
+    "zoneId": { "$ref": "#/definitions/zoneId" },
+    "floor": { "type": "integer", "minimum": -1, "maximum": 3 },
+    "position": { "$ref": "#/definitions/vector3" },
+    "yawRadians": { "type": "number" },
+    "bounds": { "$ref": "#/definitions/aabb" },
+    "interactable": { "type": "boolean" },
+    "requiredVerb": { "type": "string", "enum": ["E", "F", "G", "Q"] },
+    "cooldownSeconds": { "type": "number", "minimum": 0 },
+    "states": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["idle", "locked", "open", "staged", "used", "disabled"] }
+    },
+    "hooks": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "type": "string", "minLength": 1 },
+      "description": "Free-form target strings (05:273-279). Deliberately not reference-checked: hooks must not smuggle behaviour the schema has not seen (packet note 10)."
+    },
+    "contents": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/itemId" },
+      "description": "05:185 locker `contents`."
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "interactable": { "const": true } }, "required": ["interactable"] },
+      "then": {
+        "required": ["requiredVerb"],
+        "properties": { "requiredVerb": { "type": "string", "enum": ["E", "F", "G", "Q"] } }
+      }
+    },
+    {
+      "if": { "properties": { "interactable": { "const": false } }, "required": ["interactable"] },
+      "then": {
+        "not": {
+          "required": ["requiredVerb"],
+          "properties": { "requiredVerb": { "type": "string" } }
+        }
+      }
+    }
+  ],
+  "definitions": {
+    "propId": { "type": "string", "pattern": "^prop\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+    "itemId": { "type": "string", "pattern": "^item\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+    "zoneId": { "type": "string", "pattern": "^zone\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+    "debugLabel": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$" },
+    "vector3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" }
+      }
+    },
+    "aabb": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max"],
+      "properties": {
+        "min": { "$ref": "#/definitions/vector3" },
+        "max": { "$ref": "#/definitions/vector3" }
+      }
+    }
+  }
+}

@@ -37,7 +37,53 @@ const GATES: readonly Gate[] = [
     script: "content:validate",
     cli: "tools/content-validate/src/cli.ts",
     defaultRoot: "packages/content/json",
-    clean: { "props.json": JSON.stringify({ props: [{ id: "prop.bleachers" }] }) },
+    // A complete pack fragment, not a lone record: `prop.schema.json` requires the full record, and
+    // CONTENT-001's pack rules demand a manifest that owns every declared zone, a `zoneId` that
+    // resolves, and a reverse edge for every connection (05: connections are bidirectional). XWR-1
+    // grants this fixture edit only; the assertions below are untouched.
+    clean: {
+      "manifest.json": JSON.stringify({
+        schemaVersion: 1,
+        bootZoneId: "zone.north_entrance",
+        packs: [{ name: "tooling_gate", zones: ["zone.north_entrance", "zone.bleachers_field"] }],
+      }),
+      "zones.json": JSON.stringify({
+        zones: [
+          {
+            id: "zone.north_entrance",
+            displayName: "North Entrance",
+            debugLabel: "NORTH_ENTRANCE",
+            floor: 1,
+            bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 12, y: 4, z: 8 } },
+            connections: [{ toZoneId: "zone.bleachers_field", position: { x: 11, y: 0, z: 4 } }],
+            spawnPoints: [{ name: "front_walk", position: { x: 6, y: 0, z: 4 }, yawRadians: 3.14 }],
+          },
+          {
+            id: "zone.bleachers_field",
+            displayName: "Bleachers Field",
+            debugLabel: "BLEACHERS_FIELD",
+            floor: 1,
+            bounds: { min: { x: 12, y: 0, z: 0 }, max: { x: 40, y: 4, z: 30 } },
+            connections: [{ toZoneId: "zone.north_entrance", position: { x: 13, y: 0, z: 4 } }],
+            spawnPoints: [{ name: "field_gate", position: { x: 20, y: 0, z: 10 }, yawRadians: 0 }],
+          },
+        ],
+      }),
+      "props.json": JSON.stringify({
+        props: [
+          {
+            id: "prop.bleachers",
+            displayName: "Bleachers",
+            debugLabel: "BLEACHERS",
+            kind: "generic",
+            zoneId: "zone.bleachers_field",
+            floor: 1,
+            position: { x: 22, y: 0, z: 12 },
+            interactable: false,
+          },
+        ],
+      }),
+    },
     broken: { "props.json": JSON.stringify({ props: [{ id: "prop.bleachers" }, { id: "prop.bleachers" }] }) },
     brokenMatch: 'duplicate id "prop.bleachers"',
   },

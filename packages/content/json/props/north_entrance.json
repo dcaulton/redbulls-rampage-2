@@ -1,0 +1,121 @@
+{
+  "$comment": "Props for zone.north_entrance (05:58 key content: north entrance doors, bus stop, students streaming in, morning PA speakers, notice boards). The bus stop is interactable:false because 03:38 rules buses visible set dressing only, not rideable. Traversal is carried by the zone connection, so the doors are blockout geometry, not a fake interactable. Bounds are absolute world AABBs (05:255-258). CONTENT-001.",
+  "props": [
+    {
+      "id": "prop.door.north_entrance_main",
+      "displayName": "North Entrance Doors",
+      "debugLabel": "NORTH_ENTRANCE_DOORS",
+      "kind": "door",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 0, "y": 0, "z": -8 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -1.6, "y": 0, "z": -8.2 },
+        "max": { "x": 1.6, "y": 2.6, "z": -7.8 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["entrance", "exterior", "morning_arrival"]
+    },
+    {
+      "id": "prop.bus_stop.north_01",
+      "displayName": "North Bus Stop",
+      "debugLabel": "BUS_STOP_NORTH_01",
+      "kind": "bus_stop",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 0, "y": 0, "z": -18 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -3, "y": 0, "z": -19.5 },
+        "max": { "x": 3, "y": 0.2, "z": -16.5 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "arrival", "set_dressing"]
+    },
+    {
+      "id": "prop.pa_speaker.north_01",
+      "displayName": "Morning PA Speaker (west)",
+      "debugLabel": "PA_SPEAKER_NORTH_01",
+      "kind": "pa_speaker",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -4.5, "y": 3, "z": 0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -4.7, "y": 3, "z": -0.2 },
+        "max": { "x": -4.3, "y": 3.4, "z": 0.2 }
+      },
+      "interactable": true,
+      "requiredVerb": "E",
+      "cooldownSeconds": 30,
+      "states": ["idle", "used"],
+      "hooks": {
+        "on_interact": "pa.play_morning_announcement",
+        "on_loud_use": "noise.report_event"
+      },
+      "tags": ["morning_arrival", "morning_pa"]
+    },
+    {
+      "id": "prop.pa_speaker.north_02",
+      "displayName": "Morning PA Speaker (east)",
+      "debugLabel": "PA_SPEAKER_NORTH_02",
+      "kind": "pa_speaker",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 4.5, "y": 3, "z": 0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 4.3, "y": 3, "z": -0.2 },
+        "max": { "x": 4.7, "y": 3.4, "z": 0.2 }
+      },
+      "interactable": true,
+      "requiredVerb": "E",
+      "cooldownSeconds": 30,
+      "states": ["idle", "used"],
+      "hooks": {
+        "on_interact": "pa.play_morning_announcement",
+        "on_loud_use": "noise.report_event"
+      },
+      "tags": ["morning_arrival", "morning_pa"]
+    },
+    {
+      "id": "prop.notice_board.north_01",
+      "displayName": "Notice Board (west wall)",
+      "debugLabel": "NOTICE_BOARD_NORTH_01",
+      "kind": "notice_board",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -4, "y": 0, "z": 2 },
+      "yawRadians": 1.5708,
+      "bounds": {
+        "min": { "x": -4.2, "y": 0.9, "z": 1.2 },
+        "max": { "x": -3.8, "y": 2.1, "z": 2.8 }
+      },
+      "interactable": true,
+      "requiredVerb": "E",
+      "states": ["idle"],
+      "tags": ["morning_arrival", "announcement_context"]
+    },
+    {
+      "id": "prop.notice_board.north_02",
+      "displayName": "Notice Board (east wall)",
+      "debugLabel": "NOTICE_BOARD_NORTH_02",
+      "kind": "notice_board",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 4, "y": 0, "z": 2 },
+      "yawRadians": -1.5708,
+      "bounds": {
+        "min": { "x": 3.8, "y": 0.9, "z": 1.2 },
+        "max": { "x": 4.2, "y": 2.1, "z": 2.8 }
+      },
+      "interactable": true,
+      "requiredVerb": "E",
+      "states": ["idle"],
+      "tags": ["morning_arrival", "announcement_context"]
+    }
+  ]
+}

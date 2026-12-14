@@ -1,0 +1,124 @@
+/**
+ * @rbr2/content — declared pack layout invariants (CONTENT-001).
+ *
+ * This file deliberately imports no node builtins. `packages/content/tsconfig.json` extends
+ * `tsconfig.base.json`, which pins `"types": []`, so nothing under this package may reach for
+ * `node:fs` — and the package has to stay safe for a future browser boot. The filesystem half of
+ * the layout rules (nothing exists under `json/` that is not declared here, the shipped records'
+ * debug labels are unique) therefore runs in `tools/content-validate/src/pack.test.ts`, where node
+ * types exist and the validator lives anyway.
+ *
+ * What is pinned here is the contract the validator and the CLI read: one directory per record
+ * kind, the shared content-ID grammar as the only source of prefixes, and an explicit
+ * schema/no-schema decision for every kind so an unauthored schema can never read as a pass.
+ */
+import { CONTENT_ID_PREFIXES } from "@rbr2/shared";
+import { describe, expect, it } from "vitest";
+import {
+  CONTENT_DIRS,
+  CONTENT_JSON_DIR,
+  CONTENT_MANIFEST_FILE,
+  CONTENT_PACK_SCHEMA_VERSION,
+  CONTENT_RECORD_KINDS,
+  CONTENT_SCHEMA_DIR,
+  CONTENT_SCHEMA_FILES,
+  CONTENT_SCHEMA_ID_PREFIX,
+} from "./index";
+
+const kindsWithSchema = CONTENT_RECORD_KINDS.filter((entry) => entry.schema !== null);
+const kindsWithoutSchema = CONTENT_RECORD_KINDS.filter((entry) => entry.schema === null);
+
+describe("CONTENT_RECORD_KINDS — directory layout", () => {
+  it("declares exactly one directory per kind, named after its record key", () => {
+    for (const entry of CONTENT_RECORD_KINDS) {
+      // `recordKey` is always the plural of the kind. The directory is that plural too, except for
+      // flags, whose directory keeps the manifest's `world_flags` spelling (07 "Content
+      // architecture") so a flag file cannot be mistaken for a schema-level `flags` block.
+      expect(entry.recordKey).toBe(`${entry.kind}s`);
+      const dirName = entry.dir.slice(CONTENT_JSON_DIR.length + 1);
+      expect(dirName).toMatch(/^[a-z][a-z0-9_]*$/);
+      expect(entry.dir).toBe(
+        `${CONTENT_JSON_DIR}/${entry.kind === "flag" ? "world_flags" : entry.recordKey}`,
+      );
+    }
+    expect(new Set(CONTENT_RECORD_KINDS.map((entry) => entry.dir)).size).toBe(
+      CONTENT_RECORD_KINDS.length,
+    );
+    expect(new Set(CONTENT_RECORD_KINDS.map((entry) => entry.kind)).size).toBe(
+      CONTENT_RECORD_KINDS.length,
+    );
+    expect(new Set(CONTENT_RECORD_KINDS.map((entry) => entry.recordKey)).size).toBe(
+      CONTENT_RECORD_KINDS.length,
+    );
+  });
+
+  it("keeps CONTENT_DIRS derived from the kind table", () => {
+    expect(CONTENT_DIRS).toEqual(CONTENT_RECORD_KINDS.map((entry) => entry.dir));
+    expect(CONTENT_DIRS.every((dir) => dir.startsWith(`${CONTENT_JSON_DIR}/`))).toBe(true);
+  });
+
+  it("stays immutable, because content is data and not code", () => {
+    expect(Object.isFrozen(CONTENT_RECORD_KINDS)).toBe(true);
+    for (const entry of CONTENT_RECORD_KINDS) expect(Object.isFrozen(entry)).toBe(true);
+    expect(Object.isFrozen(CONTENT_DIRS)).toBe(true);
+    expect(Object.isFrozen(CONTENT_SCHEMA_FILES)).toBe(true);
+  });
+});
+
+describe("CONTENT_RECORD_KINDS — content-ID grammar", () => {
+  it("declares only prefixes @rbr2/shared admits", () => {
+    for (const entry of CONTENT_RECORD_KINDS) {
+      expect(CONTENT_ID_PREFIXES, `prefix for kind "${entry.kind}"`).toContain(`${entry.prefix}.`);
+    }
+  });
+
+  it("keeps prefixes unique so one record cannot match two kinds", () => {
+    const prefixes = CONTENT_RECORD_KINDS.map((entry) => entry.prefix);
+    expect(new Set(prefixes).size).toBe(prefixes.length);
+  });
+});
+
+describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
+  it("ships a schema for exactly the three record kinds the pack carries today", () => {
+    expect(kindsWithSchema.map((entry) => entry.kind)).toEqual(["zone", "prop", "flag"]);
+    for (const entry of kindsWithSchema) expect(entry.schema).toBe(`${entry.kind}.schema.json`);
+  });
+
+  it("leaves every unauthored kind explicitly schema-less instead of covered", () => {
+    expect(kindsWithoutSchema.map((entry) => entry.kind)).toEqual([
+      "prank",
+      "stunt",
+      "challenge",
+      "character",
+      "bark",
+      "cutscene",
+    ]);
+  });
+
+  it("declares the manifest schema once plus one file per covered kind", () => {
+    expect(CONTENT_SCHEMA_FILES).toEqual([
+      CONTENT_MANIFEST_FILE.replace(".json", ".schema.json"),
+      ...kindsWithSchema.map((entry) => entry.schema as string),
+    ]);
+    expect(new Set(CONTENT_SCHEMA_FILES).size).toBe(CONTENT_SCHEMA_FILES.length);
+    for (const file of CONTENT_SCHEMA_FILES) {
+      expect(file).not.toContain("/");
+      expect(file.endsWith(".schema.json")).toBe(true);
+    }
+  });
+
+  it("names the schema directory and $id prefix the CLI loads from", () => {
+    expect(CONTENT_SCHEMA_DIR).toBe("packages/content/schemas");
+    expect(CONTENT_SCHEMA_ID_PREFIX).toBe("rbr2://content/schema/");
+    for (const entry of kindsWithSchema) {
+      expect(`${CONTENT_SCHEMA_ID_PREFIX}${entry.kind}`).toBe(
+        `rbr2://content/schema/${entry.kind}`,
+      );
+    }
+  });
+
+  it("pins the pack schema version manifest.schema.json constrains to 1", () => {
+    expect(CONTENT_PACK_SCHEMA_VERSION).toBe(1);
+    expect(CONTENT_JSON_DIR).toBe("packages/content/json");
+  });
+});

@@ -1,11 +1,12 @@
 /**
- * Content JSON gate tests (ARCH-001 scaffold).
+ * Content JSON gate tests (ARCH-001 scaffold, CONTENT-001 gate).
  *
- * CONTENT-001 owns the per-record JSON Schemas; what is pinned here is the part
- * ARCH-001 depends on: the gate must skip loudly rather than pass quietly while
- * `content/` is empty, ids must be namespaced and unique, and namespaced
- * references must resolve — a dangling reference is what breaks a pack at load
- * time (07 "Content loading").
+ * What is pinned here is the part ARCH-001 depends on: the gate must skip loudly rather than
+ * pass quietly while `content/` is empty, ids must be namespaced and unique, and namespaced
+ * references must resolve — a dangling reference is what breaks a pack at load time
+ * (07 "Content loading"). Every call passes a permissive schema directory (see
+ * `PERMISSIVE_SCHEMA_DIR`) so these cases stay about ids and references; schema conformance
+ * itself is schemas.test.ts, and pack semantics are pack.test.ts.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,7 +16,7 @@ import {
   discoverJsonFiles,
   errorsOf,
   formatReport,
-  validateContentRoot,
+  validateContentRoot as validateRootWithSchemas,
   warningsOf,
   type ValidationReport,
 } from "./validate.ts";
@@ -34,12 +35,48 @@ function fixtureRoot(files: Record<string, string>): string {
   return root;
 }
 
+/**
+ * Stand-in schemas that accept any object, one per record kind these tests use. Kept outside
+ * every content root because `discoverJsonFiles` would otherwise pick them up as records.
+ */
+const PERMISSIVE_SCHEMA_DIR = mkdtempSync(join(tmpdir(), "rbr2-schemas-"));
+tempRoots.push(PERMISSIVE_SCHEMA_DIR);
+for (const kind of ["zone", "prop", "flag", "cue", "stunt", "vfx", "man", "item", "puzzle", "dialogue", "action", "effect", "trigger", "stunt_fragment", "manifest"]) {
+  writeFileSync(
+    join(PERMISSIVE_SCHEMA_DIR, `${kind}.schema.json`),
+    JSON.stringify({ $id: `rbr2://content/schema/${kind}`, type: "object" }),
+    "utf8",
+  );
+}
+
+/** The wrapper every test uses: same gate, schemas that never interfere. */
+function validateContentRoot(root: string): ValidationReport {
+  return validateRootWithSchemas(root, { schemaDir: PERMISSIVE_SCHEMA_DIR });
+}
+
 afterAll(() => {
   for (const dir of tempRoots) rmSync(dir, { recursive: true, force: true });
 });
 
 const messagesIn = (report: ValidationReport): string[] => report.issues.map((issue) => issue.message);
 const errorsIn = (report: ValidationReport): string[] => errorsOf(report).map((issue) => issue.message);
+
+/**
+ * A fixture root with the manifest rule already satisfied — CONTENT-001 makes a declaring pack
+ * carry a manifest that owns its zones, which is a distraction in the id and reference tests
+ * below. Pack semantics are pinned in pack.test.ts, not here.
+ */
+function fixtureRootWithManifest(files: Record<string, string>, zoneIds: readonly string[] = []): string {
+  return fixtureRoot({
+    ...files,
+    "manifest.json": JSON.stringify({
+      version: "1",
+      schemaVersion: 1,
+      ...(zoneIds.length === 0 ? {} : { bootZoneId: zoneIds[0] }),
+      packs: zoneIds.length === 0 ? [] : [{ name: "test_pack", zones: [...zoneIds] }],
+    }),
+  });
+}
 
 describe("validateContentRoot — missing inputs", () => {
   it("skips with an owner and reason instead of reporting a pass", () => {
@@ -82,12 +119,18 @@ describe("discoverJsonFiles", () => {
 describe("validateContentRoot — id grammar", () => {
   it("accepts namespaced records and counts the wrapper plus its records", () => {
     const report = validateContentRoot(
-      fixtureRoot({
-        "zones.json": JSON.stringify({ zones: [{ id: "zone.dorm_hallway" }, { id: "zone.quad" }] }),
-      }),
+      fixtureRootWithManifest(
+        {
+          "zones.json": JSON.stringify({ zones: [{ id: "zone.dorm_hallway" }, { id: "zone.quad" }] }),
+        },
+        ["zone.dorm_hallway", "zone.quad"],
+      ),
     );
     expect(errorsOf(report)).toHaveLength(0);
-    expect(report.recordCount).toBe(3);
+    // Five top-level-or-nested JSON objects: the two zones, the array wrapper holding them,
+    // the manifest, and its one pack entry. `recordCount` counts every object `recordsIn`
+    // walks, which is ARCH-001's rough "what is in this pack" number.
+    expect(report.recordCount).toBe(5);
   });
 
   it("errors on ids with no known content prefix", () => {
@@ -128,21 +171,24 @@ describe("validateContentRoot — id grammar", () => {
 describe("validateContentRoot — references", () => {
   it("accepts a namespaced reference that resolves in another file", () => {
     const report = validateContentRoot(
-      fixtureRoot({
-        "zones.json": JSON.stringify({ zones: [{ id: "zone.dorm_hallway", ambience: "cue.lobby_ambience" }] }),
-        "cues.json": JSON.stringify({ cues: [{ id: "cue.lobby_ambience" }] }),
-      }),
+      fixtureRootWithManifest(
+        {
+          "zones.json": JSON.stringify({ zones: [{ id: "zone.dorm_hallway", ambience: "cue.lobby_ambience" }] }),
+          "cues.json": JSON.stringify({ cues: [{ id: "cue.lobby_ambience" }] }),
+        },
+        ["zone.dorm_hallway"],
+      ),
     );
     expect(errorsOf(report)).toHaveLength(0);
     expect(warningsOf(report)).toHaveLength(0);
   });
 
   it("warns without erroring on a dangling reference", () => {
-    // Deliberately a warning: content packs land incrementally under CONTENT-001,
-    // so a reference into a pack that has not shipped yet must be visible in the
-    // report without turning the gate red.
+    // Deliberately a warning: content packs land incrementally, so a reference into a pack
+    // that has not shipped yet must be visible in the report without turning the gate red
+    // (CONTENT-002 leans on this for zone.hallway_north_1).
     const report = validateContentRoot(
-      fixtureRoot({
+      fixtureRootWithManifest({
         "stunts.json": JSON.stringify({ stunts: [{ id: "stunt.gym_jump", requires: "item.rubber_chick" }] }),
       }),
     );
@@ -154,9 +200,12 @@ describe("validateContentRoot — references", () => {
 
   it("ignores self-references and strings that are not ids", () => {
     const report = validateContentRoot(
-      fixtureRoot({
-        "zones.json": JSON.stringify({ zones: [{ id: "zone.quad", returns: "zone.quad", label: "bleachers" }] }),
-      }),
+      fixtureRootWithManifest(
+        {
+          "zones.json": JSON.stringify({ zones: [{ id: "zone.quad", returns: "zone.quad", label: "bleachers" }] }),
+        },
+        ["zone.quad"],
+      ),
     );
     expect(report.issues).toEqual([]);
   });
@@ -175,8 +224,18 @@ describe("formatReport", () => {
     expect(text).toContain("ERROR bad.json [bleachers]");
   });
 
-  it("says what it has not checked yet when the report is clean", () => {
+  it("summarises what the pack contains, which is how a bad pack is diagnosed from CI logs", () => {
+    const report = validateContentRoot(
+      fixtureRootWithManifest({ "props.json": JSON.stringify({ id: "prop.bleachers" }) }),
+    );
+    const text = formatReport(report);
+    expect(text).toContain("kinds — prop: 1; manifest: yes");
+    expect(text).toContain(`${PERMISSIVE_SCHEMA_DIR}`);
+    expect(text).not.toContain("manifest: MISSING");
+  });
+
+  it("calls out a missing manifest in the summary line", () => {
     const report = validateContentRoot(fixtureRoot({ "props.json": JSON.stringify({ id: "prop.bleachers" }) }));
-    expect(formatReport(report)).toContain("(per-record schema validation pending CONTENT-001)");
+    expect(formatReport(report)).toContain("manifest: MISSING");
   });
 });

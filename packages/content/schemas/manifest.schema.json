@@ -1,0 +1,52 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/manifest",
+  "title": "Content pack manifest (07 \"Content architecture\": \"A content manifest lists packs\")",
+  "description": "One per content root. Declares the packs shipped in packages/content/json and the zone the boot sequence spawns in (07 \"Boot sequence\": \"Load initial content pack and spawn zone (north entrance)\").",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "bootZoneId", "packs"],
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1,
+      "description": "Bumped only together with a coordinated migration of every content file (07: \"changing IDs is a breaking content change\")."
+    },
+    "bootZoneId": {
+      "$ref": "#/definitions/zoneId",
+      "description": "Zone the shell spawns in. The validator makes an unresolvable boot zone an error, not a warning."
+    },
+    "packs": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Props are deliberately NOT listed: a prop names its zone through zoneId, so zone membership has one owner. Entries are keyed by `name`, not `id`, so they are not mistaken for content records by the validator's walker.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "zones"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
+            "description": "Pack slug (snake_case), not a content ID."
+          },
+          "zones": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": { "$ref": "#/definitions/zoneId" }
+          },
+          "flags": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "$ref": "#/definitions/flagId" }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "zoneId": { "type": "string", "pattern": "^zone\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+    "flagId": { "type": "string", "pattern": "^flag\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" }
+  }
+}
