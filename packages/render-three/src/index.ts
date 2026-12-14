@@ -1,11 +1,122 @@
 /**
  * @rbr2/render-three — Three.js WebGPU/WebGL2 adapter implementing IRenderer.
  *
- * The only package permitted to import `three`. ARCH-001 created this stub;
- * RNDR-001 delivers the adapter. Until then apps/web uses PlaceholderRenderer.
+ * The only package permitted to import `three` (07 "Dependency rule"; `eslint.config.js`
+ * admits only `@rbr2/shared` to every other package's sources). RNDR-001a delivers the
+ * adapter: scene graph, zone streaming with the `hallway.main` blockout,
+ * primitive-to-mesh entities with shared resources, render-side interpolation, the chase
+ * camera, budget measurement, and disposal.
+ *
+ * Backend selection is NOT here: `apps/web/src/capability.ts` chooses WebGPU → WebGL2 →
+ * error screen and constructs this adapter with the winner.
  */
 
 export const RENDER_THREE_PACKAGE = "@rbr2/render-three";
 
-/** Device-pixel-ratio caps per quality tier (D-704). Degradation is visual only. */
-export const QUALITY_DPR_CAP = { high: 2, medium: 1.5, low: 1 } as const;
+export { QUALITY_DPR_CAP, cappedDevicePixelRatio } from "./quality";
+
+export {
+  BACKEND_BUDGET_LIMITS,
+  BudgetMonitor,
+  checkBudget,
+  formatBudgetViolations,
+  type BudgetDimension,
+  type BudgetLimits,
+  type BudgetUsage,
+  type BudgetViolation,
+} from "./budgets";
+
+export {
+  BackendConflictError,
+  BackendUnavailableError,
+  type BackendContext,
+  type BackendLoader,
+  type BackendLoaderMap,
+  type BackendRenderStats,
+  type BackendRenderer,
+} from "./backend-port";
+
+export {
+  createWebGPURenderer,
+  DEFAULT_BACKEND_LOADERS,
+  loadWebGL2Backend,
+  loadWebGPUBackend,
+  readRenderStats,
+  registerContextLostListener,
+  registerRendererDeviceLostHook,
+  type CanvasEventTargetLike,
+} from "./three-backends";
+
+export {
+  applyCameraAspect,
+  applyCameraState,
+  CAMERA_FAR,
+  CAMERA_NEAR,
+  createCamera,
+  DEFAULT_CAMERA_STATE,
+  MIN_CAMERA_HEIGHT,
+  orbitPosition,
+  type OrbitPosition,
+} from "./camera-rig";
+
+export { clamp01, frameTick, lerpTransform, PoseBuffer, slerpQuaternion } from "./pose-buffer";
+
+export {
+  applyEntityDescriptor,
+  applyTransform,
+  capsuleMiddleLength,
+  createEntityMesh,
+  DEFAULT_ENTITY_COLOR,
+  ENTITY_MATERIAL_STYLE,
+  keysOf,
+  MESH_STUB_NOTE,
+  primitiveKeyOf,
+  primitiveScaleOf,
+  VisualResources,
+  type DescriptorKeys,
+} from "./entity-visuals";
+
+export {
+  buildHallwayMainStub,
+  HALLWAY_DIMENSIONS,
+  HALLWAY_MAIN_ZONE,
+  HALLWAY_MAIN_ZONE_LITERAL,
+  HALLWAY_PALETTE,
+  HALLWAY_STUB_RENDERABLES,
+  isHallwayMainZone,
+} from "./hallway-stub";
+
+export {
+  applyZoneWeight,
+  HIDDEN_WEIGHT,
+  OPAQUE_WEIGHT,
+  ZoneRoots,
+  type ZoneStub,
+  type ZoneStubBuilder,
+} from "./zone-roots";
+
+export {
+  createPooledMarker,
+  VFX_DEFAULT_SCALE,
+  VFX_LIFETIME_TICKS,
+  VfxLedger,
+  type VfxMarkerFactory,
+  type VfxRecord,
+} from "./vfx-ledger";
+
+export { countLights, countRenderables, disposeSubtree, ResourceLedger } from "./resources";
+
+export {
+  createThreeRenderer,
+  DEFAULT_ZONE_STUB_FOR,
+  RendererDisposedError,
+  SCENE_BACKGROUND_COLOR,
+  SCENE_LIGHTING,
+  ThreeRenderer,
+  VFX_MARKER,
+  type DebugLabel,
+  type RendererStats,
+  type ThreeRendererOptions,
+} from "./render-three";
+
+
