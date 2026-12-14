@@ -15,6 +15,8 @@
  *     (07 "Boot sequence": "Load initial content pack and spawn zone (north entrance)"),
  *   - at most one `fresh_session` spawn point pack-wide (03 D-301: a new session
  *     starts at the north entrance, never at two places),
+ *   - at most one character record claiming `playerCharacter` pack-wide (02 D-201: Roger
+ *     Clapsaddle is the player character, so a second claim is two records wanting the same body),
  *   - every prop attached to a zone that exists,
  *   - zone connections bidirectional once both ends are declared (05: "Zone-to-zone
  *     connections are explicit and bidirectional"),
@@ -412,6 +414,27 @@ export function validateContentRoot(root: string, options: ContentValidateOption
         message:
           `spawn point "${claim.name}" also claims use "fresh_session"; exactly one is allowed pack-wide, already ` +
           `claimed by "${firstFreshSession.name}" in ${firstFreshSession.zoneId} (${firstFreshSession.file})`,
+      });
+    }
+  }
+
+  // 02 D-201 fixes who the player is — "Roger Clapsaddle is the player character" — and like D-301's
+  // single spawn point it becomes a pack-wide count rather than a per-record rule: the schema can say
+  // `playerCharacter` is a boolean, only the pack can notice that two records both claim the body the
+  // boot sequence drives. Second and later claims are the error, so the message names the first.
+  const playerClaims = [...declared.values()].filter(
+    (entry) => contentIdPrefixOf(entry.id) === "char." && entry.record.playerCharacter === true,
+  );
+  const firstPlayer = playerClaims[0];
+  if (firstPlayer !== undefined) {
+    for (const claim of playerClaims.slice(1)) {
+      issues.push({
+        file: claim.file,
+        id: claim.id,
+        severity: "error",
+        message:
+          `playerCharacter is true; exactly one character record may be the player pack-wide, already claimed ` +
+          `by ${firstPlayer.id} (${firstPlayer.file}) (02 D-201)`,
       });
     }
   }
