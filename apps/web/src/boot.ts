@@ -1,12 +1,12 @@
 import type {
   BootDependencies,
   BootReport,
-  CameraState,
   CharacterDesc,
   EntityId,
   IPhysics,
   IRenderer,
   PhysicsStatus,
+  QualityTier,
   RendererCapability,
   SaveEnvelope,
   SaveStatus,
@@ -31,8 +31,16 @@ import {
   type StorageLike,
 } from "@rbr2/game-core";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
+import type { BackendLoaderMap } from "@rbr2/render-three";
 import { detectRenderer, type CapabilityProbe } from "./capability";
-import { PlaceholderRenderer } from "./placeholder-renderer";
+import { resolveQualityTier } from "./boot-quality";
+import {
+  bootActiveZones,
+  createRendererAdapter,
+  playerCameraState,
+  playerRenderEntity,
+  recoveryCapability,
+} from "./renderer-setup";
 
 /**
  * Boot sequence.
@@ -70,6 +78,12 @@ export interface GameHandle {
   start(overrides?: DriverLoopOverrides): () => void;
   /** Latest storage status without re-reading the envelope from disk. */
   saveStatus(): SaveStatus;
+  /**
+   * Resize the mounted renderer and remember the surface. The remembering is the point: a
+   * renderer rebuilt after a device loss has to come up at the size the window already is,
+   * and `main.ts`'s resize handler should not have to know a swap ever happened.
+   */
+  resize(width: number, height: number, dpr: number): void;
   dispose(): void;
 }
 
@@ -111,6 +125,31 @@ export interface BootOptions extends BootDependencies {
   readonly capabilityProbe?: CapabilityProbe;
   readonly createRenderer?: (capability: RendererCapability) => IRenderer;
   readonly createPhysics?: () => PhysicsBinding;
+  /**
+   * GPU backend loaders for the render adapter — the seam RNDR-001a opened for a browser-free
+   * unit project (render-three/src/backend-loaders.ts: "the seam the browser-free unit project
+   * injects through"). Omitted means production: three's real WebGPU/WebGL2 loaders.
+   */
+  readonly backendLoaders?: BackendLoaderMap;
+  /**
+   * Where render-adapter warnings go — an unknown active zone, a draw-call budget violation.
+   * Omitted means the adapter's own default (`console.warn`).
+   */
+  readonly rendererWarn?: (message: string) => void;
+  /**
+   * Element the boot prints renderer facts on. It used to carry the "placeholder renderer
+   * paints nothing" warning; from RNDR-001b it carries the D-714 device-loss story, which is
+   * something a player needs to see too. Optional so a test can leave it unmounted.
+   */
+  readonly rendererNoticeRoot?: HTMLElement;
+  /**
+   * Quality tier asked for by `?quality=`. Resolved against the saved preference and device
+   * detection by boot-quality.ts; detection itself stays in ./capability, which is the only
+   * thing that can ask the GPU.
+   */
+  readonly requestedQualityTier?: QualityTier;
+  /** `?quality=auto`: use device detection even when the save holds a preference. */
+  readonly qualityAuto?: boolean;
   /**
    * Storage behind the save adapter. Omitted means production: game-core's
    * `detectStorage()` finds `localStorage`, or reports saves unavailable where it is
@@ -212,28 +251,165 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   record("audio-gate", "not implemented; deferred to first user gesture");
 
   // 6. Init renderer (WebGPU -> WebGL2) and content.
-  const capability = await detectRenderer({
+  //
+  // `detectRenderer` answers which backend the GPU allows; the quality tier is decided here,
+  // because the envelope loaded at step 4 may hold a preference and `?quality=` outranks both
+  // (boot-quality.ts). `?quality=low` used to ride into detection as `forceQualityTier`, a
+  // field whose only effect was to override the tier — routing that decision here is why
+  // ./capability no longer needs it, not a change in what the flag does.
+  const detected = await detectRenderer({
     ...(deps.forceBackend ? { forceBackend: deps.forceBackend } : {}),
-    ...(deps.reducedQuality ? { forceQualityTier: "low" as const } : {}),
     ...(deps.capabilityProbe ? { probe: deps.capabilityProbe } : {}),
   });
+  const requestedTier = deps.requestedQualityTier ?? (deps.reducedQuality === true ? "low" : undefined);
+  const savedTier = envelope?.settings.qualityTier;
+  const quality = resolveQualityTier({
+    ...(requestedTier !== undefined ? { urlTier: requestedTier } : {}),
+    ...(savedTier !== undefined ? { savedTier } : {}),
+    urlAuto: deps.qualityAuto === true,
+    detected: detected.qualityTier,
+  });
+  if (requestedTier !== undefined && savedTier !== requestedTier) {
+    // A `?quality=` flag means "run at this tier", and the next boot should not need the flag
+    // to still mean that. `updateSettings` only marks the envelope dirty; the write happens on
+    // the normal autosave/flush path, like every other setting.
+    save.updateSettings({ qualityTier: requestedTier }, "boot.quality.flag");
+  }
+  // The tier the game actually runs at travels inside the capability, because that is the
+  // object `createThreeRenderer` reads it from; the `qualityTier` init option states the same
+  // value again so the two paths cannot drift apart unnoticed.
+  let capability: RendererCapability = { ...detected, qualityTier: quality.qualityTier };
+
+  /**
+   * The renderer currently mounted. It changes mid-session only through
+   * {@link recoverFromDeviceLoss}, which is why every reader goes through this binding (and
+   * `GameHandle.renderer` is a getter) instead of capturing a local copy.
+   */
+  let renderer: IRenderer;
+  /** True once `GameHandle.dispose` has run; an in-flight rebuild must not mount after it. */
+  let disposed = false;
+  /** True while a replacement backend is being built; the frame pump holds still. */
+  let recovering = false;
+  /** The last surface `GameHandle.resize` was given, so a rebuild comes up at the right size. */
+  let lastSurface = { width: 0, height: 0, dpr: 1 };
+  const bootZones = bootActiveZones(save.current().progress.currentZoneId);
+
+  const showRendererNotice = (text: string): void => {
+    if (deps.rendererNoticeRoot === undefined) return;
+    deps.rendererNoticeRoot.textContent = text;
+    deps.rendererNoticeRoot.hidden = false;
+  };
 
   const createRenderer =
     deps.createRenderer ??
-    ((cap: RendererCapability): IRenderer => new PlaceholderRenderer(cap.backend, cap.qualityTier));
-  const renderer: IRenderer = createRenderer(capability);
-  await renderer.init(deps.canvas, {
-    qualityTier: capability.qualityTier,
-    onStatus: (message: string) => messages.push(`renderer: ${message}`),
-  });
+    ((cap: RendererCapability): IRenderer =>
+      createRendererAdapter(cap, deps.backendLoaders, {
+        ...(deps.rendererWarn !== undefined ? { warn: deps.rendererWarn } : {}),
+      }));
+
+  /** Build one renderer from `mounted`, bring it up on the canvas, and populate its zones. */
+  const mountRenderer = async (mounted: RendererCapability): Promise<IRenderer> => {
+    const instance = createRenderer(mounted);
+    await instance.init(deps.canvas, {
+      qualityTier: mounted.qualityTier,
+      // Selection is the composition root's job, so the decided backend is pinned rather than
+      // left to the adapter's own detection. If a substituted `createRenderer` returns
+      // something else, the identity check below is what catches it.
+      forceBackend: mounted.backend,
+      onStatus: (message: string) => messages.push(`renderer: ${message}`),
+    });
+    if (instance.backend !== mounted.backend || instance.qualityTier !== mounted.qualityTier) {
+      // Nothing else will dispose it: this instance was never assigned to `renderer`, so neither
+      // `recoverFromDeviceLoss` nor `GameHandle.dispose` can reach it, and a context that stays
+      // behind a rejected boot is a leak with a GPU resource in it.
+      instance.dispose();
+      throw new Error(
+        `renderer identity mismatch: boot decided ${debugOverlayIdentity(mounted.backend, mounted.qualityTier)}, ` +
+          `the mounted adapter reports ${debugOverlayIdentity(instance.backend, instance.qualityTier)}`,
+      );
+    }
+    // Re-apply the surface before the first frame: a rebuilt renderer must come up at the size
+    // the window already is, or the swap announces itself as a stretched frame.
+    if (lastSurface.width > 0 && lastSurface.height > 0) {
+      instance.resize(lastSurface.width, lastSurface.height, lastSurface.dpr);
+    }
+    await instance.setActiveZones(bootZones);
+    instance.onDeviceLost?.(() => {
+      void recoverFromDeviceLoss(instance, mounted);
+    });
+    return instance;
+  };
+  /**
+   * D-714: "GPU device lost -> WebGPU to WebGL2 fallback within one frame, no restart".
+   *
+   * "Within one frame" cannot be met literally — the replacement backend arrives by promise —
+   * so what is guaranteed here is the part that matters: the swap needs no reload and no user
+   * action. While the replacement is being built the loop keeps ticking physics and the panel
+   * keeps counting; only the renderer calls hold, because pushing a frame at a lost device is
+   * how a recovery turns into an exception on every following frame.
+   */
+  const recoverFromDeviceLoss = async (lost: IRenderer, mounted: RendererCapability): Promise<void> => {
+    // A late event from an adapter this boot already replaced must not start a second rebuild.
+    if (recovering || renderer !== lost) return;
+    recovering = true;
+    const replacement = recoveryCapability(mounted, mounted.backend);
+    try {
+      const next = await mountRenderer(replacement);
+      if (disposed) {
+        // The game was torn down while this build was in flight: the loop is gone and `renderer`
+        // was disposed with it, so nothing can mount this one. A GPU context nobody owns is one the
+        // page cannot get back, so it is released here instead of being handed to a dead handle.
+        next.dispose();
+        return;
+      }
+      renderer = next;
+      capability = replacement;
+      // The contract's event (packages/shared/src/events.ts): the notice below is for a
+      // player, systems that need to react to a lost device subscribe to this.
+      bus.emit("renderer.deviceLost", { backend: mounted.backend });
+      messages.push(
+        `renderer-detected: ${debugOverlayIdentity(next.backend, next.qualityTier)} — ${replacement.reason}`,
+      );
+      showRendererNotice(
+        `GPU device lost on ${mounted.backend}; the frame was rebuilt on ${next.backend} without a restart (D-714).`,
+      );
+      // Only after the replacement is live: disposing the loser while it is still mounted
+      // would turn the next frame into a RendererDisposedError.
+      lost.dispose();
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      messages.push(
+        `renderer: ${mounted.backend} device lost and the ${replacement.backend} rebuild failed — ${detail}`,
+      );
+      showRendererNotice(
+        `GPU device lost on ${mounted.backend} and the rebuild on ${replacement.backend} failed (${detail}). ` +
+          "The frame is stopped; the game is not running.",
+      );
+      // The honest end state: nothing can be drawn and nothing can replace it, so the pump
+      // stops rather than spin on a dead device. 07:399's "do not pretend the game is
+      // running" applies mid-session too.
+      loop?.stop();
+      loop = null;
+    } finally {
+      recovering = false;
+    }
+  };
+
+  renderer = await mountRenderer(capability);
   // One identity function for the boot log and the overlay (game-core owns it as of
-  // CORE-001), so the two surfaces can no longer print different answers.
+  // CORE-001), so the two surfaces can no longer print different answers. The reason quoted is
+  // detection's, not the mounted capability's, so a post-loss report still says what the
+  // machine was capable of when the boot began.
   record(
     "renderer-detected",
-    `${debugOverlayIdentity(capability.backend, capability.qualityTier)} — ${capability.reason}`,
+    `${debugOverlayIdentity(capability.backend, capability.qualityTier)} — ${detected.reason}`,
   );
-
-  record("content-loaded", "no content loaded; content package stubbed");
+  // The boot zone's blockout plus the player capsule are all the content this shell can show,
+  // and naming the zone is what makes a hallway-vs-save mismatch visible (renderer-setup.ts).
+  record(
+    "content-loaded",
+    `${bootZones.map((zone) => zone.zoneId).join(", ")} blockout + player capsule; content package not yet loaded`,
+  );
 
   // 7. Load physics WASM and create the world (07:135). Eager rather than lazy:
   // physics is not optional, so a world that cannot be built is a fatal boot, not a
@@ -270,16 +446,6 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     tick: (deltaSeconds: number): void => {
       physics.world.step(deltaSeconds);
     },
-  };
-
-  // D-708: the camera is render-side state. game-core's loop has no idea a renderer
-  // exists (Note 7), so the composition root holds it and passes it to `update`/`render`.
-  const camera: CameraState = {
-    target: { x: 0, y: 0, z: 0 },
-    distance: 6,
-    yaw: 0,
-    pitch: -0.25,
-    fieldOfViewDeg: 60,
   };
 
   let loop: FixedLoop | null = null;
@@ -323,7 +489,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
 
   return {
     bus,
-    renderer,
+    get renderer(): IRenderer {
+      // A getter, not the value: `main.ts`'s resize handler and `__rbr2__` both read the
+      // renderer through the handle, and a D-714 rebuild swaps the adapter underneath them.
+      return renderer;
+    },
     physics,
     heat,
     save,
@@ -338,6 +508,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       return loop;
     },
     saveStatus: (): SaveStatus => saveStore.status(),
+    resize: (width: number, height: number, dpr: number): void => {
+      lastSurface = { width, height, dpr };
+      renderer.resize(width, height, dpr);
+    },
     start: (overrides = {}) => {
       if (loop !== null) {
         throw new Error("boot(): start() called twice; stop the running loop first");
@@ -357,9 +531,23 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // `update` and `render` both take the frame: the old boot called `update` once
           // per tick inside the accumulator, which made the alpha meaningless — the
           // interpolation factor only means something per frame.
-          const frame = { tick: info.tick, alpha: info.alpha, camera };
-          renderer.update(frame);
-          renderer.render(frame);
+          //
+          // D-708 also means the camera is render-side state that game-core's loop never
+          // sees (Note 7), so it is built here, from the player's authoritative transform as
+          // of this tick. Re-describing the player every frame is what feeds the adapter's
+          // interpolation buffer; the capsule's geometry is only rebuilt when a descriptor
+          // key actually changes (entity-visuals.ts).
+          //
+          // While a device-loss recovery is in flight the frame is held rather than pushed at
+          // a dead device; the tick and the panel above it keep running (see
+          // recoverFromDeviceLoss).
+          if (!recovering) {
+            const player = physics.world.getTransform(PLAYER_ENTITY_ID);
+            renderer.createOrUpdateEntity(playerRenderEntity(PLAYER_ENTITY_ID, player));
+            const frame = { tick: info.tick, alpha: info.alpha, camera: playerCameraState(player) };
+            renderer.update(frame);
+            renderer.render(frame);
+          }
           renderOverlay(info, fixedStepMs);
         },
       });
@@ -372,7 +560,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     },
     dispose: () => {
       // Stop the frame pump before the adapters: a disposed renderer throws on the next
-      // frame, and a leaked rAF handle outlives a hot reload.
+      // frame, and a leaked rAF handle outlives a hot reload. `disposed` is what an in-flight
+      // device-loss rebuild checks before it hands a new adapter to this handle.
+      disposed = true;
       loop?.stop();
       loop = null;
       renderer.dispose();

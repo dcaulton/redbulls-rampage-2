@@ -51,17 +51,19 @@ const NO_TESTING_IMPORT = {
 /*
  * Root exports beyond @rbr2/shared that apps/web — and the tests that drive it —
  * are allowed to *name*. Each entry is a grant with a packet behind it:
- * `@rbr2/physics-rapier` from GRND-001b (the shell builds the Rapier world), and
+ * `@rbr2/physics-rapier` from GRND-001b (the shell builds the Rapier world),
  * `@rbr2/game-core` from CORE-001b (the shell consumes the fixed loop, the event
  * bus, the heat system, the save adapter and the debug-overlay formatter — the
- * things ARCH-001 left as placeholders here).
+ * things ARCH-001 left as placeholders here), and `@rbr2/render-three` from
+ * RNDR-001b (the shell mounts the Three.js adapter and retires ARCH-001's
+ * PlaceholderRenderer — 07 "apps/web wires together: renderer backend selection").
  *
  * The `!` exemptions match the bare package name only, so a deep import such as
  * `@rbr2/game-core/src/core/heat` is still caught by the deep-pattern entry
- * (`@rbr2/` plus two wildcards), and vendor internals (`@dimforge/rapier3d-compat`)
- * stay reachable only from packages/physics-rapier.
+ * (`@rbr2/` plus two wildcards), and vendor internals (`@dimforge/rapier3d-compat`,
+ * `three`) stay reachable only from the package that owns them.
  */
-const ADMITTED_ROOT_EXPORTS = ["!@rbr2/physics-rapier", "!@rbr2/game-core"];
+const ADMITTED_ROOT_EXPORTS = ["!@rbr2/physics-rapier", "!@rbr2/game-core", "!@rbr2/render-three"];
 
 export default tseslint.config(
   {
