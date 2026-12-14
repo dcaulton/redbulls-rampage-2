@@ -245,9 +245,12 @@ is written beyond them.
   flagged in Notes 3 and CCR-3 rather than presented as lore; the capsule numbers are labelled
   `modelStage: "placeholder"` and cited to the engine constants that already use them
 
-## Verification
+## Verification (measured on `task/CHAR-001-roger-placeholder-model`)
 
-Measured on `task/CHAR-001-roger-placeholder-model` (branch head, uncommitted tree):
+Measured at the branch's code commits (`aac0d46`, `14d5d01`, `ef6bfa6`) and re-run against the committed
+tree after the doc commits — `pnpm content:validate` again exited 0 with
+`7 file(s), 206 record(s), 0 error(s), 1 warning(s)` and the same `kinds — char: 1, flag: 1, props: 26,
+zones: 2; manifest: yes; 5 schema(s)` line, and `pnpm build` re-emitted the five chunks below unchanged:
 
 | Gate | Command | Result |
 | --- | --- | --- |
