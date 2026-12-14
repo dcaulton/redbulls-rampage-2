@@ -1,0 +1,48 @@
+{
+  "$comment": "North hallway spine blockout (05:61-64 'Hallways and Locker Banks'; 08:402 packet title; 08:436 slice criterion). Metrics are map-agent blockout values under D-501, not canon: the 4 m clear width and 3.4 m ceiling are the section packages/render-three/src/hallway-stub.ts already renders (HALLWAY_DIMENSIONS, whose own comment says CONTENT-002 owns the real plan); the 48 m run is this packet's length. Convention inherited from CONTENT-001: -Z is north (the facade), +Z is south into the school, yawRadians 0 faces +Z, bounds are absolute world AABBs. This record is the target of the pending edge in zones/north_entrance.json, which is deliberately not edited. CONTENT-002.",
+  "zones": [
+    {
+      "id": "zone.hallway_north_1",
+      "displayName": "North Hallway (Spine)",
+      "debugLabel": "HALLWAY_NORTH_1",
+      "floor": 1,
+      "bounds": {
+        "min": { "x": -2, "y": 0, "z": 10 },
+        "max": { "x": 2, "y": 3.4, "z": 58 }
+      },
+      "anchor": { "x": 0, "y": 0, "z": 34 },
+      "connections": [
+        {
+          "toZoneId": "zone.north_entrance",
+          "position": { "x": 0, "y": 0, "z": 10 }
+        }
+      ],
+      "spawnPoints": [
+        {
+          "name": "from_north_doors",
+          "position": { "x": 0, "y": 0, "z": 11.5 },
+          "yawRadians": 0,
+          "tags": ["arrival", "hallway"]
+        },
+        {
+          "name": "hallway_nearest_punishment",
+          "position": { "x": 0, "y": 0, "z": 30 },
+          "yawRadians": 0,
+          "use": "after_busted",
+          "tags": ["respawn"]
+        }
+      ],
+      "crowd": {
+        "targetCount": 6,
+        "arrivalWindowSeconds": 600,
+        "priority": "normal",
+        "routes": [
+          { "x": 0, "y": 0, "z": 14 },
+          { "x": 0, "y": 0, "z": 30 },
+          { "x": 0, "y": 0, "z": 48 }
+        ]
+      },
+      "tags": ["hallway", "primary_route", "locker_bank", "patrol_route"]
+    }
+  ]
+}

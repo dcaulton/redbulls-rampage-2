@@ -380,19 +380,30 @@ interface Vec3 {
   y: number;
   z: number;
 }
+interface Aabb {
+  min: Vec3;
+  max: Vec3;
+}
 interface Labelled {
   debugLabel: string;
 }
 interface ShippedZone extends Labelled {
   id: string;
+  bounds: Aabb;
   connections: { toZoneId: string; position: Vec3 }[];
   spawnPoints: { name: string; position: Vec3; use?: string }[];
 }
 interface ShippedProp extends Labelled {
   id: string;
+  kind?: string;
   zoneId: string;
   interactable: boolean;
   position: Vec3;
+  bounds: Aabb;
+  requiredVerb?: string;
+  tags?: string[];
+  contents?: string[];
+  hooks?: Record<string, string>;
 }
 interface ShippedManifest {
   schemaVersion: number;
@@ -403,15 +414,41 @@ interface ShippedManifest {
 const readPack = <T>(rel: string): T => JSON.parse(readFileSync(join(PACK_ROOT, rel), "utf8")) as T;
 
 const manifest = readPack<ShippedManifest>("manifest.json");
-const shippedZones = readPack<{ zones: ShippedZone[] }>("zones/north_entrance.json").zones;
-const shippedProps = readPack<{ props: ShippedProp[] }>("props/north_entrance.json").props;
+const entranceZones = readPack<{ zones: ShippedZone[] }>("zones/north_entrance.json").zones;
+const entranceProps = readPack<{ props: ShippedProp[] }>("props/north_entrance.json").props;
+const hallwayZones = readPack<{ zones: ShippedZone[] }>("zones/hallway_north_1.json").zones;
+const hallwayProps = readPack<{ props: ShippedProp[] }>("props/hallway_north_1.json").props;
 const shippedFlags = readPack<{ flags: Labelled[] }>("world_flags/morning_arrival.json").flags;
+
+/**
+ * Pack-wide views. Every rule that speaks about "the pack" — label uniqueness, spawn ownership,
+ * zone ownership, prop-to-zone attachment — has to see both zones, or adding a zone reads as those
+ * rules still passing when they have only stopped looking at the new half (CONTENT-002).
+ */
+const allZones = [...entranceZones, ...hallwayZones];
+const allProps = [...entranceProps, ...hallwayProps];
 
 const distance = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const must = <T>(value: T | undefined, what: string): T => {
   if (value === undefined) throw new Error(`shipped pack has no ${what}`);
   return value;
 };
+
+/** Strict AABB overlap — touching faces (a bank butting a locker) are not an overlap. */
+const overlaps = (left: Aabb, right: Aabb): boolean =>
+  left.min.x < right.max.x &&
+  right.min.x < left.max.x &&
+  left.min.y < right.max.y &&
+  right.min.y < left.max.y &&
+  left.min.z < right.max.z &&
+  right.min.z < left.max.z;
+
+/** Inclusive AABB containment (a prop flush with a wall is inside it). */
+const within = (inner: Aabb, outer: Aabb): boolean =>
+  (["x", "y", "z"] as const).every(
+    (axis) =>
+      inner.min[axis] >= outer.min[axis] - 1e-9 && inner.max[axis] <= outer.max[axis] + 1e-9,
+  );
 
 /** 03 D-502: one meaningful interactable per ~15 s of walking at a 1.2 m/s normal pace. */
 const WALK_SPEED_M_PER_S = 1.2;
@@ -420,12 +457,14 @@ const D502_SECONDS_PER_INTERACTABLE = 15;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the four shipped files", () => {
+  it("is found and covers exactly the six shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
       "manifest.json",
+      "props/hallway_north_1.json",
       "props/north_entrance.json",
       "world_flags/morning_arrival.json",
+      "zones/hallway_north_1.json",
       "zones/north_entrance.json",
     ]);
   });
@@ -433,8 +472,11 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
   it("has zero errors and only the single known pending reference as a warning", () => {
     expect(errorsIn(report)).toEqual([]);
     expect(report.manifestFound).toBe(true);
-    // zone.hallway_north_1 is the one reference the packet allows to dangle (packet: Known gaps).
-    for (const warning of warningsIn(report)) expect(warning).toContain("zone.hallway_north_1");
+    expect(warningsIn(report)).toHaveLength(1);
+    // CONTENT-001's dangling edge into zone.hallway_north_1 resolved when the hallway record landed
+    // (the criterion the flag bought time for). What is left is one forward reference to an item
+    // record CORE-005 has not written yet — the same class of gap, still a warning, not an error.
+    expect(warningsIn(report)[0]).toContain("item.bottle_rocket");
   });
 
   it("shape-checks every record kind the pack ships", () => {
@@ -445,19 +487,19 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       "zone.schema.json",
     ]);
     expect(report.uncoveredPrefixes).toEqual([]);
-    expect(report.kindCounts).toEqual({ "flag.": 1, "prop.": 6, "zone.": 1 });
+    expect(report.kindCounts).toEqual({ "flag.": 1, "prop.": 26, "zone.": 2 });
   });
 
   it("gives every record a unique SCREAMING_SNAKE debug label (05:359)", () => {
-    const labels = [...shippedZones, ...shippedProps, ...shippedFlags].map((r) => r.debugLabel);
-    expect(labels).toHaveLength(8); // 1 zone + 6 props + 1 flag
+    const labels = [...allZones, ...allProps, ...shippedFlags].map((r) => r.debugLabel);
+    expect(labels).toHaveLength(29); // 2 zones + 26 props + 1 flag
     for (const label of labels) expect(label).toMatch(/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/);
     expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("boots in north_entrance and claims fresh_session exactly once (03 D-301)", () => {
     expect(manifest.bootZoneId).toBe("zone.north_entrance");
-    const claims = shippedZones.flatMap((zone) =>
+    const claims = allZones.flatMap((zone) =>
       zone.spawnPoints.filter((spawn) => spawn.use === "fresh_session").map(() => zone.id),
     );
     expect(claims).toEqual(["zone.north_entrance"]);
@@ -465,7 +507,7 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
 
   it("puts an interactable inside the boot walk (03 D-502)", () => {
     const bootZone = must(
-      shippedZones.find((zone) => zone.id === manifest.bootZoneId),
+      entranceZones.find((zone) => zone.id === manifest.bootZoneId),
       "boot zone",
     );
     const spawn = must(
@@ -477,7 +519,7 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     const walkSeconds = walkMetres / WALK_SPEED_M_PER_S;
     const required = Math.max(1, Math.floor(walkSeconds / D502_SECONDS_PER_INTERACTABLE));
 
-    const alongTheWalk = shippedProps.filter(
+    const alongTheWalk = entranceProps.filter(
       (prop) =>
         prop.zoneId === bootZone.id &&
         prop.interactable &&
@@ -487,6 +529,83 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // interactable on it is the bar, and the pair of notice boards plus the PA speakers clear it.
     expect(walkSeconds).toBeLessThan(D502_SECONDS_PER_INTERACTABLE);
     expect(alongTheWalk.length).toBeGreaterThanOrEqual(required);
+  });
+
+  it("opens the hallway with one doorway and one D-502 leg of interactables (03 D-502)", () => {
+    // 03 D-502 is one meaningful interaction per ~15 s of walking, which at 1.2 m/s is 18 m of
+    // corridor. This is the game's first real 48 m run, so the packet's density promise has to be
+    // a testable claim rather than prose: the doorway is one doorway (not two, per 05's rule that
+    // zones connect through named door zones), the first 25 m off it carry three interactables, and
+    // the far half of the spine is not empty.
+    const hallway = must(hallwayZones[0], "hallway zone");
+    const doorway = must(
+      entranceZones[0]?.connections.find((edge) => edge.toZoneId === "zone.hallway_north_1"),
+      "north-entrance edge into the hallway",
+    );
+    const arrival = must(
+      hallway.spawnPoints.find((point) => point.name === "from_north_doors"),
+      "hallway arrival spawn",
+    );
+
+    expect(distance(doorway.position, arrival.position)).toBeLessThanOrEqual(2);
+
+    const legRadius = 25; // ~20 s of walking: one D-502 leg's worth of hallway
+    const near = hallwayProps.filter(
+      (prop) => prop.interactable && distance(arrival.position, prop.position) <= legRadius,
+    );
+    expect(near.length).toBeGreaterThanOrEqual(3);
+
+    const midway = (hallway.bounds.min.z + hallway.bounds.max.z) / 2;
+    const farHalf = hallwayProps.filter(
+      (prop) => prop.interactable && prop.position.z > midway,
+    );
+    expect(farHalf.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("keeps the hallway a blockout: props inside the zone, no two in one volume", () => {
+    // The packet's deliverable is a *blockout*, and "Hallways and Locker Banks" (05) only means
+    // something if the locker banks occupy wall space nothing else claims. validateContentRoot
+    // enforces this now too (packet Notes 6); the arithmetic is restated here because a pack that
+    // only passes its own checker has not really been checked.
+    const box = must(hallwayZones[0], "hallway zone").bounds;
+    for (const prop of hallwayProps) {
+      expect(
+        within(prop.bounds, box),
+        `${prop.id} bounds ${JSON.stringify(prop.bounds)} fall outside ${JSON.stringify(box)}`,
+      ).toBe(true);
+    }
+    for (let left = 0; left < hallwayProps.length; left += 1) {
+      for (let right = left + 1; right < hallwayProps.length; right += 1) {
+        const a = must(hallwayProps[left], "prop");
+        const b = must(hallwayProps[right], "prop");
+        expect(overlaps(a.bounds, b.bounds), `${a.id} and ${b.id} claim one volume`).toBe(false);
+      }
+    }
+  });
+
+  it("ships the slice: lockers, the rocket locker, the alarm, the bucket, two speakers", () => {
+    // 08:436 names this content. A criterion the tests cannot ask for is one a reviewer has to
+    // eyeball, so the ids are pinned rather than "some locker exists" — and each id is a hook
+    // point a later packet (PRANKS-001/002, SYSTEMS-003, STUNTS-001) will have to hit exactly.
+    const byId = new Map(allProps.map((prop) => [prop.id, prop]));
+    const rocket = must(byId.get("prop.locker.bottle_rocket_cache_a"), "bottle rocket locker");
+    expect(rocket.contents).toContain("item.bottle_rocket"); // 05:177 "Bottle Rockets x4"
+    expect(rocket.requiredVerb).toBe("E"); // 04:341
+    expect(byId.get("prop.fire_alarm.basic")?.hooks?.on_interact).toBe("prank.fire_alarm");
+    const bucket = must(byId.get("prop.vehicle.mop_bucket_hallway_01"), "mop bucket");
+    expect(bucket.kind).toBe("vehicle"); // prop.schema.json's only movable class — no new field
+    expect(Object.keys(bucket.hooks ?? {}).sort()).toEqual(["on_exit", "on_mount", "on_push"]);
+    expect(hallwayProps.filter((prop) => prop.kind === "pa_speaker").length).toBeGreaterThanOrEqual(2);
+    expect(
+      hallwayProps.filter((prop) => prop.kind === "locker" && prop.interactable).length,
+      "at least two individually selectable lockers",
+    ).toBeGreaterThanOrEqual(2);
+    for (const bank of hallwayProps.filter(
+      (prop) => prop.kind === "locker" && !prop.interactable,
+    )) {
+      expect(bank.tags, `${bank.id} is bank filler`).toContain("visual_only");
+    }
+    expect(byId.get("prop.stairwell.north_1")?.kind).toBe("stairwell"); // CONTENT-002 CCR-1 enum member
   });
 
   it("writes records only into directories the package layout declares", () => {
@@ -500,14 +619,19 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
 
   it("owns every declared zone in exactly one pack", () => {
     const owned = manifest.packs.flatMap((pack) => pack.zones);
-    expect(owned.sort()).toEqual(shippedZones.map((zone) => zone.id).sort());
+    expect(owned.sort()).toEqual(allZones.map((zone) => zone.id).sort());
     expect(new Set(owned).size).toBe(owned.length);
   });
 
   it("leaves every non-boot reference resolved or explicitly pending", () => {
-    // No prop may point at a zone the pack does not ship; only the zone connection may dangle.
-    const zoneIds = new Set(shippedZones.map((zone) => zone.id));
-    for (const prop of shippedProps) expect(zoneIds.has(prop.zoneId)).toBe(true);
+    // No prop may point at a zone the pack does not ship.
+    const zoneIds = new Set(allZones.map((zone) => zone.id));
+    for (const prop of allProps) expect(zoneIds.has(prop.zoneId)).toBe(true);
+    // And CONTENT-002 closed the pack's last dangling edge: the entrance's south doorway, which
+    // CONTENT-001 left pointing at an unwritten zone, now has a record to load (08:203 criterion).
+    const edges = allZones.flatMap((zone) => zone.connections.map((edge) => edge.toZoneId));
+    expect(edges.length).toBeGreaterThanOrEqual(2);
+    for (const edge of edges) expect(zoneIds.has(edge), `connection to ${edge}`).toBe(true);
   });
 });
 
@@ -582,5 +706,87 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
     expect(errorsOf(report)).toHaveLength(1);
     expect(issue?.id).toBe("prop.front_doors");
     expect(issue?.message).toContain("does not satisfy prop.schema.json: debugLabel:");
+  });
+
+  /*
+   * Blockout geometry — the rules CONTENT-002 added, and the ones that turn a zone record into a
+   * floor plan. "Hallways and Locker Banks" (05) promises locker banks that occupy wall space and
+   * a 40-60 m spine; none of that is checkable while records carry no volumes, so these four cases
+   * are what keep a later zone from authoring a fire alarm inside a bank of lockers.
+   */
+
+  const bank = {
+    id: "prop.locker_bank_a",
+    displayName: "Locker Bank A",
+    debugLabel: "LOCKER_BANK_A",
+    kind: "locker",
+    zoneId: "zone.lobby",
+    floor: 1,
+    position: v(0.25, 0.5, 10),
+    bounds: { min: v(0, 0, 8), max: v(0.5, 1.9, 12) },
+    interactable: false,
+  };
+
+  const packWith = (files: Record<string, string>): ValidationReport =>
+    validateRootWithSchemas(fixtureRoot(packFiles(files)), { schemaDir: repoDefaultSchemaDir() });
+
+  it("accepts props whose volumes abut rather than overlap", () => {
+    // Two banks sharing the face z = 12 is how a 34-bank hallway is actually authored: sharing a
+    // boundary is fine, sharing the interior is not.
+    const second = {
+      ...bank,
+      id: "prop.locker_bank_b",
+      debugLabel: "LOCKER_BANK_B",
+      position: v(0.25, 0.5, 14),
+      bounds: { min: v(0, 0, 12), max: v(0.5, 1.9, 16) },
+    };
+    const report = packWith({ "props/lockers.json": json([bank, second]) });
+    expect(errorsOf(report).map((issue) => issue.message)).toEqual([]);
+  });
+
+  it("rejects a prop whose volume reaches outside the zone that owns it", () => {
+    const report = packWith({
+      "props/lockers.json": json({ ...bank, bounds: { min: v(0, 0, 8), max: v(0.5, 1.9, 22) } }),
+    });
+    const messages = errorsOf(report).map((issue) => issue.message);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("are not inside zone.lobby's bounds");
+  });
+
+  it("rejects a prop standing in a zone it does not belong to", () => {
+    const report = packWith({ "props/lockers.json": json({ ...bank, position: v(30, 0.5, 10) }) });
+    const messages = errorsOf(report).map((issue) => issue.message);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("position (30, 0.5, 10) is outside zone.lobby's bounds");
+  });
+
+  it("rejects two props in one zone claiming the same volume", () => {
+    const twin = {
+      ...bank,
+      id: "prop.fire_alarm_a",
+      displayName: "Fire Alarm",
+      debugLabel: "FIRE_ALARM_A",
+      kind: "fire_alarm",
+      position: v(0.25, 1.4, 10),
+      bounds: { min: v(0, 1.2, 9.5), max: v(0.3, 1.6, 10.5) },
+    };
+    const report = packWith({ "props/alarm.json": json([bank, twin]) });
+    const messages = errorsOf(report).map((issue) => issue.message);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toContain("overlap prop.locker_bank_a's bounds");
+    expect(messages[0]).toContain("in zone.lobby");
+  });
+
+  it("rejects a spawn or doorway outside its own zone's bounds", () => {
+    const skewed = {
+      ...lobby,
+      connections: [{ toZoneId: "zone.north_entrance", position: v(-4, 0, 1) }],
+      spawnPoints: [{ name: "in_the_wall", position: v(12, 0, 26), yawRadians: 0 }],
+    };
+    const report = packWith({ "zones/lobby.json": json(skewed) });
+    const messages = errorsOf(report).map((issue) => issue.message);
+    expect(messages).toHaveLength(2);
+    expect(messages[0]).toContain('spawn point "in_the_wall" at (12, 0, 26) is outside bounds');
+    expect(messages[1]).toContain('connection to "zone.north_entrance" at (-4, 0, 1) is outside bounds');
   });
 });
