@@ -1,7 +1,7 @@
 import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
+import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
-import { placeholderNoticeText, PlaceholderRenderer } from "./placeholder-renderer";
-import type { QualityTier, RendererBackend } from "@rbr2/shared";
+import type { QualityTier } from "@rbr2/shared";
 
 /**
  * Composition root.
@@ -15,7 +15,7 @@ interface DomRefs {
   readonly canvas: HTMLCanvasElement;
   readonly uiRoot: HTMLElement;
   readonly debugRoot: HTMLElement;
-  readonly stubNotice: HTMLElement;
+  readonly rendererNotice: HTMLElement;
   readonly bootScreen: HTMLElement;
   readonly bootStatus: HTMLElement;
   readonly errorScreen: HTMLElement;
@@ -33,7 +33,11 @@ function requireDom(): DomRefs {
     canvas: get<HTMLCanvasElement>("game-canvas"),
     uiRoot: get("ui-root"),
     debugRoot: get("debug-root"),
-    stubNotice: get("stub-notice"),
+    // The element's id/class are Architecture's (`stub-notice`, from ARCH-001's placeholder
+    // banner — D-816 note 3 keeps index.html and styles.css theirs). RNDR-001b only fills its
+    // content, which D-816 note 5 makes ours; the rename to a renderer-shaped name is PR feedback
+    // for Architecture, not a change to slip in here.
+    rendererNotice: get("stub-notice"),
     bootScreen: get("boot-screen"),
     bootStatus: get("boot-status"),
     errorScreen: get("error-screen"),
@@ -62,23 +66,9 @@ function mountSaveErrorLine(debugRoot: HTMLElement): HTMLElement {
 }
 
 /**
- * Dev-only overrides: ?backend=webgpu|webgl2&quality=high|medium|low&debug=1
- * These are conveniences for local work, not a shipped configuration surface.
+ * Dev-only boot flags (`?renderer=`, `?quality=`, `?debug=`) are parsed in dev-flags.ts, which
+ * a test can reach; `main.ts` runs `main()` on import, so nothing defined here can be.
  */
-function readDevParams(): {
-  forceBackend?: RendererBackend;
-  reducedQuality?: boolean;
-  showDebug: boolean;
-} {
-  const params = new URLSearchParams(location.search);
-  const backend = params.get("backend");
-  const quality = params.get("quality");
-  return {
-    ...(backend === "webgpu" || backend === "webgl2" ? { forceBackend: backend } : {}),
-    ...(quality === "low" ? { reducedQuality: true } : {}),
-    showDebug: params.get("debug") !== "0",
-  };
-}
 
 function showFatal(dom: DomRefs, error: unknown): void {
   dom.bootScreen.hidden = true;
@@ -106,7 +96,10 @@ function mountResizeHandler(canvas: HTMLCanvasElement, handle: GameHandle): () =
     const height = canvas.clientHeight;
     canvas.width = Math.max(1, Math.floor(width * dpr));
     canvas.height = Math.max(1, Math.floor(height * dpr));
-    handle.renderer.resize(width, height, dpr);
+    // Through the handle, not `handle.renderer`: the handle remembers the surface, so a
+    // renderer rebuilt after a device loss (boot.ts, D-714) comes up at the size the window
+    // already is instead of at whatever size a fresh adapter defaults to.
+    handle.resize(width, height, dpr);
   };
   apply();
   globalThis.addEventListener("resize", apply);
@@ -115,7 +108,7 @@ function mountResizeHandler(canvas: HTMLCanvasElement, handle: GameHandle): () =
 
 async function main(): Promise<void> {
   const dom = requireDom();
-  const dev = readDevParams();
+  const flags = parseDevFlags(location.search);
   // The line exists before boot so `boot()` can already print the save status it is
   // about to read; the panel's visibility is settled once the envelope is in hand.
   const saveErrorLine = mountSaveErrorLine(dom.debugRoot);
@@ -127,30 +120,28 @@ async function main(): Promise<void> {
       overlayRoot: dom.uiRoot,
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
-      ...(dev.forceBackend ? { forceBackend: dev.forceBackend } : {}),
-      ...(dev.reducedQuality ? { reducedQuality: true } : {}),
+      rendererNoticeRoot: dom.rendererNotice,
+      ...(flags.forceBackend !== undefined ? { forceBackend: flags.forceBackend } : {}),
+      ...(flags.requestedQualityTier !== undefined
+        ? { requestedQualityTier: flags.requestedQualityTier }
+        : {}),
+      ...(flags.qualityAuto ? { qualityAuto: true } : {}),
     });
 
     const unbindResize = mountResizeHandler(dom.canvas, handle);
     dom.bootScreen.hidden = true;
     dom.debugRoot.hidden = !resolveShowDebugOverlay(
       handle.save.current().settings.showDebugOverlay,
-      dev.showDebug,
+      flags.showDebugDefault,
     );
 
-    // The shell has nothing to draw yet: PlaceholderRenderer satisfies IRenderer
-    // but paints no pixels, which otherwise looks identical to a broken build.
-    // Gated on the concrete class on purpose — when RNDR-001 swaps in the
-    // render-three adapter this check goes false and the notice retires itself.
-    if (handle.renderer instanceof PlaceholderRenderer) {
-      // Read the identity off the mounted renderer, not the boot report: BootReport
-      // keeps backend/qualityTier nullable so a failed boot still has a shape, while
-      // IRenderer (shared/src/renderer.ts) guarantees both once one is mounted.
-      dom.stubNotice.textContent = placeholderNoticeText(
-        handle.renderer.backend,
-        handle.renderer.qualityTier,
-      );
-      dom.stubNotice.hidden = false;
+    // `#renderer-notice` belongs to boot now — it carries the D-714 device-loss story and stays
+    // hidden unless the renderer has something to say. ARCH-001's placeholder notice retires with
+    // this line: a canvas that paints nothing is no longer the expected state. What the shell
+    // still prints is the flag record, because a flag that was typed and then ignored has to read
+    // as a mistake rather than as a success.
+    if (flags.notes.length > 0) {
+      console.warn("[rbr2] boot flags", formatDevFlags(flags));
     }
 
     const stop = handle.start();

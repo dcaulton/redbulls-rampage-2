@@ -1,17 +1,22 @@
 import { describe, expect, it } from "vitest";
 import type {
+  ActiveZone,
   CharacterDesc,
   ColliderShape,
   CollisionEvent,
+  IRenderer,
   MovementIntent,
   PhysicsOptions,
   PhysicsStatus,
   QualityTier,
   QueryResult,
   RayHit,
+  RenderEntity,
+  RenderFrame,
   RendererBackend,
+  RendererCapability,
+  RendererOptions,
   RigidBodyDesc,
-  IRenderer,
   SaveEnvelope,
   Transform,
   TriggerEvent,
@@ -21,13 +26,14 @@ import { SAVE_STORAGE_KEY, debugOverlayIdentity, GameEventBus, type StorageLike 
 import {
   boot,
   PhysicsStartupError,
+  PLAYER_ENTITY_ID,
   resolveShowDebugOverlay,
   type BootOptions,
   type GameHandle,
   type PhysicsWorld,
 } from "./boot";
 import type { CapabilityProbe } from "./capability";
-import { placeholderNoticeText, PlaceholderRenderer } from "./placeholder-renderer";
+import { DEFAULT_BOOT_ZONE_ID } from "./renderer-setup";
 
 /**
  * Composition-root contract (GRND-001 / GRND-001b / CORE-001b).
@@ -55,6 +61,12 @@ import { placeholderNoticeText, PlaceholderRenderer } from "./placeholder-render
 
 interface TextRoot {
   textContent: string;
+}
+
+/** The `#stub-notice` element `main.ts` hands boot; hidden until the renderer has a story. */
+interface NoticeRoot {
+  textContent: string;
+  hidden: boolean;
 }
 
 /** A probe with no WebGPU and a WebGL2 context that always exists — no GPU needed. */
@@ -145,44 +157,115 @@ function stubPhysics(
 }
 
 /**
- * The real `PlaceholderRenderer` (the production default) with call counting added, so the
- * D-708 split — one update+render per animation frame, one physics step per fixed tick — is
- * asserted against the adapter boot would actually mount rather than a hand-written stub.
+ * The renderer boot mounts, substituted.
+ *
+ * `@rbr2/testing`'s MockRenderer is off-limits in this project (only the integration project may
+ * import that package — ARCH-001), and until RNDR-001b the double here was the production
+ * `PlaceholderRenderer` with counters bolted on. There is no placeholder any more, so the fake
+ * implements the whole `IRenderer` surface (packages/shared/src/renderer.ts) and records it: what
+ * is worth pinning is the sequence the composition root asks of *whatever* adapter it is handed —
+ * init on the canvas, the decided backend pinned in the options, one zone at weight 1, then one
+ * update+render pair per animation frame.
+ *
+ * A fake echoes the capability it was built with back as `backend`/`qualityTier`, which is what
+ * `createThreeRenderer` does. Boot's identity check therefore passes for the right reason (both
+ * sides were told the same thing) and only fails when a test overrides the echo with `reportAs`.
  */
-function countingRenderer(
-  backend: RendererBackend,
-  qualityTier: QualityTier,
-): { renderer: IRenderer; counts: { init: number; update: number; render: number; dispose: number } } {
-  const inner = new PlaceholderRenderer(backend, qualityTier);
-  const counts = { init: 0, update: 0, render: 0, dispose: 0 };
-  const renderer: IRenderer = {
-    backend: inner.backend,
-    qualityTier: inner.qualityTier,
-    init: async (canvas, options) => {
-      counts.init += 1;
-      await inner.init(canvas, options);
-    },
-    resize: (width, height, dpr) => inner.resize(width, height, dpr),
-    setActiveZones: (zones) => inner.setActiveZones(zones),
-    update: (frame) => {
-      counts.update += 1;
-      inner.update(frame);
-    },
-    render: (frame) => {
-      counts.render += 1;
-      inner.render(frame);
-    },
-    createOrUpdateEntity: (entity) => inner.createOrUpdateEntity(entity),
-    removeEntity: (entityId) => inner.removeEntity(entityId),
-    spawnVfx: (cue) => inner.spawnVfx(cue),
-    setCameraState: (state) => inner.setCameraState(state),
-    onDeviceLost: (handler) => inner.onDeviceLost(handler),
-    dispose: () => {
-      counts.dispose += 1;
-      inner.dispose();
+interface FakeRenderer extends IRenderer {
+  readonly counts: {
+    init: number;
+    update: number;
+    render: number;
+    resize: number;
+    dispose: number;
+  };
+  readonly initOptions: RendererOptions[];
+  readonly zoneCalls: Array<readonly ActiveZone[]>;
+  readonly resizes: Array<{ width: number; height: number; dpr: number }>;
+  readonly entities: Map<string, RenderEntity>;
+  readonly frames: RenderFrame[];
+  /** Fire the handler boot registered through `onDeviceLost`, as a lost GPU would. */
+  loseDevice(): void;
+}
+
+interface FakeRendererOptions {
+  /** Report a backend/tier other than the one boot decided — a factory that disobeyed. */
+  readonly reportAs?: { readonly backend?: RendererBackend; readonly qualityTier?: QualityTier };
+  /** Fail `init` from this many builds onward (0-indexed): a backend that cannot come up. */
+  readonly failInitFrom?: number;
+  /** Hold `init` open this long, so a rebuild can be interrupted by `dispose()`. */
+  readonly slowInitMs?: number;
+}
+
+interface FakeRendererFactory {
+  /** Every renderer boot has built, in order — index 1 is a D-714 replacement. */
+  readonly built: FakeRenderer[];
+  create(capability: RendererCapability): IRenderer;
+}
+
+function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
+  const built: FakeRenderer[] = [];
+  return {
+    built,
+    create(capability: RendererCapability): IRenderer {
+      const index = built.length;
+      const deviceLostHandlers: Array<() => void> = [];
+      const renderer: FakeRenderer = {
+        backend: options.reportAs?.backend ?? capability.backend,
+        qualityTier: options.reportAs?.qualityTier ?? capability.qualityTier,
+        counts: { init: 0, update: 0, render: 0, resize: 0, dispose: 0 },
+        initOptions: [],
+        zoneCalls: [],
+        resizes: [],
+        entities: new Map<string, RenderEntity>(),
+        frames: [],
+        async init(_canvas, initOptions): Promise<void> {
+          if (options.failInitFrom !== undefined && index >= options.failInitFrom) {
+            throw new Error(`fake ${renderer.backend} backend could not initialise`);
+          }
+          if (options.slowInitMs !== undefined) {
+            await new Promise((resolve) => setTimeout(resolve, options.slowInitMs));
+          }
+          renderer.counts.init += 1;
+          renderer.initOptions.push(initOptions);
+        },
+        resize(width, height, dpr): void {
+          renderer.counts.resize += 1;
+          renderer.resizes.push({ width, height, dpr });
+        },
+        setActiveZones(zones): Promise<void> {
+          renderer.zoneCalls.push(zones.map((zone) => ({ ...zone })));
+          return Promise.resolve();
+        },
+        update(frame): void {
+          renderer.counts.update += 1;
+          renderer.frames.push(frame);
+        },
+        render(_frame): void {
+          renderer.counts.render += 1;
+        },
+        createOrUpdateEntity(entity): void {
+          renderer.entities.set(entity.entityId, entity);
+        },
+        removeEntity(entityId): void {
+          renderer.entities.delete(entityId);
+        },
+        spawnVfx(): void {},
+        setCameraState(): void {},
+        onDeviceLost(handler): void {
+          deviceLostHandlers.push(handler);
+        },
+        loseDevice(): void {
+          for (const handler of deviceLostHandlers.splice(0)) handler();
+        },
+        dispose(): void {
+          renderer.counts.dispose += 1;
+        },
+      };
+      built.push(renderer);
+      return renderer;
     },
   };
-  return { renderer, counts };
 }
 
 /** In-memory `StorageLike` (game-core's own seam) that records which keys were touched. */
@@ -245,6 +328,10 @@ function bootOptions(overrides: Partial<BootOptions> = {}): BootOptions {
     debugErrorRoot: { textContent: "" } as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createPhysics: () => ({ backend: "stub", world: stubPhysics() }),
+    // RNDR-001b made the production default the real `render-three` adapter, which wants a canvas
+    // and a GPU. A case that inspects the mounted renderer passes its own factory; this default
+    // only has to be something `boot()` can bring up in `node`.
+    createRenderer: (capability) => fakeRenderers().create(capability),
     // `null` is "storage is not available at all" — the neutral default, so a test only
     // exercises the save path when it hands boot a storage double on purpose.
     storage: null,
@@ -252,17 +339,41 @@ function bootOptions(overrides: Partial<BootOptions> = {}): BootOptions {
   };
 }
 
+/**
+ * The canvas double. The unit project runs in `node` (vitest.config.ts: "no browser"), so there
+ * is no layout engine to give a real element a box — and `boot()` only ever measures
+ * `clientWidth`/`clientHeight` and hands the object to `IRenderer.init`, which the fake ignores.
+ * The box is returned separately from the cast so a case can move the window after boot has it.
+ */
+interface CanvasBox {
+  clientWidth: number;
+  clientHeight: number;
+}
+
+function canvasBox(clientWidth = 640, clientHeight = 400): { box: CanvasBox; canvas: HTMLCanvasElement } {
+  const box: CanvasBox = { clientWidth, clientHeight };
+  return { box, canvas: box as unknown as HTMLCanvasElement };
+}
+
 interface Rig {
   readonly handle: GameHandle;
   readonly physics: StubPhysics;
-  readonly counts: { init: number; update: number; render: number; dispose: number };
+  /** Frame counts of the renderer boot first mounted. */
+  readonly counts: FakeRenderer["counts"];
+  /** Every renderer boot has mounted, in order — index 1 is a D-714 replacement. */
+  readonly renderers: readonly FakeRenderer[];
   readonly storage: FakeStorage | null;
   /** The debug panel's text — the one line game-core's formatter owns. */
   panel(): string;
   /** The line `main.ts` mounts beneath the panel for the full save error. */
   errorLine(): string;
+  /** What the renderer notice says; boot fills it on device loss and nothing else. */
+  notice(): string;
+  noticeHidden(): boolean;
   /** Drive `frames` animation frames, each `frameMs` of wall time apart. */
   pump(frames: number, frameMs?: number): void;
+  /** Drain the microtask/timer queue — a device-loss rebuild is async, `pump` is not. */
+  settle(): Promise<void>;
   stop(): void;
 }
 
@@ -271,6 +382,10 @@ interface RigOptions {
   readonly physics?: StubPhysics;
   readonly storage?: StorageLike | null;
   readonly fixedStepMs?: number;
+  /** How the substituted renderer should behave — `reportAs`, `failInitFrom`. */
+  readonly renderer?: FakeRendererOptions;
+  /** Extra boot options, for the cases that drive `?quality=` and the dev flags. */
+  readonly boot?: Partial<BootOptions>;
 }
 
 /**
@@ -281,22 +396,27 @@ interface RigOptions {
  * the storage differ.
  */
 async function rig(options: RigOptions = {}): Promise<Rig> {
-  const { renderer, counts } = countingRenderer("webgl2", "low");
+  const renderers = fakeRenderers(options.renderer ?? {});
   const physics = options.physics ?? stubPhysics();
   const storage: StorageLike | null = options.storage === undefined ? fakeStorage() : options.storage;
   const panel: TextRoot = { textContent: "" };
   const errorLine: TextRoot = { textContent: "" };
+  const notice: NoticeRoot = { textContent: "", hidden: true };
 
   const handle = await boot(
     bootOptions({
       debugRoot: panel as unknown as HTMLElement,
       debugErrorRoot: errorLine as unknown as HTMLElement,
+      rendererNoticeRoot: notice as unknown as HTMLElement,
       capabilityProbe: options.probe ?? WEBGL2_PROBE,
-      createRenderer: () => renderer,
+      createRenderer: (capability) => renderers.create(capability),
       createPhysics: () => ({ backend: "stub", world: physics }),
       storage,
+      ...options.boot,
     }),
   );
+  const mounted = renderers.built[0];
+  if (mounted === undefined) throw new Error("boot returned without mounting a renderer");
 
   const fixedStepMs = options.fixedStepMs ?? 16;
   let clockMs = 0;
@@ -316,13 +436,16 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
   return {
     handle,
     physics,
-    counts,
+    counts: mounted.counts,
+    renderers: renderers.built,
     storage:
       storage !== null && typeof (storage as FakeStorage).raw === "function"
         ? (storage as FakeStorage)
         : null,
     panel: (): string => panel.textContent,
     errorLine: (): string => errorLine.textContent,
+    notice: (): string => notice.textContent,
+    noticeHidden: (): boolean => notice.hidden,
     pump: (frames: number, frameMs = fixedStepMs): void => {
       for (let i = 0; i < frames; i += 1) {
         const frame = pending;
@@ -331,6 +454,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
         frame(clockMs);
       }
     },
+    settle: (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0)),
     stop,
   };
 }
@@ -696,12 +820,247 @@ describe("debug overlay visibility rule", () => {
   });
 });
 
-describe("placeholder renderer notice", () => {
-  it("names the backend, the stub, and the packet that unblocks a scene", () => {
-    const notice = placeholderNoticeText("webgl2", "low");
+describe("renderer quality decision at the boot seam", () => {
+  it("takes the tier from the auto ladder when nothing overrides it", async () => {
+    const bootRig = await rig({ probe: WEBGPU_PROBE });
 
-    expect(notice).toContain("webgl2/low");
-    expect(notice).toContain("placeholder");
-    expect(notice).toContain("RNDR-001");
+    // render-three's ladder (backend-selector.ts): webgpu supports the deferred pipeline, which
+    // is the `high` profile. `renderer-detected` now reports the resolved identity, not the
+    // probe's ceiling.
+    expect(bootRig.handle.report.qualityTier).toBe("high");
+    expect(bootRig.renderers[0]?.qualityTier).toBe("high");
+    expect(bootRig.renderers).toHaveLength(1);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("puts a dev flag's tier in front of the ladder without touching the detected backend", async () => {
+    // renderer-setup.ts resolves the tier, writes it back into the capability handed to the
+    // factory, and pins it in `init`'s options. D-816 note 2: a flag may drop a tier a browser
+    // could sustain, never invent a backend the probe refused.
+    const bootRig = await rig({ probe: WEBGL2_PROBE, boot: { requestedQualityTier: "low" } });
+
+    expect(bootRig.handle.report.qualityTier).toBe("low");
+    expect(bootRig.renderers[0]?.qualityTier).toBe("low");
+    // The decision is pinned into `init` (`forceBackend`, boot.ts:316) rather than left to the
+    // adapter's own detection — which is what makes the identity check in the next case meaningful.
+    expect(bootRig.renderers[0]?.initOptions[0]).toMatchObject({
+      forceBackend: "webgl2",
+      qualityTier: "low",
+    });
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("applies a flag's tier over a saved preference with one probe and one adapter", async () => {
+    // The tier is folded into the capability before any adapter exists (boot.ts:281), so honouring
+    // `?quality=` costs nothing: the GPU is probed once and exactly one adapter is built. A refactor
+    // that moved the decision after `createRenderer` would show up here as a second probe and a
+    // thrown-away GPU context — the expensive way to change one number.
+    let webgl2Contexts = 0;
+    const probe: CapabilityProbe = {
+      ...WEBGL2_MEDIUM_PROBE,
+      createWebGL2Context: () => {
+        webgl2Contexts += 1;
+        return WEBGL2_MEDIUM_PROBE.createWebGL2Context();
+      },
+    };
+    const bootRig = await rig({
+      probe,
+      storage: fakeStorage({
+        [SAVE_STORAGE_KEY]: savedEnvelope({
+          settings: { showDebugOverlay: true, qualityTier: "high" },
+        }),
+      }),
+      boot: { requestedQualityTier: "low" },
+    });
+
+    expect(webgl2Contexts).toBe(1);
+    expect(bootRig.renderers).toHaveLength(1);
+    expect(bootRig.renderers[0]?.qualityTier).toBe("low");
+    expect(bootRig.handle.report.qualityTier).toBe("low");
+    // "run at this tier" has to outlive the flag: boot writes it into the save service, and it
+    // reaches storage on the ordinary flush path, not as a special boot-time write.
+    expect(bootRig.handle.save.current().settings.qualityTier).toBe("low");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("rejects a mounted adapter whose identity differs from the decision, and disposes it", async () => {
+    // PR review round 3: the adapter reports the backend it accepted, so a factory that quietly
+    // ignored the selection would otherwise leave the panel printing a lie. The rejected instance
+    // is disposed here because nothing else can reach it — it was never assigned to the handle.
+    const notice: NoticeRoot = { textContent: "", hidden: true };
+    const factory = fakeRenderers({ reportAs: { qualityTier: "high" } });
+
+    let message = "";
+    await boot(
+      bootOptions({
+        rendererNoticeRoot: notice as unknown as HTMLElement,
+        createRenderer: (capability) => factory.create(capability),
+      }),
+    ).catch((error: unknown) => {
+      message = (error as Error).message;
+    });
+
+    expect(message).toContain("renderer identity mismatch");
+    expect(message).toContain("webgl2/low"); // what boot decided
+    expect(message).toContain("webgl2/high"); // what the adapter reported
+    expect(factory.built[0]?.counts.init).toBe(1);
+    expect(factory.built[0]?.counts.dispose).toBe(1);
+    // And the notice stays out of it: a rejected boot has no renderer to report on, so it must
+    // not leave a banner up for a scene that never mounted.
+    expect(notice.hidden).toBe(true);
+    expect(notice.textContent).toBe("");
+  });
+});
+
+describe("device loss recovery", () => {
+  it("rebuilds on the decided identity and hands the loop to the replacement", async () => {
+    // D-714: a lost device is a renderer-shaped problem, so boot rebuilds the adapter it just
+    // lost and keeps the loop alive. The player entity is re-pushed because the new backend has no
+    // meshes; the zone list is re-pushed for the same reason.
+    const bootRig = await rig({ boot: { canvas: canvasBox().canvas } });
+    bootRig.pump(2);
+    const lossEvents: RendererBackend[] = [];
+    bootRig.handle.bus.on("renderer.deviceLost", (payload) => {
+      lossEvents.push(payload.backend);
+    });
+    const first = bootRig.renderers[0];
+    if (first === undefined) throw new Error("no renderer to lose");
+
+    first.loseDevice();
+    await bootRig.settle();
+    bootRig.pump(1);
+
+    const second = bootRig.renderers[1];
+    expect(second?.backend).toBe("webgl2");
+    expect(second?.qualityTier).toBe("low");
+    expect(second?.counts.init).toBe(1);
+    // The replacement is pinned to the recovery decision, not left to re-detect: D-714's fallback
+    // is `webgl2`, and a browser that just lost a device must not be asked to pick again.
+    expect(second?.initOptions[0]).toMatchObject({ forceBackend: "webgl2", qualityTier: "low" });
+    expect(second?.zoneCalls).toEqual([[{ zoneId: DEFAULT_BOOT_ZONE_ID, weight: 1 }]]);
+    // The player capsule is re-pushed for the same reason: the replacement has no meshes, and a
+    // zone drawn without its occupant reads as a broken save rather than a recovery.
+    expect(second?.entities.get(PLAYER_ENTITY_ID)).toMatchObject({
+      primitive: { kind: "capsule", radius: 0.35, height: 1.9 },
+      debugLabel: PLAYER_ENTITY_ID,
+    });
+    // The old adapter drew the frames before the loss and nothing after it; the replacement takes
+    // over from the next frame. That handoff is why `GameHandle.renderer` is a getter.
+    expect(first.counts.render).toBe(2);
+    expect(second?.frames).toHaveLength(1);
+    // A recovery that worked still says so, in the banner and on the bus: the panel's identity
+    // line changes only if the replacement is a different backend, which is not enough for a
+    // player to notice a stall they just lived through.
+    expect(bootRig.noticeHidden()).toBe(false);
+    expect(bootRig.notice()).toContain("GPU device lost on webgl2");
+    expect(bootRig.notice()).toContain("rebuilt on webgl2 without a restart");
+    expect(lossEvents).toEqual(["webgl2"]);
+    // D-714 "no restart": the pump is the part that must never stop.
+    expect(bootRig.handle.loop?.running).toBe(true);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("brings the replacement up at the size the surface was last resized to", async () => {
+    // `GameHandle.resize` takes the dimensions because `main.ts` owns the ResizeObserver, and boot
+    // has to remember them: a renderer rebuilt after the last resize would otherwise come up at
+    // the box the canvas had at boot, and the backing store and the CSS box would disagree until
+    // the next resize event.
+    const { box, canvas } = canvasBox(640, 400);
+    const bootRig = await rig({ boot: { canvas } });
+    const first = bootRig.renderers[0];
+    if (first === undefined) throw new Error("no renderer to lose");
+
+    box.clientWidth = 700;
+    box.clientHeight = 300;
+    bootRig.handle.resize(700, 300, 3);
+    expect(first.resizes).toEqual([{ width: 700, height: 300, dpr: 3 }]);
+
+    first.loseDevice();
+    await bootRig.settle();
+
+    expect(bootRig.renderers[1]?.resizes).toEqual([{ width: 700, height: 300, dpr: 3 }]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("names both backends when the rebuild fails, and stops the pump", async () => {
+    // The rebuild uses the same decision rule as the boot (`recoveryCapability` always lands on
+    // webgl2 — the D-714 rule), so what a failed recovery has to give the player is the two
+    // backends involved and the reason, and then stop: a pump that keeps drawing into a dead
+    // device is 07:399's "pretending the game is running", mid-session.
+    const bootRig = await rig({ renderer: { failInitFrom: 1 }, boot: { canvas: canvasBox().canvas } });
+    bootRig.pump(1);
+    const first = bootRig.renderers[0];
+    if (first === undefined) throw new Error("no renderer to lose");
+
+    first.loseDevice();
+    await bootRig.settle();
+
+    expect(bootRig.noticeHidden()).toBe(false);
+    expect(bootRig.notice()).toContain("GPU device lost on webgl2");
+    expect(bootRig.notice()).toContain("the rebuild on webgl2 failed");
+    expect(bootRig.notice()).toContain("fake webgl2 backend could not initialise");
+    expect(bootRig.notice()).toContain("the game is not running");
+    expect(bootRig.renderers).toHaveLength(2);
+    expect(bootRig.handle.loop).toBeNull();
+    expect(bootRig.handle.report.messages.some((m) => m.startsWith("renderer: webgl2 device lost"))).toBe(
+      true,
+    );
+
+    // The failed instance never reached `onDeviceLost`, so a driver that fires again on it cannot
+    // start a second rebuild: contexts are a per-page budget, and a retry loop over dead ones is
+    // how a laptop with a dying GPU takes the whole tab with it.
+    bootRig.renderers[1]?.loseDevice();
+    await bootRig.settle();
+    expect(bootRig.renderers).toHaveLength(2);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("survives a failed rebuild with no notice root to write to", async () => {
+    // `main.ts` always resolves the banner element; `boot()` may be called without one (tests, the
+    // integration project). The notice handler returns early there rather than throwing inside the
+    // driver's context-lost callback, where nothing upstream would catch it.
+    const bootRig = await rig({
+      renderer: { failInitFrom: 1 },
+      boot: { canvas: canvasBox().canvas, rendererNoticeRoot: undefined },
+    });
+    bootRig.pump(1);
+
+    bootRig.renderers[0]?.loseDevice();
+    await bootRig.settle();
+
+    expect(bootRig.renderers).toHaveLength(2);
+    expect(bootRig.notice()).toBe("");
+    expect(bootRig.handle.loop).toBeNull();
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("abandons a rebuild still in flight when the game is disposed first", async () => {
+    // The teardown race: unmount while a replacement is being built and the new adapter must not
+    // be mounted behind a dead loop. A WebGL context nobody owns is one the page cannot get back.
+    const bootRig = await rig({
+      renderer: { slowInitMs: 5 },
+      boot: { canvas: canvasBox().canvas },
+    });
+    bootRig.pump(1);
+
+    bootRig.renderers[0]?.loseDevice();
+    await new Promise((resolve) => setTimeout(resolve, 0)); // built, `init` still pending
+    bootRig.handle.dispose();
+    // Let the held `init` land after the teardown: the guard is checked when the promise resolves,
+    // which is the only moment at which the replacement can be recognised as unwanted.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(bootRig.renderers).toHaveLength(2);
+    expect(bootRig.renderers[1]?.counts.init).toBe(1);
+    expect(bootRig.renderers[1]?.counts.dispose).toBe(1);
+    expect(bootRig.renderers[0]?.counts.dispose).toBe(1);
+    bootRig.stop();
   });
 });

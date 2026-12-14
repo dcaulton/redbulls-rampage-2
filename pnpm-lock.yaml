@@ -240,6 +240,9 @@ importers:
       '@rbr2/physics-rapier':
         specifier: workspace:*
         version: link:../../packages/physics-rapier
+      '@rbr2/render-three':
+        specifier: workspace:*
+        version: link:../../packages/render-three
       '@rbr2/shared':
         specifier: workspace:*
         version: link:../../packages/shared
