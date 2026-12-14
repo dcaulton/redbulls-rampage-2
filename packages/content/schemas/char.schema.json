@@ -1,0 +1,212 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/char",
+  "title": "Character record (02_CHARACTERS.md roster + per-character sections)",
+  "description": "One file per character under json/characters/ (07:269-276 names roger.json, mario.json, beulah.json, freddys.json, fortuna.json, generic_authorities.json, generic_students.json). Every field is a transcription of 02's Identity / Appearance / Gameplay role / Animation needs sections or of the 02:22-34 roster columns; nothing here is new lore. `stance` is labelled placeholder body data (GRND-001 hands stance to this kind: \"CHAR-001 owns stance, CONTENT-001 owns geometry\"), and `animationClips` is the name-keyed clip table 07:368's {\"type\":\"anim\",\"actor\":\"char.beulah\",\"clip\":\"charge_run\"} step resolves against — clip names only, no asset paths, because no animation asset is authored yet.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "displayName",
+    "debugLabel",
+    "species",
+    "role",
+    "playerCharacter",
+    "authority",
+    "modelStage",
+    "stance",
+    "movementSet",
+    "animationClips"
+  ],
+  "properties": {
+    "id": { "$ref": "#/definitions/characterId" },
+    "displayName": { "type": "string", "minLength": 1 },
+    "debugLabel": { "$ref": "#/definitions/debugLabel" },
+    "species": {
+      "type": "string",
+      "enum": ["orangutan", "chimp", "human"],
+      "description": "The Species column of 02:22-34, which lists only these three; 02:36 makes every unlisted character human by assumption."
+    },
+    "ageYears": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120,
+      "description": "02:45 for Roger (14). The roster carries \"TODO: confirm age\" for Mario and Fortuna (02:25, 02:29), so this stays optional."
+    },
+    "grade": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 12,
+      "description": "02:44 — grade 10 for Roger. Staff and generic adults have none, so it is optional."
+    },
+    "role": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Free text from 02's roster Role column and the Identity \"Role:\" line (02:46). Deliberately not an enum: 02 never fixes a role taxonomy, so the machine-readable split is `playerCharacter` plus `authority` and this field keeps the canon sentence intact."
+    },
+    "playerCharacter": {
+      "type": "boolean",
+      "description": "D-201 (02:7) — \"Roger Clapsaddle is the player character\". validate.ts enforces the canon half of that: at most one record pack-wide may set it true."
+    },
+    "authority": {
+      "type": "boolean",
+      "description": "The \"Authority?\" column of 02:22-34 (Beulah and Fortuna Yes, Roger No)."
+    },
+    "modelStage": {
+      "type": "string",
+      "enum": ["placeholder", "approved"],
+      "description": "02:523 accepts \"a placeholder or approved model\"; this records which, so CHAR-001's placeholder is never mistaken for final art. 06:195's silhouette readability test is what moves a record to \"approved\"."
+    },
+    "stance": { "$ref": "#/definitions/stance" },
+    "silhouette": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/snakeToken" },
+      "description": "02:62-70 plus 06's silhouette priorities — the readable shapes the black-silhouette test (06:195) must catch during chases and stunts."
+    },
+    "colorIdentity": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/snakeToken" },
+      "description": "02:68 \"Color identity: Orange and black\"."
+    },
+    "outfits": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/definitions/outfit" },
+      "description": "02:60-68 Appearance and 03:32 \"Roger starts with backpack (carried) and default outfit\"; 02:66 restricts the apron to kitchen work, which is why it is a separate outfit rather than a default layer."
+    },
+    "carriedItems": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/snakeToken" },
+      "description": "02:67 / 03:32 — the backpack Roger starts with. Free tokens, not `item.` references: no item record for it exists yet, and a dangling reference would be a false alarm."
+    },
+    "movementSet": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "enum": [
+          "walk",
+          "run",
+          "sprint",
+          "jump",
+          "climb",
+          "vault",
+          "parkour",
+          "ragdoll_stunt",
+          "ride_vehicle"
+        ]
+      },
+      "description": "02:75 \"Movement set: run, jump, climb, vault, parkour, ragdoll stunts, ride vehicles\" plus D-104 (01:19) and 09:76-78, which add walk and sprint as the tested baselines. The vehicles themselves are 02:76 (mop bucket, floor waxer, motorcycle)."
+    },
+    "interactionVerbs": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "enum": ["interact", "pull", "open", "ride", "prank"] },
+      "description": "02:77 verbatim: \"Interaction verb: interact/pull/open/ride/prank\". Prop-side key binding stays in prop.schema.json's `requiredVerb`."
+    },
+    "animationClips": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+      "additionalProperties": { "$ref": "#/definitions/animationClip" },
+      "description": "The ten \"Animation needs\" lines of 02:82-91 as a name-keyed table. Keyed by name rather than an array because 07:368 addresses a clip by name."
+    },
+    "tags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/snakeToken" },
+      "description": "02:528 — \"Character is tagged in content data and debug labels.\""
+    }
+  },
+  "definitions": {
+    "characterId": {
+      "type": "string",
+      "pattern": "^char\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$"
+    },
+    "debugLabel": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$" },
+    "snakeToken": { "type": "string", "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$" },
+    "stance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capsuleRadiusMetres", "capsuleHalfHeightMetres", "massKg"],
+      "properties": {
+        "capsuleRadiusMetres": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Placeholder value ratified by GRND-001; it mirrors PLAYER_CAPSULE in packages/physics-rapier/src/backend.ts. XWR-1 asks physics and the boot shell to read this record instead of keeping their own copy."
+        },
+        "capsuleHalfHeightMetres": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Half the cylindrical section. Total capsule height is 2 * (capsuleHalfHeightMetres + capsuleRadiusMetres), which is 1.9 m for the placeholder."
+        },
+        "massKg": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Placeholder mass — the same 1.8 kg apps/web/src/boot.ts:199 hands to CharacterDesc."
+        }
+      }
+    },
+    "outfit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "wornWhen", "items"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+        "wornWhen": {
+          "type": "string",
+          "enum": ["default", "kitchen"],
+          "description": "The two contexts 02:60-68 and 03:32 name. D-203 keeps the apron out of the default outfit, so \"kitchen\" is a distinct outfit and not a layer."
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "animationClip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["states", "loop"],
+      "properties": {
+        "states": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "walk",
+              "run",
+              "sprint",
+              "jump",
+              "land",
+              "climb",
+              "vault",
+              "parkour",
+              "ragdoll",
+              "recover",
+              "interact",
+              "kitchen",
+              "prank",
+              "vehicle",
+              "busted"
+            ]
+          },
+          "description": "The coarse engine-facing vocabulary the ten 02:82-91 need-lines collapse to: one per movement verb, ragdoll/recover from D-412 and 04:297's recover-to-idle path, then the groups 02:87-91 name (interact, kitchen, prank, vehicle, BUSTED). A clip may serve two — entering a mop bucket is both an interaction and boarding a vehicle."
+        },
+        "loop": { "type": "boolean" }
+      }
+    }
+  }
+}

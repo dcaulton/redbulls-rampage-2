@@ -79,9 +79,14 @@ describe("CONTENT_RECORD_KINDS — content-ID grammar", () => {
 });
 
 describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
-  it("ships a schema for exactly the three record kinds the pack carries today", () => {
-    expect(kindsWithSchema.map((entry) => entry.kind)).toEqual(["zone", "prop", "flag"]);
-    for (const entry of kindsWithSchema) expect(entry.schema).toBe(`${entry.kind}.schema.json`);
+  it("ships a schema for exactly the four record kinds the pack carries today", () => {
+    expect(kindsWithSchema.map((entry) => entry.kind)).toEqual(["zone", "prop", "flag", "character"]);
+    // Schema files are named after the content-ID prefix, not after the kind stem:
+    // `tools/content-validate/src/schemas.ts` resolves a record through `schemaKindForPrefix`, so a
+    // `char.roger` record is shape-checked by `char.schema.json`. Every kind but `character` has
+    // prefix === stem, which is why the rule reads as "named after the kind" until CHAR-001's record
+    // lands and the one divergence has to be stated instead of assumed.
+    for (const entry of kindsWithSchema) expect(entry.schema).toBe(`${entry.prefix}.schema.json`);
   });
 
   it("leaves every unauthored kind explicitly schema-less instead of covered", () => {
@@ -89,7 +94,6 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
       "prank",
       "stunt",
       "challenge",
-      "character",
       "bark",
       "cutscene",
     ]);
@@ -111,9 +115,13 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
     expect(CONTENT_SCHEMA_DIR).toBe("packages/content/schemas");
     expect(CONTENT_SCHEMA_ID_PREFIX).toBe("rbr2://content/schema/");
     for (const entry of kindsWithSchema) {
-      expect(`${CONTENT_SCHEMA_ID_PREFIX}${entry.kind}`).toBe(
-        `rbr2://content/schema/${entry.kind}`,
-      );
+      // schemas.ts rejects a file whose `$id` is not SCHEMA_ID_PREFIX plus its own stem, and the stem
+      // is the prefix (the naming rule above), so this is the pair a schema file has to ship for the
+      // CLI to load it at all — asserted from the declaration rather than the file, since this
+      // package may not read the filesystem.
+      const stem = (entry.schema as string).slice(0, -".schema.json".length);
+      expect(stem).toBe(entry.prefix);
+      expect(`${CONTENT_SCHEMA_ID_PREFIX}${stem}`).toBe(`rbr2://content/schema/${entry.prefix}`);
     }
   });
 

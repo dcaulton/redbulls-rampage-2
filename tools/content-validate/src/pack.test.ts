@@ -41,7 +41,7 @@ function fixtureRoot(files: Record<string, string>): string {
 /** Accepts any object, one file per kind used below; lives outside every content root. */
 const PERMISSIVE_SCHEMA_DIR = mkdtempSync(join(tmpdir(), "rbr2-pack-schemas-"));
 tempRoots.push(PERMISSIVE_SCHEMA_DIR);
-for (const kind of ["zone", "prop", "flag", "cue", "manifest"]) {
+for (const kind of ["zone", "prop", "flag", "char", "cue", "manifest"]) {
   writeFileSync(
     join(PERMISSIVE_SCHEMA_DIR, `${kind}.schema.json`),
     JSON.stringify({ $id: `rbr2://content/schema/${kind}`, type: "object" }),
@@ -225,6 +225,99 @@ describe("validateContentRoot — boot spawn points", () => {
 });
 
 
+describe("validateContentRoot — the player character claim (02 D-201)", () => {
+  /** Zone and manifest are constants here; only the cast varies between these cases. */
+  function packWithCast(cast: Record<string, unknown>[]): Record<string, string> {
+    const files: Record<string, string> = {
+      "manifest.json": manifestBody({
+        bootZoneId: "zone.north_entrance",
+        packs: [{ name: "north_entrance_v0", zones: ["zone.north_entrance"] }],
+      }),
+      "zones/north_entrance.json": zone("zone.north_entrance"),
+    };
+    for (const entry of cast) {
+      files[`characters/${String(entry.id).slice("char.".length)}.json`] = json(entry);
+    }
+    return files;
+  }
+  const castMember = (id: string, playerCharacter: boolean): Record<string, unknown> => ({
+    id,
+    playerCharacter,
+  });
+
+  it("accepts a pack whose only character is the player", () => {
+    const report = validatePack(fixtureRoot(packWithCast([castMember("char.roger", true)])));
+    expect(errorsIn(report)).toEqual([]);
+  });
+
+  it("accepts the full cast: one player and a crowd of NPCs", () => {
+    const report = validatePack(
+      fixtureRoot(
+        packWithCast([
+          castMember("char.roger", true),
+          castMember("char.mario_ricotta", false),
+          castMember("char.beulah_lancaster", false),
+          castMember("char.fat_freddy", false),
+        ]),
+      ),
+    );
+    expect(errorsIn(report)).toEqual([]);
+  });
+
+  it("accepts a cast with no player at all", () => {
+    // The rule counts claims, it does not mandate one — an authority-only pack (02's generic
+    // hall monitors) is legitimate content, and a gate that demanded a player record would fail
+    // the branch that ships cast members before Roger's own file lands. Same shape as the
+    // fresh_session rule above.
+    const report = validatePack(
+      fixtureRoot(packWithCast([castMember("char.mrs_fortuna", false), castMember("char.vice_principal", false)])),
+    );
+    expect(errorsIn(report)).toEqual([]);
+  });
+
+  it("errors when a second character also claims the player, naming the first", () => {
+    // 02 D-201: "Roger Clapsaddle is the player character". A second claim gives the boot sequence
+    // two candidates for the body it drives, and no per-record schema can see the pair — `true` is
+    // legal in each file on its own. `vice_principal.json` sorts after `roger.json`, so Roger is the
+    // claim the message points at (tree walk is in path order).
+    const report = validatePack(
+      fixtureRoot(
+        packWithCast([castMember("char.roger", true), castMember("char.vice_principal", true)]),
+      ),
+    );
+    const [issue] = errorsOf(report);
+    expect(errorsOf(report)).toHaveLength(1);
+    expect(issue?.file).toBe("characters/vice_principal.json");
+    expect(issue?.id).toBe("char.vice_principal");
+    expect(issue?.message).toBe(
+      "playerCharacter is true; exactly one character record may be the player pack-wide, already claimed " +
+        "by char.roger (characters/roger.json) (02 D-201)",
+    );
+  });
+
+  it("catches two claims inside one file", () => {
+    // The cast lives several records to a file (02's generic_students.json is one file for a whole
+    // crowd), so the rule reads records, not files.
+    const report = validatePack(
+      fixtureRoot({
+        "manifest.json": manifestBody({
+          bootZoneId: "zone.north_entrance",
+          packs: [{ name: "north_entrance_v0", zones: ["zone.north_entrance"] }],
+        }),
+        "zones/north_entrance.json": zone("zone.north_entrance"),
+        "characters/generics.json": json({
+          characters: [castMember("char.roger", true), castMember("char.transfer_student", true)],
+        }),
+      }),
+    );
+    const [issue] = errorsOf(report);
+    expect(errorsOf(report)).toHaveLength(1);
+    expect(issue?.file).toBe("characters/generics.json");
+    expect(issue?.id).toBe("char.transfer_student");
+    expect(issue?.message).toContain("already claimed by char.roger (characters/generics.json)");
+  });
+});
+
 describe("validateContentRoot — zone membership and connections", () => {
   /** A pack whose manifest owns every zone given, so only the rule under test can fail. */
   function packWith(zones: Record<string, unknown>[], props: Record<string, unknown>[] = []): Record<string, string> {
@@ -405,6 +498,15 @@ interface ShippedProp extends Labelled {
   contents?: string[];
   hooks?: Record<string, string>;
 }
+interface ShippedCharacter extends Labelled {
+  id: string;
+  playerCharacter: boolean;
+  authority: boolean;
+  modelStage: string;
+  stance: { capsuleRadiusMetres: number; capsuleHalfHeightMetres: number; massKg: number };
+  movementSet: string[];
+  animationClips: Record<string, { states: string[]; loop: boolean }>;
+}
 interface ShippedManifest {
   schemaVersion: number;
   bootZoneId: string;
@@ -419,6 +521,7 @@ const entranceProps = readPack<{ props: ShippedProp[] }>("props/north_entrance.j
 const hallwayZones = readPack<{ zones: ShippedZone[] }>("zones/hallway_north_1.json").zones;
 const hallwayProps = readPack<{ props: ShippedProp[] }>("props/hallway_north_1.json").props;
 const shippedFlags = readPack<{ flags: Labelled[] }>("world_flags/morning_arrival.json").flags;
+const shippedCharacters = readPack<{ characters: ShippedCharacter[] }>("characters/roger.json").characters;
 
 /**
  * Pack-wide views. Every rule that speaks about "the pack" — label uniqueness, spawn ownership,
@@ -457,9 +560,10 @@ const D502_SECONDS_PER_INTERACTABLE = 15;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the six shipped files", () => {
+  it("is found and covers exactly the seven shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
+      "characters/roger.json",
       "manifest.json",
       "props/hallway_north_1.json",
       "props/north_entrance.json",
@@ -481,18 +585,21 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
 
   it("shape-checks every record kind the pack ships", () => {
     expect(report.schemaFiles).toEqual([
+      "char.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
       "prop.schema.json",
       "zone.schema.json",
     ]);
+    // `char.` is covered as of CHAR-001: the schema is named for the prefix, which is what the CLI
+    // matches, not for the `character` kind stem.
     expect(report.uncoveredPrefixes).toEqual([]);
-    expect(report.kindCounts).toEqual({ "flag.": 1, "prop.": 26, "zone.": 2 });
+    expect(report.kindCounts).toEqual({ "char.": 1, "flag.": 1, "prop.": 26, "zone.": 2 });
   });
 
   it("gives every record a unique SCREAMING_SNAKE debug label (05:359)", () => {
-    const labels = [...allZones, ...allProps, ...shippedFlags].map((r) => r.debugLabel);
-    expect(labels).toHaveLength(29); // 2 zones + 26 props + 1 flag
+    const labels = [...allZones, ...allProps, ...shippedFlags, ...shippedCharacters].map((r) => r.debugLabel);
+    expect(labels).toHaveLength(30); // 2 zones + 26 props + 1 flag + 1 character
     for (const label of labels) expect(label).toMatch(/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/);
     expect(new Set(labels).size).toBe(labels.length);
   });
@@ -503,6 +610,40 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       zone.spawnPoints.filter((spawn) => spawn.use === "fresh_session").map(() => zone.id),
     );
     expect(claims).toEqual(["zone.north_entrance"]);
+  });
+
+  it("ships exactly one character record, and it is the player (02 D-201)", () => {
+    // CHAR-001 is where 02 D-201 stops being a sentence in a document and becomes a property of the
+    // pack. validate.ts enforces the one-claim rule pack-wide; restating it against the shipped cast is
+    // what makes a second `playerCharacter: true` a red test rather than only a red CLI run.
+    const players = shippedCharacters.filter((c) => c.playerCharacter).map((c) => c.id);
+    expect(players).toEqual(["char.roger"]);
+    expect(shippedCharacters.filter((c) => c.authority)).toEqual([]); // 02: Roger is not an authority
+  });
+
+  it("ships Roger as an explicit placeholder: capsule, movement vocabulary, named clips", () => {
+    // The three things a later packet has to be able to read without guessing: that the model is not
+    // final art (`modelStage`), what body physics may assume (`stance`, GRND-001's handover), and that
+    // every clip 02's "Animation needs" list promises is addressable by name (07:368).
+    const roger = must(
+      shippedCharacters.find((c) => c.id === "char.roger"),
+      "char.roger",
+    );
+    expect(roger.modelStage).toBe("placeholder");
+    expect(roger.stance.capsuleRadiusMetres).toBeGreaterThan(0);
+    expect(roger.stance.capsuleHalfHeightMetres).toBeGreaterThan(0);
+    expect(roger.stance.massKg).toBeGreaterThan(0);
+    expect(new Set(roger.movementSet).size).toBe(roger.movementSet.length);
+    for (const movement of ["walk", "run", "sprint", "jump", "climb", "vault", "parkour"]) {
+      expect(roger.movementSet, `02:75 / D-104 movement ${movement}`).toContain(movement);
+    }
+    for (const clip of ["idle", "walk", "run", "jump", "climb", "vault"]) {
+      expect(roger.animationClips, `clip ${clip} is addressable by name`).toHaveProperty(clip);
+    }
+    for (const clip of Object.values(roger.animationClips)) {
+      expect(clip.states.length).toBeGreaterThan(0);
+      expect(typeof clip.loop).toBe("boolean");
+    }
   });
 
   it("puts an interactable inside the boot walk (03 D-502)", () => {
@@ -612,9 +753,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // The directory half of @rbr2/content's layout contract. The declared table itself is asserted
     // in packages/content/src/index.test.ts; the CLI may not import @rbr2/content (Notes 1: the
     // eslint boundary admits only @rbr2/shared), so the shipped shape is pinned here as literals.
-    // CONTENT_DIRS declares these three plus the six kinds whose data no packet has authored yet.
+    // CONTENT_DIRS declares these four plus the five kinds whose data no packet has authored yet.
     const dirs = new Set(report.files.map((file) => dirname(file)).filter((dir) => dir !== "."));
-    expect([...dirs].sort()).toEqual(["props", "world_flags", "zones"]);
+    expect([...dirs].sort()).toEqual(["characters", "props", "world_flags", "zones"]);
   });
 
   it("owns every declared zone in exactly one pack", () => {
