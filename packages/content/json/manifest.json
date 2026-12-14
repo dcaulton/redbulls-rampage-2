@@ -6,6 +6,10 @@
       "name": "core",
       "zones": ["zone.north_entrance"],
       "flags": ["flag.world.time.morning_arrival"]
+    },
+    {
+      "name": "hallway",
+      "zones": ["zone.hallway_north_1"]
     }
   ]
 }

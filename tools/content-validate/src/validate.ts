@@ -19,12 +19,16 @@
  *   - zone connections bidirectional once both ends are declared (05: "Zone-to-zone
  *     connections are explicit and bidirectional"),
  *   - every declared zone owned by exactly one manifest pack (07: "A content manifest
- *     lists packs").
+ *     lists packs"),
+ *   - blockout geometry: every prop's bounds inside its own zone's bounds, and no two props
+ *     in one zone claiming the same volume (CONTENT-002 — the hallway's locker banks only
+ *     work as authored partitioning if nothing else is authored into the same cubic metres).
  *
  * A namespaced reference into content that has not shipped yet stays a *warning*
- * (ARCH-001), which is what lets CONTENT-002 land an edge into `zone.hallway_north_1`
- * before that zone's record exists. The four rules above are errors because each one
- * breaks the boot sequence rather than one future zone.
+ * (ARCH-001), which is what let CONTENT-001 land an edge into `zone.hallway_north_1` a
+ * packet early and lets CONTENT-002 reference `item.bottle_rocket` before CORE-005 writes
+ * item records. The rules above are errors because each one breaks the boot sequence or a
+ * blockout rather than one future record.
  */
 
 import { CONTENT_ID_PREFIXES, contentIdPrefixOf } from "@rbr2/shared";
@@ -87,6 +91,50 @@ const isRecordArray = (value: unknown): value is Record<string, unknown>[] =>
 const stringsIn = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
+/** One `{x,y,z}` with three finite numbers, or null. */
+function vec3Of(value: unknown): Vec3 | null {
+  if (!isRecord(value)) return null;
+  const { x, y, z } = value;
+  if (typeof x !== "number" || typeof y !== "number" || typeof z !== "number") return null;
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
+}
+
+/** A record's `bounds` as an axis-aligned box, or null if absent, malformed or inverted. */
+function boundsOf(record: Record<string, unknown>): Aabb | null {
+  if (!isRecord(record.bounds)) return null;
+  const min = vec3Of(record.bounds.min);
+  const max = vec3Of(record.bounds.max);
+  if (min === null || max === null) return null;
+  return min.x <= max.x && min.y <= max.y && min.z <= max.z ? { min, max } : null;
+}
+
+/** Inclusive containment: a boundary point is inside, which is what shared walls need. */
+function vecWithin(point: Vec3, box: Aabb): boolean {
+  return (
+    point.x >= box.min.x && point.x <= box.max.x
+      && point.y >= box.min.y && point.y <= box.max.y
+      && point.z >= box.min.z && point.z <= box.max.z
+  );
+}
+
+/** Zero-volume slabs are allowed (a wall-mounted pull station may be flat on one axis). */
+function boxWithin(inner: Aabb, outer: Aabb): boolean {
+  return vecWithin(inner.min, outer) && vecWithin(inner.max, outer);
+}
+
+/** Strict overlap: touching faces (the hallway's abutting locker-bank runs) do not count. */
+function boxesOverlap(left: Aabb, right: Aabb): boolean {
+  return (
+    left.min.x < right.max.x && right.min.x < left.max.x
+      && left.min.y < right.max.y && right.min.y < left.max.y
+      && left.min.z < right.max.z && right.min.z < left.max.z
+  );
+}
+
+const fmtVec = (point: Vec3): string => `(${point.x}, ${point.y}, ${point.z})`;
+
+const fmtBox = (box: Aabb): string => `${fmtVec(box.min)}..${fmtVec(box.max)}`;
+
 /** A record that declared a well-formed content id, kept so pack checks can read its shape. */
 interface DeclaredRecord {
   readonly file: string;
@@ -94,15 +142,53 @@ interface DeclaredRecord {
   readonly record: Record<string, unknown>;
 }
 
-/** Every record a document declares: top level, array elements, or map values. */
+/** A `{x, y, z}` triple that parsed as three finite numbers. */
+interface Vec3 {
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+}
+
+/** An axis-aligned box from a record's `bounds`, with `min <= max` on every axis. */
+interface Aabb {
+  readonly min: Vec3;
+  readonly max: Vec3;
+}
+
+/**
+ * Every record a document declares: top level, array elements, or map values.
+ *
+ * `hooks` blocks are not traversed. Their values are free-form hook targets — "prank.locker_open",
+ * "zone.enter('zone.classroom_104')" — which 05:273-279 defines as an escape hatch that the schema
+ * must not constrain, and which prop.schema.json:53 records as deliberately not reference-checked.
+ * Traversing them made every hook string look like a cross-reference to a record that no content
+ * pack will ever declare (CONTENT-002 found this while wiring the hallway's locker and alarm hooks).
+ */
 function recordsIn(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.flatMap(recordsIn);
   if (!isRecord(value)) return [];
-  const nested = Object.values(value).filter(
-    (entry) => Array.isArray(entry) || (isRecord(entry) && typeof entry.id !== "string"),
-  );
+  const nested = Object.entries(value)
+    .filter(
+      ([key, entry]) =>
+        key !== "hooks"
+        && (Array.isArray(entry) || (isRecord(entry) && typeof entry.id !== "string")),
+    )
+    .map(([, entry]) => entry);
   return [value, ...nested.flatMap(recordsIn)];
 }
+
+/**
+ * A string only counts as a cross-reference when it is a well-formed content id — the prefix
+ * grammar in ids.ts plus the `[a-z0-9]+(_[a-z0-9]+)*` segment pattern every record schema uses.
+ * "zone.enter('zone.classroom_104')" starts with a known prefix but is an expression, and
+ * flagging it would be a false positive by construction.
+ */
+const CONTENT_ID_PATTERN = new RegExp(
+  `^(?:${CONTENT_ID_PREFIXES.map((prefix) => prefix.replace(".", "\\.")).join("|")})`
+  + "[a-z0-9]+(?:_[a-z0-9]+)*(?:\\.[a-z0-9]+(?:_[a-z0-9]+)*)*$",
+);
+
+const isContentId = (value: string): boolean => CONTENT_ID_PATTERN.test(value);
 
 export function discoverJsonFiles(root: string): string[] {
   const out: string[] = [];
@@ -401,6 +487,106 @@ export function validateContentRoot(root: string, options: ContentValidateOption
       });
     }
   }
+  // Pass 3b (CONTENT-002): blockout geometry. Streaming loads a zone by its bounds (07 "Zone
+  // streaming"), so a prop authored outside its own zone's box is authored into space that never
+  // loads with it, and two props claiming one volume describe a blockout that cannot be built -
+  // in this pack's case a locker bank that runs straight through the selected locker in it.
+  // Both are errors rather than warnings: a dangling id has an obvious "not written yet" reading,
+  // while two overlapping prop boxes are simply a contradiction an author has to resolve now.
+  // Records whose bounds the schema pass already rejected are skipped, not double-reported.
+  const zoneBoxes = new Map<string, Aabb>();
+  for (const zone of zones) {
+    const box = boundsOf(zone.record);
+    if (box !== null) zoneBoxes.set(zone.id, box);
+  }
+
+  for (const zone of zones) {
+    const box = zoneBoxes.get(zone.id);
+    if (box === undefined) continue;
+    const anchor = vec3Of(zone.record.anchor);
+    if (anchor !== null && !vecWithin(anchor, box)) {
+      issues.push({
+        file: zone.file,
+        id: zone.id,
+        severity: "error",
+        message: `anchor ${fmtVec(anchor)} is outside its own bounds ${fmtBox(box)}`,
+      });
+    }
+    for (const spawn of isRecordArray(zone.record.spawnPoints) ? zone.record.spawnPoints : []) {
+      const position = vec3Of(spawn.position);
+      const name = typeof spawn.name === "string" ? spawn.name : "(unnamed)";
+      if (position !== null && !vecWithin(position, box)) {
+        issues.push({
+          file: zone.file,
+          id: zone.id,
+          severity: "error",
+          message: `spawn point "${name}" at ${fmtVec(position)} is outside bounds ${fmtBox(box)}`,
+        });
+      }
+    }
+    for (const connection of isRecordArray(zone.record.connections) ? zone.record.connections : []) {
+      const position = vec3Of(connection.position);
+      const target = typeof connection.toZoneId === "string" ? connection.toZoneId : "(unknown zone)";
+      if (position !== null && !vecWithin(position, box)) {
+        issues.push({
+          file: zone.file,
+          id: zone.id,
+          severity: "error",
+          message: `connection to "${target}" at ${fmtVec(position)} is outside bounds ${fmtBox(box)} `
+            + "(a doorway sits on the boundary between two zones; boundary points count as inside)",
+        });
+      }
+    }
+  }
+
+  for (const prop of props) {
+    const box = boundsOf(prop.record);
+    if (box === null) continue;
+    const zoneId = typeof prop.record.zoneId === "string" ? prop.record.zoneId : null;
+    const zoneBox = zoneId === null ? undefined : zoneBoxes.get(zoneId);
+    if (zoneBox === undefined) continue; // a missing/unknown zoneId is reported above
+    if (!boxWithin(box, zoneBox)) {
+      issues.push({
+        file: prop.file,
+        id: prop.id,
+        severity: "error",
+        message: `bounds ${fmtBox(box)} are not inside ${zoneId}'s bounds ${fmtBox(zoneBox)} — `
+          + "a prop outside its zone's box is never loaded with the zone that owns it",
+      });
+    }
+    const position = vec3Of(prop.record.position);
+    if (position !== null && !vecWithin(position, zoneBox)) {
+      issues.push({
+        file: prop.file,
+        id: prop.id,
+        severity: "error",
+        message: `position ${fmtVec(position)} is outside ${zoneId}'s bounds ${fmtBox(zoneBox)}`,
+      });
+    }
+  }
+
+  const boxedProps = props
+    .map((prop) => ({ prop, zoneId: prop.record.zoneId, box: boundsOf(prop.record) }))
+    .filter(
+      (entry): entry is { prop: DeclaredRecord; zoneId: string; box: Aabb } =>
+        typeof entry.zoneId === "string" && entry.box !== null && zoneBoxes.has(entry.zoneId),
+    );
+  for (let left = 0; left < boxedProps.length; left += 1) {
+    for (let right = left + 1; right < boxedProps.length; right += 1) {
+      const a = boxedProps[left];
+      const b = boxedProps[right];
+      if (a === undefined || b === undefined || a.zoneId !== b.zoneId) continue;
+      if (!boxesOverlap(a.box, b.box)) continue;
+      issues.push({
+        file: b.prop.file,
+        id: b.prop.id,
+        severity: "error",
+        message:
+          `bounds ${fmtBox(b.box)} overlap ${a.prop.id}'s bounds ${fmtBox(a.box)} in ${a.zoneId} — `
+          + "one volume cannot hold two props; partition the blockout (touching faces are allowed)",
+      });
+    }
+  }
 
   // Pass 4: namespaced references must resolve, or the pack breaks at load time. References
   for (const [file, value] of parsed) {
@@ -410,6 +596,10 @@ export function validateContentRoot(root: string, options: ContentValidateOption
         const candidates = typeof entry === "string" ? [entry] : stringsIn(entry);
         for (const candidate of candidates) {
           if (candidate === selfId || contentIdPrefixOf(candidate) === null) continue;
+          // Not every string that starts with a prefix is a reference: hook expressions like
+          // "zone.enter('zone.classroom_104')" are not ids, and flagging one is a false positive
+          // by construction (CONTENT-002).
+          if (!isContentId(candidate)) continue;
           if (coveredRefs.has(coverKey(file, field, candidate))) continue;
           if (!allIds.has(candidate)) {
             issues.push({

@@ -210,6 +210,52 @@ describe("validateContentRoot — references", () => {
     expect(report.issues).toEqual([]);
   });
 
+  it("ignores scripted text that only looks like a reference", () => {
+    // A zone.enter('…') call is a scripted action, not a record this pack ships — the hallway's
+    // classroom doors write them in their hook tables (CONTENT-002). Matching a prefix is not
+    // enough; a reference has to be a whole content id.
+    const report = validateContentRoot(
+      fixtureRootWithManifest({
+        "props.json": JSON.stringify({
+          props: [
+            { id: "prop.classroom_door_a", detail: "zone.enter('zone.classroom_104')" },
+            { id: "prop.classroom_door_b", detail: "zone.lobby" },
+          ],
+        }),
+      }),
+    );
+    expect(warningsOf(report).map((issue) => issue.message)).toEqual([
+      'field "detail" references "zone.lobby" which no content record declares',
+    ]);
+  });
+
+  it("does not treat hook targets as content references", () => {
+    // hooks is prop.schema.json's free-form escape hatch for what a prop fires: prank.fire_alarm,
+    // stunt.mop_bucket_ride, zone.enter('zone.classroom_105'). None of them name a record in this
+    // pack, and scanning them buries the dangling references that do (CONTENT-002 ships four of
+    // these props). A real reference elsewhere in the same record is still checked.
+    const report = validateContentRoot(
+      fixtureRootWithManifest({
+        "props.json": JSON.stringify({
+          props: [
+            {
+              id: "prop.fire_alarm",
+              hooks: {
+                on_interact: "prank.fire_alarm",
+                on_enter: "zone.enter('zone.classroom_104')",
+                on_mount: "stunt.mop_bucket_ride",
+              },
+              contents: ["item.bottle_rocket"],
+            },
+          ],
+        }),
+      }),
+    );
+    expect(warningsOf(report).map((issue) => issue.message)).toEqual([
+      'field "contents" references "item.bottle_rocket" which no content record declares',
+    ]);
+  });
+
   it("attributes issues to the file and record that produced them", () => {
     const report = validateContentRoot(fixtureRoot({ "zones/bad.json": JSON.stringify({ id: "bleachers" }) }));
     expect(report.issues[0]).toMatchObject({ file: "zones/bad.json", id: "bleachers", severity: "error" });

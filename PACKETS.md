@@ -5,35 +5,40 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CONTENT-001` — content schemas + validator CLI + north entrance zone data +
-debug labels (D-301, D-304, D-308, D-501, D-502, D-504). In progress on
-`task/CONTENT-001-content-schemas` as a single packet. `@rbr2/content` now owns the layout contract
-(`CONTENT_DIRS`, `CONTENT_KIND_DIRECTORIES`, `CONTENT_PACK_SCHEMA_VERSION`) and ships four draft-07
-JSON Schemas (`zone`, `prop`, `flag`, `manifest`) as data under `packages/content/schemas/` — data,
-not TS constants, because the eslint import boundary admits only `@rbr2/shared` into
-`tools/*/src/**` (CCR-3). `tools/content-validate` gained the schema half: Ajv 8 in strict mode, a
-schema registered per id prefix, and rules for manifest-registered kinds, directory/prefix
-agreement, whole-file conformance, manifest ownership of zones, boot-zone validity (`zone.*` +
-`streamingPriority: "boot"`, unresolvable = error), reverse edges for every zone connection, D-502
-interactable density along the boot path (1.2 m/s × 15 s), and debug-label format/uniqueness — all
-behind ARCH-001's CLI contract, exit codes, `--json` shape and loud-skip behaviour. The pack itself is
-`manifest.json` + `zones/north_entrance.json` + six `props/north_entrance.json` records +
-`world_flags/morning_arrival.json`, and `pnpm content:validate` exits 0 with zero errors and exactly
-one allowed warning: the pending `toZoneId` reference to `zone.hallway_north_1`, which CONTENT-002
-lands as a record. 559 unit and 24 integration tests green, lint and every typecheck project clean,
-`pnpm build` byte-for-byte the CORE-002 chunks (`apps/web` reads no content yet); the content gate is
-a real pass for the first time, assets still loud-skip. Not done: nothing loads the pack at runtime —
-07:134's boot-time pack load lives in `apps/web` (Architecture) and `DEFAULT_BOOT_ZONE_ID` is still
-`zone.hallway.main`; CCR-2 proposes the packet that owns that, and with it the no-screenshot call is
-recorded in the packet's Notes 8. Packet file:
-[`docs/packets/CONTENT-001.md`](docs/packets/CONTENT-001.md).
+**Current packet:** `CONTENT-002` — hallway zone blockout data: select lockers, fire alarm, bottle
+rocket locker, mop bucket, PA speaker. In progress on `task/CONTENT-002-hallway-blockout` as a single
+packet. `packages/content/json` gained its second zone: `zones/hallway_north_1.json` (a 4 × 48 m spine
+using the 4 m width and 3.4 m ceiling `hallway-stub.ts` already draws, one return edge to
+`zone.north_entrance`, the pack's only `after_busted` respawn, three crowd route points) and
+`props/hallway_north_1.json` (20 records, 12 interactable — two selected lockers, the bottle-rocket
+cache whose `contents` names `item.bottle_rocket`, the fire alarm hooking `prank.fire_alarm`, the mop
+bucket as a `vehicle` with `on_mount`/`on_push`/`on_exit`, two PA speakers, two classroom doors, a
+stairwell, a janitor closet, a water fountain, a trophy case, and six `visual_only` locker-bank
+volumes partitioning the west wall), plus the `hallway` pack in `manifest.json`.
+`prop.schema.json` gained one `kind` (`stairwell`) — the only schema change. `tools/content-validate`
+gained the enforcement the blockout needs: three geometry rules (prop `bounds` and `position` inside
+the owner zone's bounds; zone `anchor`, spawn and connection positions inside their own bounds; no
+strict prop AABB overlap within one zone, faces may touch) and a narrower reference pass — `hooks` is
+no longer read as content references and only strings matching the whole content-id grammar are
+checked, which is what turned eight hook-noise warnings into none. `pnpm content:validate` exits 0 over
+6 files with 0 errors and exactly one allowed warning: `item.bottle_rocket`, a payload no record owns
+yet (no packet has produced `item.*`). CONTENT-001's pending `zone.hallway_north_1` warning is gone —
+the edge now resolves. 570 unit and 24 integration tests green, lint and every typecheck project
+clean, `pnpm build` unchanged from the CORE-002/CONTENT-001 chunks (`apps/web` reads no content yet).
+Not done: nothing loads the pack at runtime — XWR-1 records that (`apps/web` still hard-boots
+`zone.hallway.main`); XWR-2 asks Systems for the hook-name registry that would let `hooks` be
+validated again, XWR-3 asks Renderer to drive the hallway stub from authored zone/prop bounds instead
+of `HALLWAY_DIMENSIONS`. CCR-1…CCR-3 ask the context docs for the `stairwell` taxonomy member, the
+geometry + reference-pass rules now enforced, and a ruling on where `item.*` records live. Packet file:
+[`docs/packets/CONTENT-002.md`](docs/packets/CONTENT-002.md).
 
-**Previous packets:** `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
+**Previous packets:** `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
 (`7676f2a`); `CORE-001` — CORE-001b merged in PR #6 (`4319ce2`), CORE-001a merged in PR #5
 (`6ce13b1`); `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR #3
 (`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
 (`932a3c7`). Task branches for merged packets may still be on origin and should be deleted
 (08:207).
+
 
 ## How to tell what is happening right now
 
@@ -105,6 +110,8 @@ made by the human, not by the agent executing a packet.
 | CORE-001b | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | CORE-002 | pass | pass | pass | pass | pass | skip | skip | skip | skip |
 | CONTENT-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
+| CONTENT-002 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
+
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
 unit tests, 14 integration tests, and `pnpm build` emits a separate `rapier-*.js`
@@ -136,6 +143,18 @@ pass rather than a skip for the first time:** `pnpm content:validate` exits 0 ov
 `zone.hallway_north_1` (CONTENT-002 turns it into a record). `recordCount` in that output is ARCH-001's
 object-node count, not a record count; per-kind truth is in `kindCounts` (flag 1, props 6, zone 1). The
 assets gate is still a loud skip — no packet has produced media for `content/palettes` yet.
+
+The CONTENT-002 row was measured on `task/CONTENT-002-hallway-blockout`: 570 unit tests (30 files —
+`tools/content-validate` now contributes 72 across three suites, `packages/content/src/index.test.ts`
+still 10), 24 integration tests (4 files, unchanged), `eslint .` clean, every typecheck project and
+`tsconfig.tests.json` clean, and `pnpm build` emitting the same `rapier-*.js` (4,336.73 kB) and app
+chunk (797.75 kB) as CORE-002 and CONTENT-001 — `apps/web` still reads no content. The content column
+is a second real pass: `pnpm content:validate` exits 0 over the shipped pack — 6 files, 0 errors,
+1 warning — and the warning changed identity: CONTENT-001's pending `zone.hallway_north_1` edge is now
+a declared zone, and the one left is `item.bottle_rocket`, the bottle-rocket locker's payload. The
+assets gate keeps its loud skip. `docker:build` and `e2e` were not run locally and stay skip-gated
+(DEPLOY-001 / SMOKE-001).
+
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);
 the workflow renders them into every run summary so a skip can never be read as

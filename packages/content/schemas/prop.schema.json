@@ -26,9 +26,10 @@
         "bottle_rocket",
         "roof_interaction",
         "storage",
+        "stairwell",
         "generic"
       ],
-      "description": "Canon categories from 05 \"Canon prop categories\" plus the three the north entrance card needs (05:58: doors, bus stop, notice boards)."
+      "description": "Canon categories from 05 \"Canon prop categories\" plus the three the north entrance card needs (05:58: doors, bus stop, notice boards) and the stairwell the hallway card needs (05:63)."
     },
     "zoneId": { "$ref": "#/definitions/zoneId" },
     "floor": { "type": "integer", "minimum": -1, "maximum": 3 },

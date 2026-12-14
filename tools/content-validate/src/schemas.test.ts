@@ -152,6 +152,26 @@ describe("schema error reporting", () => {
     expect(validate?.(propRecord())).toBe(true);
   });
 
+  it("admits the stairwell class CONTENT-002 adds to the kind enum (CCR-1)", () => {
+    // The kind list is a closed enum, so the alternative to widening it was labelling a stairwell
+    // door a "door" and losing the distinction the crowd and bell-schedule systems will key on.
+    // Every other class the hallway needed was already in the union — locker, door, fire_alarm,
+    // notice_board, pa_speaker, storage, vehicle, world_sign, generic (the water fountain and the
+    // trophy case ride on `generic`) — so this one member is the whole of the schema change.
+    const validate = schemaForContentId(shipped, "prop.stairwell.north_1")?.validate;
+    expect(
+      validate?.(
+        propRecord({
+          id: "prop.stairwell.north_1",
+          kind: "stairwell",
+          interactable: false,
+          requiredVerb: undefined,
+        }),
+      ),
+    ).toBe(true);
+    expect(validate?.(propRecord({ kind: "elevator" }))).toBe(false);
+  });
+
   it("demands `requiredVerb` only of an interactable prop", () => {
     // 05 makes the interaction verb part of a prop's identity ("E" / "F" / "G"), so a prop that
     // claims to be interactable but never says which key acts is incomplete content. A
