@@ -85,3 +85,30 @@ export {
   type DebugOverlayPhysics,
 } from "./core/debug-overlay";
 
+
+export {
+  distanceBetween,
+  isFiniteVector,
+  moveToward,
+  nearestWaypoint,
+  copyVector,
+} from "./authorities/movement";
+
+export {
+  BUSTED_SEQUENCE_SECONDS,
+  clampSuspicion,
+  DEFAULT_AUTHORITY_TUNING,
+  noiseSuspicionFor,
+  resolveTuning,
+  sightRadiusFor,
+  suspicionRateFor,
+  type AuthorityTuning,
+} from "./authorities/tuning";
+
+export {
+  createAuthorityStateMachine,
+  type AuthorityPhase,
+  type AuthorityStateMachine,
+  type AuthorityStateMachineOptions,
+  type AuthorityStatus,
+} from "./authorities/state-machine";
