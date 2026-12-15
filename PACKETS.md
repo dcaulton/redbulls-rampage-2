@@ -26,7 +26,7 @@ run on this branch was red, at typecheck, and that red was hiding a test file CI
 eight errors, seven of them a single `const` arrow TypeScript would not read as a `never` return so none of
 the guard sites narrowed, the eighth a zone hook typed `string` where the gate wants shared's `ZoneId`; the
 suite then failed five of its own 27 cases on fixture mistakes, never on executor behaviour. Notes 12-13
-carry both write-ups and the lesson. Not done: nothing triggers a prank in the running game — XWR-2 hands
+carry the write-up, the lesson, and the record of this packet's own prose naming API that never shipped. Not done: nothing triggers a prank in the running game — XWR-2 hands
 that host to whoever wires the interaction path, and v0.1 exposes no `abort()` / `reset()`, so a run that
 starts always walks to `react` and pays; XWR-3 needs the active-zone feed (WRLD-001); XWR-1 leaves
 `points.base` provisional until the score system exists. The eight `cue.` / `vfx.` / `bark.` ids the two
