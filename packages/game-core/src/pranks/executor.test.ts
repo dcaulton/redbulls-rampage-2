@@ -29,6 +29,7 @@ import type {
   PrankId,
   PrankStage,
   Vector3,
+  ZoneId,
 } from "@rbr2/shared";
 import { GameEventBus } from "../core/event-bus.js";
 import { createFixedLoop } from "../core/fixed-loop.js";
@@ -43,12 +44,25 @@ import {
 const here = path.dirname(fileURLToPath(import.meta.url));
 const contentDir = path.resolve(here, "../../../content/json/pranks");
 
-function loadRaw(file: string): Record<string, unknown> {
-  return JSON.parse(readFileSync(path.join(contentDir, file), "utf8")) as Record<string, unknown>;
+/**
+ * The one record inside a shipped prank file. Every file in that directory is a pack wrapper
+ * (`{ "$comment", "pranks": [...] }`), so the record has to be unwrapped before it reaches
+ * `parsePrankDefinition`: handing the parser the wrapper makes the strict field check report
+ * `$comment` and `pranks` as unknown keys. Same unwrapping `definition.test.ts` does.
+ */
+function loadRawRecord(file: string): Record<string, unknown> {
+  const document = JSON.parse(readFileSync(path.join(contentDir, file), "utf8")) as {
+    pranks: Record<string, unknown>[];
+  };
+  const [record] = document.pranks;
+  if (document.pranks.length !== 1 || record === undefined) {
+    throw new RangeError(`[rbr2] expected exactly one prank in ${file}, got ${document.pranks.length}`);
+  }
+  return record;
 }
 
 const loadDefinition = (file: string): PrankDefinition =>
-  parsePrankDefinition(loadRaw(file), `packages/content/json/pranks/${file}`);
+  parsePrankDefinition(loadRawRecord(file), `packages/content/json/pranks/${file}`);
 
 const PULL_MY_FINGER = loadDefinition("pull_my_finger.json");
 const FIRE_ALARM = loadDefinition("fire_alarm.json");
@@ -88,7 +102,7 @@ interface Harness {
   drain(): void;
 }
 
-function harness(options: { zoneId?: string; paused?: boolean } = {}): Harness {
+function harness(options: { zoneId?: ZoneId; paused?: boolean } = {}): Harness {
   const bus = new GameEventBus({ errorReporter: () => undefined });
   const heat = new SpyHeat();
   const score = new SpyScore();
@@ -112,7 +126,7 @@ function harness(options: { zoneId?: string; paused?: boolean } = {}): Harness {
     heat,
     score,
     actorId: PLAYER,
-    ...(options.zoneId === undefined ? {} : { currentZoneId: () => options.zoneId as string }),
+    ...(options.zoneId === undefined ? {} : { currentZoneId: () => options.zoneId }),
     ...(options.paused === undefined ? {} : { isPaused: () => options.paused as boolean }),
   });
   executor.register(PULL_MY_FINGER);
@@ -198,7 +212,9 @@ describe("the five stages (04:24, D-402)", () => {
   it("advances exactly one stage per fixed-loop tick", () => {
     const game = harness();
     // 1 s steps so a tick is easy to count; the flow is tick-driven, not clock-driven (D-708).
-    const loop = createFixedLoop({ fixedStepMs: 1000, systems: [game.executor] });
+    // `maxFrameMs` is not decoration: `pump()` clamps each frame at the loop's 250 ms default, so a
+    // 1000 ms step fed by a 1000 ms pump would never reach the accumulator and no stage would run.
+    const loop = createFixedLoop({ fixedStepMs: 1000, maxFrameMs: 1000, systems: [game.executor] });
     start(game, PULL_ID);
     expect(game.stages).toEqual([]); // starting is not staging
 
@@ -224,21 +240,23 @@ describe("the five stages (04:24, D-402)", () => {
   });
 
   it("follows the record's flow rather than a hardcoded five", () => {
-    // A three-stage record proves the machine reads `definition.flow`; a hardcoded sequence would
-    // pass every test above and then pay out stages nobody authored.
+    // `parsePrankDefinition` refuses any flow but the five canon stages (04:71, and definition.test.ts
+    // pins that refusal), so the only way to ask whether the machine reads `definition.flow` is to
+    // build the definition by hand. A hardcoded sequence would pass every test above and then pay
+    // out stages nobody authored.
     const bus = new GameEventBus({ errorReporter: () => undefined });
     const heat = new SpyHeat();
     const score = new SpyScore();
     const stages: PrankStage[] = [];
     bus.on("prank.triggered", (payload) => stages.push(payload.stage));
     const executor = createPrankExecutor({ bus, heat, score, actorId: PLAYER });
-    const shortFlow = parsePrankDefinition(
-      { ...loadRaw("pull_my_finger.json"), flow: ["interact", "trigger", "react"] },
-      "test:short_flow",
-    );
+    const shortFlow: PrankDefinition = {
+      ...PULL_MY_FINGER,
+      flow: Object.freeze(["interact", "trigger", "react"] as const),
+    };
     executor.register(shortFlow);
 
-    const started = executor.start(shortFlow.id as PrankId, { position: HALLWAY });
+    const started = executor.start(shortFlow.id, { position: HALLWAY });
     if (!started.ok) throw new Error(`start refused: ${started.refusal}`);
     expect(started.run.definition.flow).toHaveLength(3);
 
@@ -277,9 +295,9 @@ describe("what can refuse a prank (04:60's failure modes)", () => {
     expect(refusalOf(game, FIRE_ID, { position: HALLWAY, propId: "prop.extinguisher.wall" })).toBe(
       "not_in_range",
     );
-    expect(refusalOf(game, FIRE_ID, { position: HALLWAY, propId: "prop.fire_alarm.basic" })).toBe(
-      "(accepted)",
-    );
+    start(game, FIRE_ID, { position: HALLWAY, propId: "prop.fire_alarm.basic" });
+    expect(game.executor.active?.definition.id).toBe(FIRE_ID);
+    game.drain(); // that accepted pull holds the one-at-a-time slot (Notes 3); free it for the next claim
     // 04:43's Pull My Finger needs a target, not a prop: an empty requiredProps means "none".
     start(game, PULL_ID, { position: HALLWAY, targetId: MARGIE });
     expect(game.executor.active?.definition.id).toBe(PULL_ID);
@@ -340,43 +358,71 @@ describe("cooldown (04:154)", () => {
   });
 
   it("is tracked per prop, so a second pull station stays a prank (04:154 'per prop')", () => {
+    // The pack authors exactly one alarm (`prop.fire_alarm.basic` in props/hallway_north_1.json), so
+    // the second station is a fixture: 04:154's claim is about the cooldown **key**, and one prop
+    // cannot demonstrate it. Same record, two props it names, registered under its own id.
+    const stationA = "prop.fire_alarm.basic";
+    const stationB = "prop.fire_alarm.hallway_north_2";
+    const twoStations = parsePrankDefinition(
+      {
+        ...loadRawRecord("fire_alarm.json"),
+        id: "prank.fire_alarm_two_stations",
+        requiredProps: [stationA, stationB],
+      },
+      "test:two_stations",
+    );
+    const twoId = twoStations.id as PrankId;
     const game = harness({ zoneId: "zone.hallway_north_2" });
-    start(game, FIRE_ID, { position: HALLWAY, ...PROPS });
-    game.drain();
-    expect(game.executor.cooldownRemaining(FIRE_ID, PROPS.propId)).toBe(FIRE_ALARM.cooldownSeconds);
-    expect(refusalOf(game, FIRE_ID, { position: HALLWAY, ...PROPS })).toBe("cooldown");
+    game.executor.register(twoStations);
 
-    const otherStation = "prop.fire_alarm.hallway_north_2";
-    expect(game.executor.cooldownRemaining(FIRE_ID, otherStation)).toBe(0);
-    start(game, FIRE_ID, { position: HALLWAY, propId: otherStation });
-    expect(game.executor.active?.definition.id).toBe(FIRE_ID);
+    start(game, twoId, { position: HALLWAY, propId: stationA });
+    game.drain();
+    expect(game.executor.cooldownRemaining(twoId, stationA)).toBe(FIRE_ALARM.cooldownSeconds);
+    expect(refusalOf(game, twoId, { position: HALLWAY, propId: stationA })).toBe("cooldown");
+
+    expect(game.executor.cooldownRemaining(twoId, stationB)).toBe(0);
+    start(game, twoId, { position: HALLWAY, propId: stationB });
+    expect(game.executor.active?.definition.id).toBe(twoId);
   });
 
   it("is tracked per prank when the prank names no prop", () => {
+    // `pull_my_finger.json` authors cooldownSeconds 0 (04:87's "none by default"), so the shipped
+    // record cannot show the prank-id-only key at all. This fixture keeps `requiredProps` empty and
+    // gives it a cooldown, which is what makes the fallback key observable.
+    const propless = parsePrankDefinition(
+      { ...loadRawRecord("pull_my_finger.json"), id: "prank.hallway_fart", cooldownSeconds: 10 },
+      "test:propless_cooldown",
+    );
+    const proplessId = propless.id as PrankId;
     const game = harness();
-    start(game, PULL_ID);
+    game.executor.register(propless);
+
+    start(game, proplessId);
     game.drain();
-    expect(game.executor.cooldownRemaining(PULL_ID)).toBe(PULL_MY_FINGER.cooldownSeconds);
+    expect(game.executor.cooldownRemaining(proplessId)).toBe(10);
+    expect(refusalOf(game, proplessId)).toBe("cooldown");
     // A fart does not put the fire alarms on cooldown.
     expect(game.executor.cooldownRemaining(FIRE_ID, PROPS.propId)).toBe(0);
     expect(refusalOf(game, FIRE_ID, { position: HALLWAY, ...PROPS })).toBe("(accepted)");
   });
 
   it("expires in simulated seconds, not wall clock (D-708)", () => {
+    // Fire Alarm rather than Pull My Finger: 04:87 gives the finger prank no cooldown at all, and a
+    // cooldown of 0 cannot be counted down. 04:154's 30 s is the number the loop has to spend.
     const game = harness();
-    start(game, PULL_ID);
+    start(game, FIRE_ID, { position: HALLWAY, ...PROPS });
     game.drain();
-    const loop = createFixedLoop({ fixedStepMs: 1000, systems: [game.executor] });
-    const total = PULL_MY_FINGER.cooldownSeconds;
+    const loop = createFixedLoop({ fixedStepMs: 1000, maxFrameMs: 1000, systems: [game.executor] });
+    const total = FIRE_ALARM.cooldownSeconds;
 
     for (let second = 1; second < total; second += 1) loop.pump(1000);
-    expect(game.executor.cooldownRemaining(PULL_ID)).toBe(1);
-    expect(refusalOf(game, PULL_ID)).toBe("cooldown");
+    expect(game.executor.cooldownRemaining(FIRE_ID, PROPS.propId)).toBe(1);
+    expect(refusalOf(game, FIRE_ID, { position: HALLWAY, ...PROPS })).toBe("cooldown");
 
     loop.pump(1000);
-    expect(game.executor.cooldownRemaining(PULL_ID)).toBe(0);
-    start(game, PULL_ID); // 45 simulated seconds later it is funny again
-    expect(game.executor.active?.definition.id).toBe(PULL_ID);
+    expect(game.executor.cooldownRemaining(FIRE_ID, PROPS.propId)).toBe(0);
+    start(game, FIRE_ID, { position: HALLWAY, ...PROPS }); // 30 simulated seconds later: pullable
+    expect(game.executor.active?.definition.id).toBe(FIRE_ID);
   });
 });
 
