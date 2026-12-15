@@ -1,3 +1,4 @@
+import { createDomSurface } from "@rbr2/ui";
 import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
@@ -118,6 +119,12 @@ async function main(): Promise<void> {
     const handle = await boot({
       canvas: dom.canvas,
       overlayRoot: dom.uiRoot,
+      // The HUD's host (07:435 `#ui-root`). `overlayRoot` above stays as ARCH-001's generic slot;
+      // from UI-001 the same element is wrapped in a `HudSurface` port, which is the only way the
+      // HUD reaches the DOM — `packages/ui` never touches `document` itself, which is what lets its
+      // tests run in `node` (UI-001 Note 5). The HUD's per-frame expiry runs inside boot's frame
+      // pump (`boot.ts`, `onFrame`), so the shell only supplies the host.
+      hudSurface: createDomSurface(dom.uiRoot),
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
       rendererNoticeRoot: dom.rendererNotice,

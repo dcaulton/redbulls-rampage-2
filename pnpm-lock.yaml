@@ -201,6 +201,9 @@ importers:
       '@rbr2/testing':
         specifier: workspace:*
         version: link:packages/testing
+      '@rbr2/ui':
+        specifier: workspace:*
+        version: link:packages/ui
       '@types/node':
         specifier: ^24.0.0
         version: 24.19.5
@@ -246,6 +249,9 @@ importers:
       '@rbr2/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@rbr2/ui':
+        specifier: workspace:*
+        version: link:../../packages/ui
     devDependencies:
       vite:
         specifier: ^6.0.0

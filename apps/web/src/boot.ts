@@ -32,6 +32,7 @@ import {
 } from "@rbr2/game-core";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
 import type { BackendLoaderMap } from "@rbr2/render-three";
+import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
 import {
@@ -65,6 +66,14 @@ export interface GameHandle {
   /** Heat system; registered on the fixed loop by `start()`. */
   readonly heat: HeatSystem;
   readonly save: SaveService;
+
+  /**
+   * The mounted HUD, or null where no `hudSurface` was given (UI-001). It is a consumer of `bus`:
+   * read it with `snapshot()` / `nodeFor()`, drive it with `receiveAction()` / `showSubtitle()`;
+   * nothing may push display values into it, which is what keeps the panel honest about the sim
+   * (UI-001 Verification 1).
+   */
+  readonly hud: HudHandle | null;
   readonly report: BootReport;
   /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
   readonly loop: FixedLoop | null;
@@ -164,6 +173,16 @@ export interface BootOptions extends BootDependencies {
    * `#debug-root`, and a test may leave the panel unmounted.
    */
   readonly debugErrorRoot?: HTMLElement;
+
+  /**
+   * The DOM host the HUD mounts into — `createDomSurface(dom.uiRoot)` in `main.ts`, i.e. the
+   * `#ui-root` div (07:435). Optional because the unit project boots in `environment: "node"` with
+   * no DOM, and `packages/ui` renders through its own `HudSurface` port rather than `HTMLElement`
+   * exactly so a boot test can mount a real HUD headlessly (UI-001 Note 5). Omitting it mounts no
+   * HUD and leaves `GameHandle.hud` null — which is also what a caller without an overlay host
+   * (a headless harness, a future screenshot rig) gets.
+   */
+  readonly hudSurface?: HudSurface;
 }
 
 /**
@@ -229,8 +248,31 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // 2. Input — no Wave 1 packet owns this yet (change request CR-1).
   record("input-initialised", "not implemented; input package stubbed");
 
-  // 3. UI — UI-001 pending.
-  record("ui-initialised", "not implemented; ui package stubbed");
+  // 3. UI mount (07:131 step 3). The HUD consumes the bus built above and nothing else — no
+  // system, no entity, no save (07:187: "the HUD ... consume those events; no game system imports
+  // the HUD"), which is why it gets `bus` plus a `HudSurface` and never sees heat, score or the
+  // loop. It mounts before the renderer so the overlay exists even where a later stage hard-stops
+  // (07:399's physics failure).
+  //
+  // Two of its ports are deliberately left unconnected, and both are known seams rather than
+  // oversights. `onPauseChange` would need a pause on `FixedLoop`, which game-core does not expose
+  // yet — the HUD owns the panel (06:132) and the simulation freeze stays XWR-1's. `onSkipRequest`
+  // needs the cutscene manager CUT-001 owns (XWR-2); until something emits `cutscene.started` the
+  // skip panel never opens.
+  const hud =
+    deps.hudSurface === undefined
+      ? null
+      : mountHud({
+          surface: deps.hudSurface,
+          bus,
+          warn: (message) => messages.push(message),
+        });
+  record(
+    "ui-initialised",
+    hud === null
+      ? "no hud surface supplied; HUD not mounted"
+      : "HUD mounted (heat, score, popups, prompt, subtitle, pause panel, skip)",
+  );
 
   // 4. Save (07:131 step 4, D-705): the adapter reads the envelope before the renderer
   // is built, because the envelope carries `settings.showDebugOverlay` and a quality
@@ -497,6 +539,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     physics,
     heat,
     save,
+    hud,
     report: {
       reached,
       backend: capability.backend,
@@ -549,6 +592,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             renderer.render(frame);
           }
           renderOverlay(info, fixedStepMs);
+          // UI-001: the HUD's expiry sweep runs once per rendered frame, never per tick — popups,
+          // prompts and subtitles are display state, and the bus has no "popup finished" event a
+          // system could expire them from (UI-001 Note 7). It sits outside the `recovering` guard:
+          // the HUD is DOM, so a lost GPU device is no reason for it to go stale.
+          hud?.frame();
         },
       });
       loop = active;
@@ -565,6 +613,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       disposed = true;
       loop?.stop();
       loop = null;
+      // The HUD before the renderer: it holds bus subscriptions, and tearing it down while events
+      // could still arrive would leave listeners on a dead overlay (UI-001).
+      hud?.dispose();
       renderer.dispose();
       // Frees the Rapier world's WASM handles; a booted game left alive across a
       // hot reload would otherwise leak one world per reload.
