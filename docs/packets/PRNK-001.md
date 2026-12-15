@@ -157,7 +157,7 @@ No `packages/shared/**`, `apps/web/**`, `packages/render-three/**`, `packages/ph
 ## Deliverable
 
 Two prank records, the `prank.` schema, the content-kind wiring, the definition parser and five-stage
-executor with their suites, the widened cross-reference pass, the game-core barrel, this packet, and
+executor with their suites, the widened cross-reference pass, the barrel's pranks exports, this packet, and
 the tracker row. No assets, no runtime wiring, no new interactable to label.
 
 ## Acceptance tests
@@ -167,8 +167,11 @@ the tracker row. No assets, no runtime wiring, no new interactable to label.
   cooldown, malformed `heat`, bare-token vs content-id step shapes, unknown stage).
   `executor.test.ts`: stage order and one stage per tick, one prank at a time, the five refusals
   (`not_in_range`, `already_active`, `cooldown`, `wrong_verb`, `zone_not_allowed`), the four event
-  payloads and their positions, heat on the React stage only, pause freezing the clock, `stop()`
-  silence, `lastTriggerAt`. Sizes as last measured: 42 and 44.
+  payloads and their positions, heat on the React stage only, pause freezing the clock. Sizes as
+  measured: 29 and 27 — neither of the "42 and 44" this section drafted was ever reported by either
+  suite, and two drafted cases cannot be written against this contract at all (`stop()` silence,
+  `lastTriggerAt`; see the DoD note and Notes 12). The executor suite in particular had no size to
+  quote: it could not be collected until `b577b2c` fixed its syntax (Notes 9(d)).
 - Content validation — `tools/content-validate`: `schemas.test.ts` must resolve the `prank.` prefix to
   `prank.schema.json` and cover a minimal Pull My Finger record, a full Fire Alarm record, the fixed
   stage order, the tier enum, the `heat` pair rule, zone matchers, step shapes and the rejection cases;
@@ -179,32 +182,71 @@ the tracker row. No assets, no runtime wiring, no new interactable to label.
 
 ## Definition of done checklist
 
-- [ ] Lint — **not run where these fixes were authored (the sandbox has no Node runtime); run
-      `pnpm lint`.**
-- [ ] Typecheck — **not run; `pnpm -r typecheck`.**
+- [x] Lint — `eslint .` exits 0 with no output (see Verification).
+- [x] Typecheck — `tsc --noEmit` clean for `packages/game-core` and for root `tsconfig.tests.json`
+      (what `pnpm typecheck:root` runs). **This gate was red on CI at `b577b2c` and is fixed by
+      `8d2c34d`** — eight errors, seven of them one line; Notes 12 is the write-up.
 - [x] Unit tests written, and the four defects that made the last recorded run red are fixed
-      (Notes 9) — **execution pending `pnpm test`.**
-- [ ] Integration tests — n/a (no runtime wiring).
-- [ ] Content validation — **not run; `pnpm content:validate` must exit 0 carrying exactly the
-      thirteen Notes-4 warnings.**
-- [ ] Build — **not run.**
-- [ ] Container build — n/a.
-- [ ] Playwright smoke — n/a (SMOKE-001).
+      (Notes 9). The five `executor.test.ts` failures that suite then revealed are also fixed — the
+      loop-clamp cause and the three test-side causes are in Notes 12. 56 tests, all passing.
+- [x] Integration tests — n/a (no runtime wiring, XWR-2); the existing 24 still pass unchanged.
+- [x] Content validation — exits 0 carrying exactly the thirteen Notes-4 warnings:
+      `9 file(s), 213 record(s), 0 error(s), 13 warning(s)`.
+- [x] Build — `vite build` succeeds; chunk bytes unchanged from the CHAR-001 baseline.
+- [x] Container build — n/a (skip-gated, DEPLOY-001).
+- [x] Playwright smoke — n/a (SMOKE-001 is the first packet to trigger a prank through the boot).
 - [x] Debug labels: there is no new interactable or entity to label, and `prank.schema.json` has no
       `debugLabel` property (04:41-72's field list does not carry one), so the pack's label-uniqueness
       invariant — which covers zones, props, flags and characters, not pranks — is unchanged.
 - [x] No new content id is coined here except `prank.pull_my_finger` and `prank.fire_alarm`
       (`pack.test.ts`'s manifest guard); the eight cue/vfx/bark ids the records name stay unregistered
       and warned about (Notes 4).
-- [ ] Docs updated via change request only — CCR-1, CCR-2.
-- [x] No new canon invented: every stage, verb, number and reaction id in both records traces to
-      04:77-100 or 04:145-159.
+- [ ] Docs updated via change request only — CCR-1…CCR-3, still open pending a canon owner.
+
+Two drafted acceptance cases are **not** implemented, and were not silently dropped: `stop()` silence
+and `lastTriggerAt`. The executor exposes no `stop()` (pause is injected — `isPaused`, and two pause
+tests pin it) and records no last-trigger time, because nothing in 04:24-72 or the event contract needs
+either. Adding a field to make a drafted assertion writable would be inventing canon (Notes 12).
+
+## Verification (measured on `task/PRNK-001-prank-executor`)
+
+Measured at `d55bf65` — this branch's head: two fix commits (`8d2c34d` typecheck, `d55bf65` tests) on top
+of `b577b2c`, which is the commit the reported CI run built and went red on. Every gate below was then
+re-run against the tree as it stands — code unchanged since `d55bf65`, the only later edits being this
+packet and `PACKETS.md`, which no gate reads — through the repo's own wrappers where the shell had them:
+`pnpm lint`, `pnpm test`, `pnpm test:integration`, `pnpm typecheck` (recursive over the fourteen workspace
+projects that define a `typecheck` script, then `typecheck:root`), `pnpm content:validate`, `pnpm build`
+and `pnpm assets:validate`. The
+runtime is `fnm`'s Node v24.22.1 under `~/.local/share/fnm`, which is what `.node-version` pins; this
+sandbox puts neither `node` nor `pnpm` on a default `PATH`, so a shell that has not run `fnm env` finds
+neither. No gate was skipped, downgraded or approximated.
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Lint | `pnpm lint` | pass — `eslint .` exits 0, prints nothing |
+| Typecheck | `pnpm typecheck` | pass — recursive run: all fourteen projects that define `typecheck` report `Done` with no `error TS`, and `pnpm typecheck:root` (`tsc --noEmit -p tsconfig.tests.json`) exits 0 with no output. This is the gate that failed the reported CI run; Notes 12 |
+| Unit | `pnpm test` | **pass** — 648 tests / 32 files, 0 failures (CHAR-001 baseline 584 / 30). `pranks/definition.test.ts` 29, `pranks/executor.test.ts` 27 |
+| Integration | `pnpm test:integration` | pass — 24 tests / 4 files, unchanged (nothing is wired into `apps/web`) |
+| Content | `pnpm content:validate` | **pass** — `9 file(s), 213 record(s), 0 error(s), 13 warning(s)`; `kinds — char: 1, flag: 1, pranks: 2, props: 26, zones: 2; manifest: yes; 6 schema(s)`. All 13 warnings are the Notes-4 pending ids — 7 from `fire_alarm.json`, 5 from `pull_my_finger.json`, and CONTENT-002's carried `item.bottle_rocket` |
+| Build | `pnpm build` | pass — `✓ built in 3.35s`, the same five chunks at the same byte sizes as the CORE-002 / CONTENT-001 / CONTENT-002 / CHAR-001 baseline (`rapier-*.js` 4,336.73 kB, app 797.75 kB, `three.webgpu` 744.41 kB, 1.24 kB html, 1.21 kB css), because `apps/web` still does not import the executor |
+| Assets | `pnpm assets:validate` | loud skip, unchanged — `assets/` does not exist (ART-001) |
+| Container | `pnpm docker:build` | not run — skip-gated (DEPLOY-001); no `deploy/**` or build-config change |
+| Browser smoke | `pnpm test:e2e` | not run — skip-gated (SMOKE-001) |
+
+Suite deltas behind the +64 tests / +2 files: the two `packages/game-core/src/pranks/` suites (29 + 27),
+`tools/content-validate/src/schemas.test.ts` 24 → 31 (+7, the `prank.` prefix and its rejection cases)
+and `pack.test.ts` 44 → 45 (+1, the debt ledger for the 13 warnings); `validate.test.ts` 18 and
+`packages/content/src/index.test.ts` 10 unchanged.
 
 ## Scope budget
 
 Two to three hours of agent work for the executor + records + schema, and roughly an hour of
 close-out for the red-test triage in Notes 9. The wide surfaces (`validate.ts`'s pass 4,
 `pack.test.ts`'s debt ledger) grew because the schema is *strict*, not because of the executor.
+**The CI pass cost another close-out of the same size** — eight typecheck errors, five `executor.test.ts`
+cases that had never been collected (Notes 12), and the audit that found this packet's own prose naming
+API and repo state that never shipped (Notes 13). None of it touched executor behaviour, and none of it
+was predictable from the packet as written.
 
 ## Notes / open questions
 
@@ -274,8 +316,9 @@ close-out for the red-test triage in Notes 9. The wide surfaces (`validate.ts`'s
    `allowedZones`" — the executor also applies, but only to an `activeZoneId` its caller supplies,
    because nothing in the repository publishes which zone the player is standing in: `ActiveZone` in
    `core/types.ts` is a local alias with no system behind it and no zone-membership query exists.
-   Hence the separate typed `ZoneNotPermittedError` / `isZoneNotPermitted` rather than one opaque
-   refusal, so a boot wrapper can tell "wrong place" from "busy" (XWR-3).
+   Hence the refusal arrives as its own `PrankRefusal` member, `"zone_not_allowed"` — v0.1 mints no
+   error class for it — and `zoneAllowsPrank` is exported from the barrel so a boot wrapper can tell
+   "wrong place" from "busy" without re-implementing the matcher (XWR-3).
 9. **Four defects made the last recorded run red; three of them were load-bearing.** (a) Both prank
    files carried `"$schema": "https://rbr2.dev/schemas/prank.schema.json"` — no other file in the pack
    references a URI, no such domain exists, and the loader never reads the field, so it was either a
@@ -288,19 +331,82 @@ close-out for the red-test triage in Notes 9. The wide surfaces (`validate.ts`'s
    structured `{path, message}` pair, which is the shape that stops drifting from the message wording.
    (d) `executor.test.ts` was missing the `});` closing its first `describe`, so the file did not
    parse; a suite that cannot be collected reports as red without saying what is wrong with the code.
-10. **The missing public contract was the game-core barrel, and nothing listed it.** The executor's
-    own header comment says a boot wrapper would import from `@rbr2/game-core`, and the executor test
-    does exactly that, but `packages/game-core/src/index.ts` did not exist to answer the import — the
-    only package in the workspace without an entry point. `PACKETS.md`'s charter carries "what goes in
-    `packages/game-core/src/index.ts`" as a standing question and no packet had claimed it. The export
-    block added here is exactly `./pranks/definition` and `./pranks/executor`, in the file's existing
-    commented-subsystem style, so the barrel stays a list rather than becoming a grab bag.
+10. **What the executor needed from the public surface was an append, not a new file — and the first
+    draft of this note claimed the opposite.** `packages/game-core/src/index.ts` has existed since the
+    ARCH-001 scaffold (`d53bbd5`) and already carried 114 lines of CORE-001 / CORE-002 exports, so the
+    package was never "without an entry point"; the executor test imports `./executor.js` relatively, not
+    through the barrel, and no comment in the module promises a barrel import. What was actually missing —
+    and what blocked every consumer — is that nothing exported `./pranks/*`. This branch appends 39 lines:
+    exactly the `./pranks/definition` and `./pranks/executor` blocks, in the file's existing
+    commented-subsystem style, so the barrel stays a list rather than becoming a grab bag. `PACKETS.md`
+    carries no standing question about this file (grep finds none in it or in `docs/context/`), so the
+    claim to make is "the pranks surface was not exported", not "the package had no entry point".
 11. **This packet was written at close-out, not before the work**, so it documents decisions that had
     already been made under time pressure rather than constraining them. The Notes above are the
     reconstruction; the Canon references section is the audit trail that made the reconstruction
     checkable. The concrete cost: the scope-budget line about one new kind meaning one new schema file
     (Notes 2) was argued in a test comment before it was argued here. Process debt, and the reason
     this line exists in the document at all.
+12. **CI caught what no local run had: the executor suite had never executed.** The first red pipeline
+    on this branch failed at `pnpm typecheck` (`packages/game-core`) with eight errors, and the
+    typecheck gate runs *before* `pnpm test`, so the five `executor.test.ts` failures behind it were
+    still unknown. Both layers are fixed here; neither was a defect in the executor's behaviour.
+
+    **The typecheck eight (`8d2c34d`).** Seven were one line. `fail` was written as
+    `const fail = (message: string): never => { throw … }`. TypeScript only treats a call as
+    terminating a control-flow branch when the *declaration* carries an explicit return-type
+    annotation, and a `const` arrow does not qualify — so none of the sixteen
+    `if (!isRecord(v)) fail(…)` guards narrowed anything. That produced the four reported
+    `Type 'unknown' is not assignable to …` errors at `definition.ts:235/242/247/254` and, one line of
+    blast radius later, the `value possibly null` / `Property 'map' does not exist on '{}'` / four
+    implicit-`any` cluster at `:268-269`, where an unnarrowed `unknown` reached `readTokenArray`.
+    Rewriting `fail` as a `function` declaration with the same signature restored narrowing everywhere
+    at once; no reader, message or throw site changed. The eighth was a wrong option type:
+    `PrankExecutorOptions.currentZoneId` returned `string | undefined` while the gate it feeds
+    (`zoneAllowsPrank`, and shared's `ZoneId` = `` `zone.${string}` ``) wants `ZoneId | undefined`, so
+    the parameter contravariance made a correctly-typed host unassignable. The option now returns
+    `ZoneId | undefined`. `packages/shared/src/ids.ts` is the only place `ZoneId` is defined, and this
+    is the only call site in the repo.
+
+    **The test five (`d55bf65`).** Four cases failed on the same fixture bug, which is only visible
+    because `core/fixed-loop.ts:227` applies `maxFrameMs` inside `pump()` itself. The cases built
+    `createFixedLoop({ fixedStepMs: 1000 })` and pumped `1000` to make "one stage per tick" countable,
+    but the loop's default `maxFrameMs` is 250 (`:116`), so every pump contributed 250 ms to the
+    accumulator and never reached the 1000 ms step: zero ticks, zero stage events, and the cooldown
+    case read `0` remaining because `tick()` had never run to decrement it. The loop is right and the
+    clamp is the backgrounded-tab guard from 03's spiral-of-death rule; production runs a 1/60 s step
+    under a ~16 ms frame. The tests now pass `maxFrameMs: 1000`, which keeps the intended one tick per
+    pump and makes the fixture say what it means. The fifth case asked `parsePrankDefinition` for a
+    three-stage record, which 04:71 forbids and `definition.ts:344` rejects — the parser cannot build
+    the very thing the case needs, so it now hand-builds a `PrankDefinition` with a shortened `flow`
+    (the assertion that `runNextStage` walks `definition.flow` rather than a hardcoded five is the
+    point of the case, and it stands). Two further failures found while fixing those were fixture
+    state, not assertions: an accepted Fire Alarm left the single run slot occupied (`already_active`
+    for the next claim — the case now drains it), and two cases assumed pack content that does not
+    exist — a second fire-alarm prop, and a cooldown on `pull_my_finger`, which `04:87` gives none.
+    Both now use fixture records with their own ids, so the shipped records stay canonical.
+
+    **What this says about the process, not the code:** the branch shipped a 27-case suite that CI
+    never reached, because a gate that runs earlier than the tests can hide red behind red. The
+    "Sizes as last measured: 42 and 44" line in the acceptance section was quoting a number for a file
+    that could not parse. Verification of a packet whose tests have not been *collected* is not
+    verification, and the checklist in this document said "not run" in five places before this note
+    was written — that part at least was honest.
+13. **The packet's own prose named API that never shipped, and this pass corrected it.** Four
+    references named symbols the code does not have: `advanceStage` (the method is `runNextStage()`,
+    public as `advance()`), `scoreFor()` (there is none — `stageReact` awards `points.base` verbatim),
+    `abort()` / `reset()` (the executor exposes neither: a run, once started, always walks to `react`
+    and pays — now stated as the boot owner's problem in XWR-2), and `ZoneNotPermittedError` /
+    `isZoneNotPermitted` (v0.1 mints no error class; the refusal is the `"zone_not_allowed"` member of
+    `PrankRefusal`, and what the barrel exports is `zoneAllowsPrank`). Note 4's "twelve warnings cover
+    eight ids" *was* checked against the validator's output and is correct — 7 on `fire_alarm.json`, 5
+    on `pull_my_finger.json`, and `item.bottle_rocket` thirteenth. Same lesson as Note 12, one level up:
+    a document that names a symbol is evidence something was planned, not evidence it shipped, and the
+    next reader will grep for it and find nothing. The same audit caught a claim about repo state, not
+    symbols: Note 10 said `packages/game-core/src/index.ts` did not exist and was the workspace's only
+    package without an entry point. It has existed since the ARCH-001 scaffold (`d53bbd5`) and carried
+    114 lines of exports before this branch; Note 10 now says what is true — the pranks surface was not
+    exported, and this branch exports it.
 
 ## Canon change requests
 
@@ -335,7 +441,7 @@ these two records only; nothing errors and no test asserts a richer shape.
 
 **CCR-3 — stage durations are unspecified, and v0.1 spends exactly one tick per stage.**
 *Trigger:* 04:71-74 fixes the five stages and their order and gives no durations; the executor's
-`advanceStage` moves one stage forward per `tick()`. *Problem:* nothing says whether Setup lasts a
+`runNextStage()` — public as `advance()`, called once per `tick()` — moves one stage forward. *Problem:* nothing says whether Setup lasts a
 second or five, so the executor's choice is invisible-but-authoritative: it decides how long the
 react window is open, and 04's "player must react within N ticks" language implies the number is
 somebody's. *Proposed change:* either durations become data (a `stageSeconds` per prank or per stage)
@@ -346,21 +452,26 @@ needs to know how long a stage lasts.
 ## Cross-workstream requests
 
 **XWR-1 — the score system owes a ruling on `points.base`.** The records carry raw base values
-(provisional: Notes 3) and `scoreFor()` hands them back untouched. 04:70 makes the tier→score mapping a
+(provisional: Notes 3); `stageReact` awards `points.base` through the score port verbatim, so nothing in
+the repository maps tier to score. 04:70 makes the tier→score mapping a
 function the score system owns, and no packet has claimed that system. The packet that does must
 either adopt these two numbers or replace the field with a tier reference; either way `points.base`
 should be treated as provisional data, not a settled value.
 
 **XWR-2 — `apps/boot` owns the missing prank host.** Nothing constructs `createPrankExecutor` at
-runtime; the barrel exports it, the executor test imports it, and no caller exists. Boot currently
-wires the core loop and the clock only. Whoever wires the interaction path needs `start()`, `tick()`,
-`abort()` and `reset()` plus the two error guards, and should decide whether stage advancement rides
-the loop's fixed tick or an interaction command.
+runtime; the barrel exports it, the executor test imports the module directly, and no runtime caller
+exists. Boot currently
+wires the core loop and the clock only. Whoever wires the interaction path gets `start()`, `advance()`,
+`finishActive()`, `tick()` and `cooldownRemaining()` — and must decide what cancelling a prank mid-run
+means, because v0.1 exposes no `abort()` and no `reset()`: a run that starts always walks to `react` and
+pays. It should also decide whether stage advancement rides the loop's fixed tick or an interaction
+command.
 
 **XWR-3 — something must publish the active zone.** 04:120's zone clause needs a zone id at
 `start()`; the executor only checks the one its caller supplies, and the repository has no
 player-position-to-zone lookup (`ActiveZone` in `core/types.ts` is a bare alias). Until a packet
-supplies one, `zoneNotPermitted` cannot fire in real play no matter what `allowedZones` says.
-`ZoneNotPermittedError` / `isZoneNotPermitted` are exported from the barrel so the wrapper that closes
-this gap can distinguish "wrong place" from "another prank is running".
+supplies one, the `"zone_not_allowed"` refusal cannot fire in real play no matter what `allowedZones`
+says. It arrives as a `PrankRefusal` member — v0.1 mints no error class for it — and `zoneAllowsPrank`
+is exported from the barrel so the wrapper that closes this gap can distinguish "wrong place" from
+"another prank is running" without re-implementing the matcher.
 
