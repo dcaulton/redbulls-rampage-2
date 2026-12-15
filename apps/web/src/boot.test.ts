@@ -20,9 +20,11 @@ import type {
   SaveEnvelope,
   Transform,
   TriggerEvent,
+  Unsubscribe,
   Vector3,
 } from "@rbr2/shared";
 import { SAVE_STORAGE_KEY, debugOverlayIdentity, GameEventBus, type StorageLike } from "@rbr2/game-core";
+import { HUD_HIDDEN_CLASS, HUD_STYLE_ID, type HudNode, type HudSurface } from "@rbr2/ui";
 import {
   boot,
   PhysicsStartupError,
@@ -1064,3 +1066,267 @@ describe("device loss recovery", () => {
     bootRig.stop();
   });
 });
+
+/**
+ * ---------------------------------------------------------------------------
+ * UI-001 — the HUD the composition root mounts
+ * ---------------------------------------------------------------------------
+ *
+ * `packages/ui` renders through the `HudSurface` port rather than `HTMLElement` (UI-001 Note 5)
+ * exactly so a `node` boot test can mount a real HUD: `mountHud`, `hud-state` and `hud-render` all
+ * run unmodified below, and only the DOM end is substituted. The double is written locally rather
+ * than imported from `packages/ui/src/__tests__` because the import boundary forbids an app from
+ * reaching into another package's test helpers — the same rule that keeps `@rbr2/testing`'s
+ * MockPhysics out of this file. `test/hud-mirrors-game-events.test.ts` mounts the same HUD over
+ * real game-core systems; what is pinned here is the composition root's half of the seam.
+ */
+class HudNodeDouble implements HudNode {
+  readonly children: HudNodeDouble[] = [];
+  readonly classes: Set<string>;
+  readonly attrs = new Map<string, string>();
+  text = "";
+  detachCount = 0;
+  private handlers: Array<() => void> = [];
+
+  constructor(
+    readonly tag: string,
+    className: string,
+  ) {
+    this.classes = new Set(className.split(" ").filter((name) => name !== ""));
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attrs.set(name, value);
+  }
+  removeAttribute(name: string): void {
+    this.attrs.delete(name);
+  }
+  addClass(name: string): void {
+    this.classes.add(name);
+  }
+  removeClass(name: string): void {
+    this.classes.delete(name);
+  }
+  setTextContent(value: string): void {
+    this.text = value;
+  }
+  appendChild(child: HudNode): void {
+    this.children.push(hudNodeOf(child));
+  }
+  removeChild(child: HudNode): void {
+    const target = hudNodeOf(child);
+    const at = this.children.indexOf(target);
+    if (at >= 0) this.children.splice(at, 1);
+    target.detachCount += 1;
+  }
+  onClick(handler: () => void): Unsubscribe {
+    this.handlers.push(handler);
+    return (): void => {
+      this.handlers = this.handlers.filter((candidate) => candidate !== handler);
+    };
+  }
+  /** Fire the live click handlers, which is what a real click on the widget does. */
+  click(): void {
+    for (const handler of [...this.handlers]) handler();
+  }
+  /** How many click handlers are still wired — listener hygiene at the DOM edge. */
+  clickHandlers(): number {
+    return this.handlers.length;
+  }
+  /** Every non-empty text in the subtree, in document order: what this widget says. */
+  texts(): string[] {
+    const found = this.text === "" ? [] : [this.text];
+    for (const child of this.children) found.push(...child.texts());
+    return found;
+  }
+}
+
+function hudNodeOf(node: HudNode): HudNodeDouble {
+  if (node instanceof HudNodeDouble) return node;
+  throw new TypeError("boot HUD test: a HudNode must come from the surface that mounted it");
+}
+
+/** The `#ui-root` stand-in — records the injected skin and the attached HUD root. */
+class HudSurfaceDouble implements HudSurface {
+  readonly styles: Array<{ css: string; id: string }> = [];
+  readonly roots: HudNodeDouble[] = [];
+  nodes = 0;
+
+  create(tag: string, className = ""): HudNode {
+    this.nodes += 1;
+    return new HudNodeDouble(tag, className);
+  }
+  attach(root: HudNode): void {
+    this.roots.push(hudNodeOf(root));
+  }
+  detach(root: HudNode): void {
+    const target = hudNodeOf(root);
+    const at = this.roots.indexOf(target);
+    if (at >= 0) this.roots.splice(at, 1);
+    target.detachCount += 1;
+  }
+  injectStyles(css: string, id: string): void {
+    this.styles.push({ css, id });
+  }
+}
+
+/** A widget by its `HudWidgetKey`, read through the handle's own `nodeFor` seam. */
+function hudWidget(handle: GameHandle, key: string): HudNodeDouble {
+  const node = handle.hud?.nodeFor(key);
+  if (node === undefined) throw new Error(`the mounted HUD has no widget keyed "${key}"`);
+  return hudNodeOf(node);
+}
+
+
+describe("HUD mount (UI-001)", () => {
+  /** Boot with a real HUD mounted on a doubled surface; every other adapter stays stubbed. */
+  async function hudBoot(overrides: Partial<BootOptions> = {}): Promise<{
+    handle: GameHandle;
+    surface: HudSurfaceDouble;
+  }> {
+    const surface = new HudSurfaceDouble();
+    const handle = await boot(bootOptions({ hudSurface: surface, ...overrides }));
+    return { handle, surface };
+  }
+
+  it("mounts the HUD at stage 3, ahead of the save read, and hands one to the handle", async () => {
+    const { handle, surface } = await hudBoot();
+
+    expect(handle.hud).not.toBeNull();
+    // One root, attached once, and the D-603 skin injected through the surface — which is why
+    // `index.html` and `styles.css` stay Architecture's and untouched (packet Note 6).
+    expect(surface.roots).toHaveLength(1);
+    expect(surface.styles.map((entry) => entry.id)).toEqual([HUD_STYLE_ID]);
+
+    // 07:131 stage order: UI mount before save load, so the overlay exists even where a later
+    // stage hard-stops (07:399's physics failure).
+    const stages = handle.report.messages.map((line) => line.split(":")[0] ?? "");
+    expect(stages.indexOf("ui-initialised")).toBeLessThan(stages.indexOf("save-loaded"));
+    expect(handle.report.messages).toContain(
+      "ui-initialised: HUD mounted (heat, score, popups, prompt, subtitle, pause panel, skip)",
+    );
+
+    handle.dispose();
+  });
+
+  it("boots without a HUD, and says so, where no surface is supplied", async () => {
+    const handle = await boot(bootOptions());
+
+    // The neutral default is not a silent gap in the overlay: a caller with no host (headless
+    // harness, screenshot rig) gets `hud: null` and a boot log that says why.
+    expect(handle.hud).toBeNull();
+    expect(handle.report.messages).toContain(
+      "ui-initialised: no hud surface supplied; HUD not mounted",
+    );
+    expect(handle.report.reached).toBe("loop-started");
+
+    handle.dispose();
+  });
+
+  it("drives the mounted HUD off the handle's own bus, and nothing else", async () => {
+    const { handle } = await hudBoot();
+
+    expect(handle.hud?.snapshot().heat.level).toBe(0);
+    handle.bus.emit("heat.changed", { from: 0, to: 2, reason: "boot.test.trick" });
+
+    expect(handle.hud?.snapshot().heat.level).toBe(2);
+    // The DOM followed the snapshot, and it carries the word as well as the attribute (06:140).
+    expect(hudWidget(handle, "heat").attrs.get("data-heat")).toBe("2");
+    expect(hudWidget(handle, "heat-label").texts()).toEqual(["HOT"]);
+
+    // A second bus is not the HUD's bus (07:187). Systems publish on the handle's instance and the
+    // HUD subscribed to exactly that one at mount, so this one cannot move the meter.
+    new GameEventBus().emit("heat.changed", { from: 2, to: 3, reason: "boot.test.other-bus" });
+    expect(handle.hud?.snapshot().heat.level).toBe(2);
+
+    handle.dispose();
+  });
+
+  it("detaches the root, unwires the buttons and drops the HUD's bus listeners on dispose", async () => {
+    const { handle, surface } = await hudBoot();
+    const root = surface.roots[0];
+    if (root === undefined) throw new Error("the mounted HUD never attached a root");
+    const listenersBefore = handle.bus.listenerCount();
+    const pauseButton = hudWidget(handle, "resume-button");
+    expect(pauseButton.clickHandlers()).toBe(1);
+
+    handle.dispose();
+
+    expect(surface.roots).toHaveLength(0);
+    expect(root.detachCount).toBe(1);
+    // `hud.dispose()` runs ahead of `renderer.dispose()` in boot's teardown, and both halves of the
+    // HUD's wiring have to go with it — otherwise a page reload leaks listeners per boot.
+    expect(root.clickHandlers()).toBe(0);
+    expect(pauseButton.clickHandlers()).toBe(0);
+    expect(handle.bus.listenerCount()).toBeLessThan(listenersBefore);
+
+    // Late events on a disposed handle are inert rather than throwing, and inert means inert: the
+    // snapshot is still the one the HUD died on.
+    handle.bus.emit("heat.changed", { from: 0, to: 3, reason: "boot.test.after-dispose" });
+    expect(handle.hud?.snapshot().heat.level).toBe(0);
+  });
+
+
+  it("expires HUD transients from the render pump, not from wall-clock alone", async () => {
+    const surface = new HudSurfaceDouble();
+    const bootRig = await rig({ boot: { hudSurface: surface } });
+
+    bootRig.handle.hud?.showSubtitle({ text: "I hate Mondays.", speaker: "char.roger", ttlMs: 1 });
+    expect(bootRig.handle.hud?.snapshot().subtitle).not.toBeNull();
+
+    // Let the line's whole lifetime pass in wall-clock terms without rendering: nothing expires,
+    // because no bus event says "subtitle finished" and the HUD ages on frames (Note 7).
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(bootRig.handle.hud?.snapshot().subtitle).not.toBeNull();
+
+    bootRig.pump(1);
+    expect(bootRig.handle.hud?.snapshot().subtitle).toBeNull();
+    expect(hudWidget(bootRig.handle, "subtitle").classes.has(HUD_HIDDEN_CLASS)).toBe(true);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("opens the pause panel from the pause action and leaves the loop alone (XWR-1)", async () => {
+    const surface = new HudSurfaceDouble();
+    const bootRig = await rig({ boot: { hudSurface: surface } });
+
+    bootRig.handle.hud?.receiveAction("pause");
+    expect(bootRig.handle.hud?.snapshot().paused).toBe(true);
+    expect(hudWidget(bootRig.handle, "pause").classes.has(HUD_HIDDEN_CLASS)).toBe(false);
+    expect(hudWidget(bootRig.handle, "root").attrs.get("data-paused")).toBe("true");
+
+    const ticksBefore = bootRig.handle.loop?.stats.ticks ?? 0;
+    bootRig.pump(3);
+    // XWR-1: `FixedLoop` has no pause, so the HUD may not fake one by stopping the pump. It owns
+    // the panel (06:132); freezing the simulation belongs to game-core and is not this packet's.
+    expect(bootRig.handle.loop?.stats.ticks ?? 0).toBeGreaterThan(ticksBefore);
+
+    // The panel's own button is the way back out, and it stays live the whole time (07:255).
+    hudWidget(bootRig.handle, "resume-button").click();
+    expect(bootRig.handle.hud?.snapshot().paused).toBe(false);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("shows the skip affordance for a live cutscene and leaves the request unanswered (XWR-2)", async () => {
+    const { handle } = await hudBoot();
+
+    expect(hudWidget(handle, "skip").classes.has(HUD_HIDDEN_CLASS)).toBe(true);
+    handle.bus.emit("cutscene.started", { cutsceneId: "cutscene.monday_morning" });
+    expect(hudWidget(handle, "skip").classes.has(HUD_HIDDEN_CLASS)).toBe(false);
+
+    hudWidget(handle, "skip-button").click();
+    // XWR-2: boot wires no `onSkipRequest`, because `packages/cutscene` is an empty placeholder and
+    // CUT-001 owns D-316's mid-cutscene rule. The HUD must not fake a skip by clearing state nobody
+    // answered for it.
+    expect(handle.hud?.snapshot().cutscene?.cutsceneId).toBe("cutscene.monday_morning");
+
+    handle.bus.emit("cutscene.finished", { cutsceneId: "cutscene.monday_morning" });
+    expect(hudWidget(handle, "skip").classes.has(HUD_HIDDEN_CLASS)).toBe(true);
+
+    handle.dispose();
+  });
+});
+

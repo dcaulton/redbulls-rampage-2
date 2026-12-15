@@ -56,14 +56,22 @@ const NO_TESTING_IMPORT = {
  * bus, the heat system, the save adapter and the debug-overlay formatter — the
  * things ARCH-001 left as placeholders here), and `@rbr2/render-three` from
  * RNDR-001b (the shell mounts the Three.js adapter and retires ARCH-001's
- * PlaceholderRenderer — 07 "apps/web wires together: renderer backend selection").
+ * PlaceholderRenderer — 07 "apps/web wires together: renderer backend selection"), and
+ * `@rbr2/ui` from UI-001 (07 "Boot sequence" step 3 "UI mount": the shell mounts the HUD into
+ * `#ui-root` and hands it nothing but the bus — the HUD imports no game system, and no game
+ * system imports it).
  *
  * The `!` exemptions match the bare package name only, so a deep import such as
  * `@rbr2/game-core/src/core/heat` is still caught by the deep-pattern entry
  * (`@rbr2/` plus two wildcards), and vendor internals (`@dimforge/rapier3d-compat`,
  * `three`) stay reachable only from the package that owns them.
  */
-const ADMITTED_ROOT_EXPORTS = ["!@rbr2/physics-rapier", "!@rbr2/game-core", "!@rbr2/render-three"];
+const ADMITTED_ROOT_EXPORTS = [
+  "!@rbr2/physics-rapier",
+  "!@rbr2/game-core",
+  "!@rbr2/render-three",
+  "!@rbr2/ui",
+];
 
 export default tseslint.config(
   {
@@ -180,10 +188,13 @@ export default tseslint.config(
               // `@rbr2/game-core` joins this list for CORE-001b: `boot.test.ts`
               // asserts the shell really installed game-core's bus and its loop,
               // which is an `instanceof` / `systemCount()` assertion, not a
-              // behavioural guess. Root export only — internals stay banned.
-              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core"],
+              // behavioural guess. `@rbr2/ui` joins it for UI-001 for the same
+              // reason: the boot test asserts a HUD really mounted, took events off
+              // the bus and detached on dispose. Root export only — internals stay
+              // banned (07:320).
+              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core", "!@rbr2/ui"],
               message:
-                "Tests may import @rbr2/shared, @rbr2/testing and @rbr2/game-core only; deep-importing another package's internals hides real boundary breakage.",
+                "Tests may import @rbr2/shared, @rbr2/testing, @rbr2/game-core and @rbr2/ui only; deep-importing another package's internals hides real boundary breakage.",
             },
           ],
         },
@@ -201,10 +212,11 @@ export default tseslint.config(
             {
               // Same reason as above: the integration project's job (07 "Testing")
               // is asserting that real cross-package wiring is wired, so it names
-              // the package under test — here the real save adapter and bus.
-              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core"],
+              // the package under test — here the real save adapter, the real heat
+              // system and (UI-001) the real `mountHud`.
+              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core", "!@rbr2/ui"],
               message:
-                "Root integration tests import @rbr2/shared, @rbr2/testing and @rbr2/game-core by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
+                "Root integration tests import @rbr2/shared, @rbr2/testing, @rbr2/game-core and @rbr2/ui by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
             },
             {
               group: ["**/packages/**", "**/tools/**"],
