@@ -221,9 +221,14 @@ const DEFINITION_FIELDS: readonly string[] = [
   "notes",
 ];
 
-const fail = (message: string): never => {
+// Declared as a `function`, not a `const` arrow, on purpose. TypeScript only lets a call to a
+// never-returning function end a control-flow branch when the *declaration* carries an explicit
+// type annotation — `const fail = (m: string): never => …` is a const without one, so it does not
+// count, and `if (typeof v !== "string") fail(…)` below would leave `v` as `unknown` on the next
+// line. Every reader in this file relies on that narrowing, which is why this is a declaration.
+function fail(message: string): never {
   throw new RangeError(`[rbr2] ${message}`);
-};
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

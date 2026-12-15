@@ -31,7 +31,7 @@
  * be able to pull a zone-scoped prank; see `zoneAllowsPrank` in ./definition.ts.
  */
 
-import type { CharacterId, EntityId, PrankId, PrankStage, Vector3 } from "@rbr2/shared";
+import type { CharacterId, EntityId, PrankId, PrankStage, Vector3, ZoneId } from "@rbr2/shared";
 import type { GameEventBus } from "../core/event-bus.js";
 import type { FixedLoopSystem } from "../core/fixed-loop.js";
 import {
@@ -80,8 +80,11 @@ export interface PrankExecutorOptions {
    * Where the host says the player is, read only for the `allowedZones` gate. See
    * `zoneAllowsPrank` in ./definition.ts for why this is a callback the host may leave unset rather
    * than a subscription (nothing publishes zones until WRLD-001). Unknown zone refuses nothing.
+   * Typed with shared's `ZoneId` rather than `string` because that is what the gate consumes
+   * (`zoneAllowsPrank`'s second argument): a host reading the zone out of a zone record passes the
+   * template literal straight through, and a host holding an untyped string has to say so.
    */
-  readonly currentZoneId?: () => string | undefined;
+  readonly currentZoneId?: () => ZoneId | undefined;
 }
 
 /**
