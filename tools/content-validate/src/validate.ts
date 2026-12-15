@@ -93,6 +93,39 @@ const isRecordArray = (value: unknown): value is Record<string, unknown>[] =>
 const stringsIn = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
+/**
+ * Every string a value carries, at any depth. Pass 4 reads references out of nested blocks —
+ * `npcReactionIds` maps priorities to arrays of character ids, which `stringsIn` (arrays of
+ * strings only) cannot see, so a nested reference could go unchecked (PRNK-001).
+ */
+const stringsBeneath = (value: unknown): string[] => {
+  if (typeof value === "string") return [value];
+  if (Array.isArray(value)) return value.flatMap(stringsBeneath);
+  if (isRecord(value)) return Object.values(value).flatMap(stringsBeneath);
+  return [];
+};
+
+/**
+ * Fields pass 4 skips. `hooks` values are free-form hook targets ("prank.locker_open",
+ * "zone.enter('zone.classroom_104')"), which 05:273-279 defines as an escape hatch no content pack
+ * will ever resolve against a record — same reason `recordsIn` refuses to traverse them.
+ */
+const REFERENCE_UNCHECKED_FIELDS: ReadonlySet<string> = new Set(["hooks"]);
+
+/**
+ * Does this field value hold sub-records rather than leaf values?
+ *
+ * `recordsIn` walks these and pass 4 then scans each record it finds, so scanning the container
+ * too re-reports every reference a child makes — attributed to the container's field with no
+ * record id. That is what a naive `stringsBeneath` sweep did to `props.json`'s document node
+ * (`field "props" references "prank.locker_open"` — a hook target the prop record correctly
+ * refuses to check, re-appearing as a phantom). Skipping containers keeps references attributed
+ * to the record that actually makes them.
+ */
+const holdsRecords = (value: unknown): boolean =>
+  (Array.isArray(value) && value.some(isRecord))
+  || (isRecord(value) && typeof value.id === "string");
+
 /** One `{x,y,z}` with three finite numbers, or null. */
 function vec3Of(value: unknown): Vec3 | null {
   if (!isRecord(value)) return null;
@@ -611,19 +644,31 @@ export function validateContentRoot(root: string, options: ContentValidateOption
     }
   }
 
-  // Pass 4: namespaced references must resolve, or the pack breaks at load time. References
+  // Pass 4: namespaced references must resolve, or the pack breaks at load time. PRNK-001 widened
+  // this from "top-level strings and string arrays whose prefix @rbr2/shared knows" to "every
+  // string a record carries that is a well-formed content id": a prank's `npcReactionIds` points at
+  // character records from inside a nested map, and a reference the walk could not see is a
+  // reference that silently passes.
+  const reportedRefs = new Set<string>();
   for (const [file, value] of parsed) {
     for (const record of recordsIn(value)) {
       const selfId = typeof record.id === "string" ? record.id : null;
       for (const [field, entry] of Object.entries(record)) {
-        const candidates = typeof entry === "string" ? [entry] : stringsIn(entry);
-        for (const candidate of candidates) {
-          if (candidate === selfId || contentIdPrefixOf(candidate) === null) continue;
-          // Not every string that starts with a prefix is a reference: hook expressions like
+        if (REFERENCE_UNCHECKED_FIELDS.has(field) || holdsRecords(entry)) continue;
+        for (const candidate of stringsBeneath(entry)) {
+          if (candidate === selfId) continue;
+          // Not every string that contains a prefix is a reference: hook expressions like
           // "zone.enter('zone.classroom_104')" are not ids, and flagging one is a false positive
-          // by construction (CONTENT-002).
+          // by construction (CONTENT-002). The whole string has to be one, which also waves through
+          // zone *patterns* (`zone.*`, `zone.hallway*`) — those are matcher inputs, not record ids.
           if (!isContentId(candidate)) continue;
           if (coveredRefs.has(coverKey(file, field, candidate))) continue;
+          // One warning per (record, field, target): `reactSteps` lists canon's reaction lines, and
+          // two of fire_alarm's share `bark.student_panic` (04:146). Repeating the id in one field
+          // is a content choice; four identical warnings would bury the refs that matter.
+          const reportedKey = `${file}\u0000${selfId ?? ""}\u0000${field}\u0000${candidate}`;
+          if (reportedRefs.has(reportedKey)) continue;
+          reportedRefs.add(reportedKey);
           if (!allIds.has(candidate)) {
             issues.push({
               file,

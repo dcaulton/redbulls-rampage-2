@@ -67,7 +67,7 @@ made by the human, not by the agent executing a packet.
 | 7 | CONTENT-001 | Content schemas + validator CLI + north entrance zone data + debug labels | ARCH-002 | QUEUED |
 | 8 | CONTENT-002 | Hallway zone blockout data: lockers, fire alarm, bottle rocket locker, mop bucket, PA speaker | CONTENT-001 | QUEUED |
 | 9 | CHAR-001 | Roger placeholder model data + movement animation stubs | CONTENT-001, CORE-001 | QUEUED |
-| 10 | PRNK-001 | Five-stage prank executor + prank.pull_my_finger + prank.fire_alarm stubs | CORE-001 | QUEUED |
+| 10 | PRNK-001 | Five-stage prank executor + prank.pull_my_finger + prank.fire_alarm stubs | CORE-001 | IN PROGRESS (`task/PRNK-001-five-stage-prank-executor`) |
 | 11 | UI-001 | Notebook/graffiti HUD shell: heat, score, prompt, pause, skip stub | ARCH-002 | QUEUED |
 | 12 | CUT-001 | Custom lightweight cutscene manager + cutscene.class_bored stub | CORE-001 | QUEUED |
 | 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | QUEUED |

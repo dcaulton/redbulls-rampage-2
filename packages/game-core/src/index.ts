@@ -112,3 +112,42 @@ export {
   type AuthorityStateMachineOptions,
   type AuthorityStatus,
 } from "./authorities/state-machine";
+
+/*
+ * PRNK-001 surface — 04 "Prank Definitions" as data. `parsePrankDefinition` is the loader's gate:
+ * a record that contradicts 04:67-72's field list cannot reach the executor, and the two
+ * tier-derived tables (`PRANK_NOISE_PRIORITY`, `HEAT_DELTA_BY_TIER`) are where the numbers a
+ * record leaves out get resolved. `createPrankExecutor` is the fixed-loop system that walks one
+ * prank at a time through D-402's five stages; heat and score reach it only through the ports
+ * below, so neither system is imported here (07:187).
+ */
+
+export {
+  HEAT_DELTA_BY_TIER,
+  PRANK_NOISE_PRIORITY,
+  PRANK_STAGES,
+  PRANK_TIERS,
+  ZONE_MATCHER_PATTERN,
+  heatDeltaFor,
+  isZoneMatcher,
+  noisePriorityFor,
+  parsePrankDefinition,
+  zoneAllowsPrank,
+  zoneListAllows,
+  type PrankDefinition,
+  type PrankHeatCost,
+  type PrankPoints,
+  type PrankTierName,
+} from "./pranks/definition";
+
+export {
+  createPrankExecutor,
+  type PrankExecutor,
+  type PrankExecutorOptions,
+  type PrankHeatPort,
+  type PrankRefusal,
+  type PrankRun,
+  type PrankScorePort,
+  type PrankStartRequest,
+  type PrankStartResult,
+} from "./pranks/executor";

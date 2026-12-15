@@ -53,6 +53,12 @@ const json = (body: unknown): string => JSON.stringify(body, null, 2);
 const errorsIn = (report: ValidationReport): string[] => errorsOf(report).map((issue) => issue.message);
 const warningsIn = (report: ValidationReport): string[] => warningsOf(report).map((issue) => issue.message);
 
+/** Pulls the `field "x" references "y"` pair out of a cross-reference warning. */
+const referencePair = (message: string): [string, string] => {
+  const matched = message.match(/field "([^"]+)" references "([^"]+)"/);
+  return matched === null ? ["", ""] : [matched[1] ?? "", matched[2] ?? ""];
+};
+
 /** Pack semantics only need the id plus the fields the rules read, so permissive schemas suffice. */
 const zone = (id: string, over: Record<string, unknown> = {}): string => json({ id, ...over });
 const prop = (id: string, zoneId: string): string => json({ id, zoneId });
@@ -512,6 +518,22 @@ interface ShippedManifest {
   bootZoneId: string;
   packs: { name: string; zones: string[] }[];
 }
+/**
+ * Only the prank fields these tests read. `heat` is absent on purpose: Pull My Finger omits it in the
+ * shipped record and `parsePrankDefinition` derives the delta from the tier, so a test that reached
+ * for it would be testing the wrong layer.
+ */
+interface ShippedPrank {
+  id: string;
+  displayName: string;
+  tier: string;
+  flow: string[];
+  triggerVerb: string;
+  requiredProps: string[];
+  allowedZones: string[];
+  cooldownSeconds: number;
+  points: { base: number };
+}
 
 const readPack = <T>(rel: string): T => JSON.parse(readFileSync(join(PACK_ROOT, rel), "utf8")) as T;
 
@@ -522,6 +544,10 @@ const hallwayZones = readPack<{ zones: ShippedZone[] }>("zones/hallway_north_1.j
 const hallwayProps = readPack<{ props: ShippedProp[] }>("props/hallway_north_1.json").props;
 const shippedFlags = readPack<{ flags: Labelled[] }>("world_flags/morning_arrival.json").flags;
 const shippedCharacters = readPack<{ characters: ShippedCharacter[] }>("characters/roger.json").characters;
+const shippedPranks = [
+  ...readPack<{ pranks: ShippedPrank[] }>("pranks/pull_my_finger.json").pranks,
+  ...readPack<{ pranks: ShippedPrank[] }>("pranks/fire_alarm.json").pranks,
+];
 
 /**
  * Pack-wide views. Every rule that speaks about "the pack" — label uniqueness, spawn ownership,
@@ -560,11 +586,13 @@ const D502_SECONDS_PER_INTERACTABLE = 15;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the seven shipped files", () => {
+  it("is found and covers exactly the nine shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
       "characters/roger.json",
       "manifest.json",
+      "pranks/fire_alarm.json",
+      "pranks/pull_my_finger.json",
       "props/hallway_north_1.json",
       "props/north_entrance.json",
       "world_flags/morning_arrival.json",
@@ -573,14 +601,54 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     ]);
   });
 
-  it("has zero errors and only the single known pending reference as a warning", () => {
+  it("has zero errors and only the known pending references as warnings", () => {
     expect(errorsIn(report)).toEqual([]);
     expect(report.manifestFound).toBe(true);
-    expect(warningsIn(report)).toHaveLength(1);
     // CONTENT-001's dangling edge into zone.hallway_north_1 resolved when the hallway record landed
-    // (the criterion the flag bought time for). What is left is one forward reference to an item
-    // record CORE-005 has not written yet — the same class of gap, still a warning, not an error.
-    expect(warningsIn(report)[0]).toContain("item.bottle_rocket");
+    // (the criterion the flag bought time for). What is left is forward references to records other
+    // packets owe: one item record (CORE-005) and the audio/vfx/bark ids PRNK-001's two pranks name
+    // (docs/packets/PRNK-001.md Notes 4 lists who owes each). 07 and 05 make a namespaced reference
+    // into unshipped content a warning rather than an error, so mid-build the pack still validates.
+    expect(warningsIn(report)).toHaveLength(13);
+    // The one warning that is not a prank's debt: the locker cache's `contents` edge into CORE-005's
+    // item record. Matched by content, not position — `validatePack` pushes issues pass by pass and
+    // never sorts them, so inside the cross-reference pass the order is plain file order, which puts
+    // `pranks/` before `props/`. 13 total minus the 12 below is this one.
+    expect(warningsIn(report).filter((message) => message.includes("item.bottle_rocket"))).toHaveLength(1);
+
+    const prankWarnings = report.issues.filter((issue) => issue.file.startsWith("pranks/"));
+    expect(prankWarnings).toHaveLength(12);
+    expect([...new Set(prankWarnings.map((issue) => issue.id))].sort()).toEqual([
+      "prank.fire_alarm",
+      "prank.pull_my_finger",
+    ]);
+    // Eight distinct ids. `bark.student_panic` is named by two fields and `cue.fire_bell_loop` by two
+    // fields, so twelve warnings cover eight ids — the pair below pins the dedupe rule, which is
+    // per (record, field, target): one warning per field that names an id, never one per mention.
+    expect([...new Set(prankWarnings.map((issue) => referencePair(issue.message)[1]))].sort()).toEqual([
+      "bark.student_laugh",
+      "bark.student_panic",
+      "cue.alarm_ring",
+      "cue.cartoon_fart",
+      "cue.fire_alarm_pull",
+      "cue.fire_bell_loop",
+      "vfx.steam_burst",
+      "vfx.stink_cloud",
+    ]);
+    expect(
+      prankWarnings
+        .filter((issue) => referencePair(issue.message)[1] === "bark.student_panic")
+        .map((issue) => referencePair(issue.message)[0])
+        .sort(),
+    ).toEqual(["npcReactionIds", "reactSteps"]);
+
+    // The other half of the same pass: every reference that does resolve stays quiet, which is what
+    // makes the twelve above a debt list rather than noise. `prop.fire_alarm.basic` is declared by
+    // props/hallway_north_1.json, and `zone.hallway*` is a matcher, not an id — 04:56's spelling trap,
+    // caught as a dangling zone reference would be the validator scolding data that is correct.
+    expect(prankWarnings.map((issue) => issue.message).filter((message) => /prop\.|zone\./.test(message))).toEqual(
+      [],
+    );
   });
 
   it("shape-checks every record kind the pack ships", () => {
@@ -588,14 +656,57 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       "char.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
+      "prank.schema.json",
       "prop.schema.json",
       "zone.schema.json",
     ]);
     // `char.` is covered as of CHAR-001: the schema is named for the prefix, which is what the CLI
     // matches, not for the `character` kind stem.
     expect(report.uncoveredPrefixes).toEqual([]);
-    expect(report.kindCounts).toEqual({ "char.": 1, "flag.": 1, "prop.": 26, "zone.": 2 });
+    expect(report.kindCounts).toEqual({ "char.": 1, "flag.": 1, "prank.": 2, "prop.": 26, "zone.": 2 });
   });
+
+  it("ships the two prank records 08:436 names, scoped to zones that exist", () => {
+    expect(shippedPranks.map((prank) => prank.id)).toEqual(["prank.pull_my_finger", "prank.fire_alarm"]);
+    expect(shippedPranks.map((prank) => prank.tier)).toEqual(["low", "high"]);
+    expect(shippedPranks.map((prank) => prank.triggerVerb)).toEqual(["offer_finger", "pull"]);
+    // 04:71 fixes the five-stage membership and both records carry it. 04:89's "recommend Setup is
+    // skipped" is data, not a code path: the stage exists and carries no beat of its own.
+    for (const prank of shippedPranks) {
+      expect(prank.flow).toEqual(["interact", "setup", "trigger", "effect", "react"]);
+    }
+
+    // Fire Alarm has to point at a prop the pack actually declares, or the executor refuses it with
+    // `not_in_range` in a world where the alarm pull exists (04:60, 04:151).
+    const propIds = new Set(allProps.map((entry) => entry.id));
+    expect(propIds.has("prop.fire_alarm.basic")).toBe(true);
+    for (const prank of shippedPranks) {
+      for (const required of prank.requiredProps) {
+        expect(propIds.has(required), `${prank.id} requires ${required}, which the pack does not ship`).toBe(
+          true,
+        );
+      }
+    }
+
+    // A matcher nothing can match is silent debt: the reference pass cannot see it, because a pattern
+    // is not an id. Pull My Finger is everywhere (04:83 "Anywhere" is an empty list), Fire Alarm is
+    // the hallways (04:150), and hallway_north_1 is the only hallway this pack has (03 D-302).
+    expect(shippedPranks[0]?.allowedZones).toEqual([]);
+    const hallwayDeclarations = allZones.filter((declaration) => declaration.id.startsWith("zone.hallway"));
+    expect(hallwayDeclarations.map((declaration) => declaration.id)).toEqual(["zone.hallway_north_1"]);
+    for (const prank of shippedPranks) {
+      for (const matcher of prank.allowedZones) {
+        const prefix = matcher.endsWith("*") ? matcher.slice(0, -1) : matcher;
+        const matches = allZones.filter((declaration) =>
+          matcher.endsWith("*") ? declaration.id.startsWith(prefix) : declaration.id === matcher,
+        );
+        expect(matches.length, `${prank.id} allows "${matcher}", which names no zone in the pack`).toBeGreaterThan(
+          0,
+        );
+      }
+    }
+  });
+
 
   it("gives every record a unique SCREAMING_SNAKE debug label (05:359)", () => {
     const labels = [...allZones, ...allProps, ...shippedFlags, ...shippedCharacters].map((r) => r.debugLabel);
@@ -753,9 +864,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // The directory half of @rbr2/content's layout contract. The declared table itself is asserted
     // in packages/content/src/index.test.ts; the CLI may not import @rbr2/content (Notes 1: the
     // eslint boundary admits only @rbr2/shared), so the shipped shape is pinned here as literals.
-    // CONTENT_DIRS declares these four plus the five kinds whose data no packet has authored yet.
+    // CONTENT_DIRS declares these five plus the five kinds whose data no packet has authored yet.
     const dirs = new Set(report.files.map((file) => dirname(file)).filter((dir) => dir !== "."));
-    expect([...dirs].sort()).toEqual(["characters", "props", "world_flags", "zones"]);
+    expect([...dirs].sort()).toEqual(["characters", "pranks", "props", "world_flags", "zones"]);
   });
 
   it("owns every declared zone in exactly one pack", () => {

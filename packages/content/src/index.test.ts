@@ -79,8 +79,14 @@ describe("CONTENT_RECORD_KINDS — content-ID grammar", () => {
 });
 
 describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
-  it("ships a schema for exactly the four record kinds the pack carries today", () => {
-    expect(kindsWithSchema.map((entry) => entry.kind)).toEqual(["zone", "prop", "flag", "character"]);
+  it("ships a schema for exactly the five record kinds the pack carries today", () => {
+    expect(kindsWithSchema.map((entry) => entry.kind)).toEqual([
+      "zone",
+      "prop",
+      "flag",
+      "prank",
+      "character",
+    ]);
     // Schema files are named after the content-ID prefix, not after the kind stem:
     // `tools/content-validate/src/schemas.ts` resolves a record through `schemaKindForPrefix`, so a
     // `char.roger` record is shape-checked by `char.schema.json`. Every kind but `character` has
@@ -91,7 +97,6 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
 
   it("leaves every unauthored kind explicitly schema-less instead of covered", () => {
     expect(kindsWithoutSchema.map((entry) => entry.kind)).toEqual([
-      "prank",
       "stunt",
       "challenge",
       "bark",

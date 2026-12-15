@@ -96,7 +96,10 @@ export const CONTENT_RECORD_KINDS: readonly ContentRecordKind[] = Object.freeze(
     dir: `${CONTENT_JSON_DIR}/pranks`,
     recordKey: "pranks",
     prefix: "prank",
-    schema: null,
+    // PRNK-001 authored the first shape: 04 "Prank Definitions" is a field-by-field spec and
+    // pranks/definition.ts's parser is its TypeScript mirror. The schema file is named for the
+    // content-ID prefix, which is how tools/content-validate resolves a record to its schema.
+    schema: "prank.schema.json",
   }),
   Object.freeze({
     kind: "stunt",

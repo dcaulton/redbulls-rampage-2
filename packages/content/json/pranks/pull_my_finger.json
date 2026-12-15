@@ -1,0 +1,25 @@
+{
+  "$comment": "PRNK-001 ships the two prank records the slice criterion names (08:436). This one is 04:77-100's Pull My Finger: tier low (04:80), trigger verb offer_finger (04:81), zones \"Anywhere\" (04:83) hence an empty allowedZones, authority identifiable \"Yes if watched\" (04:84). `heat` is deliberately absent: 04:85 gives a tier and no number, and parsePrankDefinition resolves the delta from HEAT_DELTA_BY_TIER rather than this file inventing one (D-409 defers the numeric layer). cooldownSeconds 0 is 04:87's \"none by default; per-target cooldown TODO\" - a per-target cooldown needs the per-NPC state D-803 defers. npcReactionIds is one generic bark because 04:92-97's per-NPC reactions (Mario angry, Fat Freddy laughing, Crazy Freddy cackling, students laughing) cannot be expressed by v0.3's flat per-prank list - CCR-2 in docs/packets/PRNK-001.md. The cue./vfx./bark. ids have no records yet, so the cross-reference pass warns on each; points.base is provisional (docs/packets/PRNK-001.md Notes 3).",
+  "pranks": [
+    {
+      "id": "prank.pull_my_finger",
+      "displayName": "Pull My Finger",
+      "tier": "low",
+      "flow": ["interact", "setup", "trigger", "effect", "react"],
+      "triggerVerb": "offer_finger",
+      "requiredProps": [],
+      "allowedZones": [],
+      "authorityIdentifiable": true,
+      "points": { "base": 25, "bonus": ["unwatched"] },
+      "cooldownSeconds": 0,
+      "setupSteps": ["extend_finger", "wiggle_finger"],
+      "effectSteps": ["cue.cartoon_fart", "vfx.stink_cloud"],
+      "reactSteps": ["bark.student_laugh"],
+      "npcReactionIds": ["bark.student_laugh"],
+      "audioCueIds": ["cue.cartoon_fart"],
+      "animationIds": ["roger.finger_pull", "npc.jump_back"],
+      "failureModes": ["target_walks_away"],
+      "notes": "04:77-100. 04:100 rules this prank 'canonically non-miss — a special case of the hybrid flow where setup is skipped and trigger auto-fires once the target is valid': the flow still lists all five stages (04:71 fixes the membership) and setupSteps carries 04:89's beat ('Roger extends finger toward target'), so a stage canon skips is data the host may shorten, not a special case in the executor. failureModes keeps 04:60's target_walks_away label for what 04:100 leaves open — the target leaving before the trigger resolves — which is a refusal, not a miss roll."
+    }
+  ]
+}
