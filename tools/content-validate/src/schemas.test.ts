@@ -49,6 +49,7 @@ describe("loadContentSchemas — shipped schemas", () => {
       "char.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
+      "prank.schema.json",
       "prop.schema.json",
       "zone.schema.json",
     ]);
@@ -60,6 +61,7 @@ describe("loadContentSchemas — shipped schemas", () => {
       "char",
       "flag",
       "manifest",
+      "prank",
       "prop",
       "zone",
     ]);
@@ -76,6 +78,10 @@ describe("loadContentSchemas — shipped schemas", () => {
     // this registry resolves by prefix — which is why the file is char.schema.json (CHAR-001).
     expect(schemaForContentId(shipped, "char.roger")?.kind).toBe("char");
     expect(schemaForContentId(shipped, "char.roger")?.validate).toBe(shipped.byKind.get("char"));
+    // PRNK-001: the prank kind's file is named for its prefix and its kind is that same word — the
+    // ordinary case, asserted so `char` stays the only kind whose file stem differs from its name.
+    expect(schemaForContentId(shipped, "prank.fire_alarm")?.kind).toBe("prank");
+    expect(schemaForContentId(shipped, "prank.fire_alarm")?.validate).toBe(shipped.byKind.get("prank"));
   });
 
   it("returns null for an id outside the content grammar and for an unregistered kind", () => {
@@ -363,6 +369,132 @@ describe("char.schema.json — the character kind (CHAR-001)", () => {
     expect(check(characterRecord({ id: "character.fat_freddy" })).ok).toBe(false);
     expect(check(characterRecord({ debugLabel: "fat_freddy" })).ok).toBe(false);
     expect(check(characterRecord({ modelStage: "final" })).ok).toBe(false);
+  });
+});
+
+describe("prank.schema.json — the prank kind (PRNK-001)", () => {
+  const shipped = loadContentSchemas(repoDefaultSchemaDir());
+
+  /**
+   * The smallest record `prank.schema.json` accepts: Pull My Finger (04:85-99) with its step and
+   * reaction lists left off, since a 04:68 field list leaves room for a prank whose staged effect
+   * and reaction records have not been authored yet.
+   */
+  const prankRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "prank.pull_my_finger",
+    displayName: "Pull My Finger",
+    tier: "low",
+    flow: ["interact", "setup", "trigger", "effect", "react"],
+    triggerVerb: "offer_finger",
+    authorityIdentifiable: true,
+    points: { base: 25, bonus: ["unwatched"] },
+    cooldownSeconds: 0,
+    ...over,
+  });
+
+  /** Both verdicts at once: the shape-check plus the field paths the report would print. */
+  function check(record: Record<string, unknown>): { ok: boolean; details: string[] } {
+    const validate = schemaForContentId(shipped, "prank.pull_my_finger")?.validate;
+    if (validate === undefined) throw new Error("prank.schema.json is not registered for prefix prank.");
+    const ok = validate(record);
+    return { ok, details: formatSchemaErrors(validate.errors) };
+  }
+
+  it("accepts both records the pack ships, heat block or no heat block", () => {
+    // The two files in packages/content/json/pranks are shape-checked by the pack run too; repeated
+    // here so a schema edit cannot pass this file while breaking the pack, without naming the field.
+    expect(check(prankRecord()).ok).toBe(true);
+    expect(
+      check(
+        prankRecord({
+          id: "prank.fire_alarm",
+          displayName: "Fire Alarm",
+          tier: "high",
+          triggerVerb: "pull",
+          requiredProps: ["prop.fire_alarm.basic"],
+          allowedZones: ["zone.hallway*"],
+          authorityIdentifiable: false,
+          heat: { tier: "high", delta: 2 }, // 04:52 — the one heat number canon authors for a prank
+          points: { base: 150, bonus: ["escape_unidentified"] }, // 04:152
+          cooldownSeconds: 30, // 04:154
+          setupSteps: ["reach_up"], // 04:150 — bare beat, not a content id
+          effectSteps: ["cue.alarm_ring", "cue.fire_bell_loop", "vfx.steam_burst"], // 04:156
+          reactSteps: ["bark.student_panic"], // 04:157
+          npcReactionIds: ["bark.student_panic"],
+          audioCueIds: ["cue.fire_alarm_pull", "cue.fire_bell_loop"], // 04:54
+          animationIds: ["roger.pull_handle"], // 04:158 spells these `roger.pull_handle` (D-813)
+          failureModes: ["not_in_range", "already_active"], // 04:159
+          notes: "04:145-159",
+        }),
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("pins the five stages in canon order (D-402, 04:71)", () => {
+    // Membership and order are both pinned by draft-07's tuple form of `items`, so a record that
+    // swaps setup and trigger fails at the gate rather than mid-flow in game-core.
+    expect(check(prankRecord({ flow: ["interact", "trigger", "setup", "effect", "react"] })).ok).toBe(false);
+    expect(check(prankRecord({ flow: ["interact", "setup", "trigger", "effect"] })).ok).toBe(false);
+    expect(
+      check(prankRecord({ flow: ["interact", "setup", "trigger", "effect", "react", "clean_up"] })).ok,
+    ).toBe(false);
+  });
+
+  it("keeps severity inside D-409's three tiers and refuses a fourth word for it", () => {
+    for (const tier of ["low", "medium", "high"]) {
+      expect(check(prankRecord({ tier })).ok).toBe(true);
+    }
+    // The heat ladder this could be confused with is numeric, not verbal: `core/heat.ts` carries
+    // HEAT_MAX_LEVEL 3 and `heatLevelFor` maps an accumulator value onto 0-3. A prank's `tier` is
+    // D-409's severity word, so the schema's job here is to stop a record from coining one.
+    expect(check(prankRecord({ tier: "extreme" })).ok).toBe(false);
+    expect(check(prankRecord({ tier: 3 })).ok).toBe(false);
+  });
+
+  it("treats a heat block as a pair when a record authors one", () => {
+    // 04:69 governs both halves. Omitting `heat` entirely stays legal — 04:87's Pull My Finger does,
+    // and game-core/src/pranks/definition.ts's HEAT_DELTA_BY_TIER supplies the number at load.
+    expect(check(prankRecord({ heat: { tier: "low", delta: 0.25 } })).ok).toBe(true);
+    expect(check(prankRecord({ heat: { delta: 0.25 } })).ok).toBe(false);
+    expect(check(prankRecord({ heat: { tier: "low" } })).ok).toBe(false);
+    // A zero delta is the pair present but the consequence denied, so `exclusiveMinimum` refuses it
+    // rather than letting a "heat event" that cannot raise heat through the ladder ship.
+    expect(check(prankRecord({ heat: { tier: "low", delta: 0 } })).ok).toBe(false);
+    expect(check(prankRecord({ heat: "low" })).ok).toBe(false);
+  });
+
+  it("refuses a zone scope that is not a zone id, and accepts the hallway wildcard", () => {
+    // 04:150 scopes Fire Alarm to "Hallways" and 04:56 spells it `hallway.*`, which is not a D-813
+    // id — CCR-1 in docs/packets/PRNK-001.md. The namespaced stem plus one trailing star is the
+    // shape game-core's ZONE_MATCHER_PATTERN matches, so that is all this pattern admits.
+    expect(check(prankRecord({ allowedZones: ["zone.hallway*"] })).ok).toBe(true);
+    expect(check(prankRecord({ allowedZones: ["zone.cafeteria"] })).ok).toBe(true);
+    expect(check(prankRecord({ allowedZones: ["hallway.*"] })).ok).toBe(false);
+    expect(check(prankRecord({ allowedZones: ["*"] })).ok).toBe(false);
+  });
+
+  it("demands content ids in the staged lists and bare tokens in the setup beats (04:72)", () => {
+    // The one asymmetry in the field list, and the one most likely to be "tidied" by a later edit:
+    // effectSteps/reactSteps are references, setupSteps are named beats 04:72 leaves unspecified.
+    expect(check(prankRecord({ reactSteps: ["bark.student_laugh"] })).ok).toBe(true);
+    expect(check(prankRecord({ reactSteps: ["student_laugh"] })).ok).toBe(false);
+    expect(check(prankRecord({ effectSteps: ["cue.cartoon_fart", "vfx.stink_cloud"] })).ok).toBe(true);
+    expect(check(prankRecord({ effectSteps: ["alarm ring"] })).ok).toBe(false);
+    expect(check(prankRecord({ setupSteps: ["extend_finger", "wiggle_finger"] })).ok).toBe(true);
+    expect(check(prankRecord({ setupSteps: ["cue.cartoon_fart"] })).ok).toBe(false);
+  });
+
+  it("refuses an unknown field, an off-grammar id, and a fourth points key", () => {
+    // `additionalProperties: false` is what turns "did someone mean to add a field?" into a gate
+    // failure rather than a field no loader ever reads. `points` is closed for the same reason: a
+    // multiplier is a scoring rule no document has authored, and a silent one is worse than none.
+    const multiplier = check(prankRecord({ points: { base: 25, bonus: ["unwatched"], multiplier: 2 } }));
+    expect(multiplier.ok).toBe(false);
+    expect(multiplier.details.some((detail) => detail.startsWith("points"))).toBe(true);
+    expect(check(prankRecord({ id: "pull_my_finger" })).ok).toBe(false);
+    expect(check(prankRecord({ id: "prank.PullMyFinger" })).ok).toBe(false);
+    expect(check(prankRecord({ triggersWhen: "crowd_present" })).ok).toBe(false);
+    expect(check(prankRecord({ cooldownSeconds: -1 })).ok).toBe(false);
   });
 });
 

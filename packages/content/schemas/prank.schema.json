@@ -1,0 +1,134 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/prank",
+  "title": "Prank record (D-401, D-402, D-409, D-813)",
+  "description": "One row of the content pack's `pranks` collection - 04_PRANKS_AND_STUNTS.md's \"Prank data schema v0.3\" (04:40-73), which is the field list PRNK-001's PrankDefinition (packages/game-core/src/pranks/executor.ts) mirrors, plus what the id-first loading order (D-813) and the cross-reference pass need. Shape, not balance: the field names are 04's verbatim and only the two records PRNK-001 ships (04:77-100 Pull My Finger, 04:145-159 Fire Alarm) are in the pack. The rules for agents (04:333-344) source every constraint below: tier is low|medium|high (D-409 - no numeric tiers, no letter grades), flow is the five stages 04:24 fixes in order, points must be defined, and effectSteps/reactSteps reference content IDs rather than inline code. Reference-shaped strings use the D-813 grammar in @rbr2/shared/src/ids.ts even where 04's example values predate it; those divergences are filed as CCR-1 in docs/packets/PRNK-001.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "displayName", "tier", "flow", "triggerVerb", "authorityIdentifiable", "points", "cooldownSeconds"],
+  "properties": {
+    "$comment": { "type": "string" },
+    "id": {
+      "type": "string",
+      "pattern": "^prank\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$",
+      "description": "04:67 - \"ids must be namespaced (prank.*)\" - rendered as the D-813 content-id grammar that packages/content/src/index.ts's idPattern enforces on the collection this record belongs to."
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Player-facing name (04:44). Not an id: it can be reworded without a content change."
+    },
+    "tier": {
+      "enum": ["low", "medium", "high"],
+      "description": "D-409: \"Prank severity uses a simple tier system (low/medium/high) for now. Numeric heat deltas can be layered later.\" The tier is also the severity the executor reads noise priority off (definition.ts's PRANK_NOISE_PRIORITY encodes D-306's ordering as three bands)."
+    },
+    "flow": {
+      "type": "array",
+      "minItems": 5,
+      "maxItems": 5,
+      "items": [
+        { "const": "interact" },
+        { "const": "setup" },
+        { "const": "trigger" },
+        { "const": "effect" },
+        { "const": "react" }
+      ],
+      "uniqueItems": true,
+      "description": "D-402's five stages, in order (04:24; 04:71: \"flow is fixed for v0.1; do not add new stages without a decision record\"). Draft-07's tuple form of `items` pins membership and order; @rbr2/shared's PrankStage is the same union. A record that reorders stages fails here rather than mid-flow."
+    },
+    "triggerVerb": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "04:48 - the verb the interaction must carry (\"pull\" on the fire alarm, \"offer_finger\" on Pull My Finger). The executor refuses a start whose request names another verb (`wrong_verb`); a request with no verb is not refused."
+    },
+    "requiredProps": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^prop\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+      "uniqueItems": true,
+      "description": "04:47. Empty for a body prank (Pull My Finger needs nothing but a target); `prop.fire_alarm.basic` for the fire alarm. A non-empty list is the executor's `not_in_range` gate: no prop, no prank."
+    },
+    "allowedZones": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^zone\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*(\\*)?$" },
+      "uniqueItems": true,
+      "description": "04:50. Either an exact zone id or that id plus one trailing `*`: \"zone.hallway*\" covers every hallway, which is 04:150's \"Hallways\" spelled in the `zone.*` namespace (04:56's own example drops the namespace and says `hallway.*` - CCR-1). Empty or absent is 04:83's \"Anywhere\". The stem is `definitions/zoneId` verbatim plus the optional star, so a matcher can only ever name a shape a real zone id has - the same grammar `ZONE_MATCHER_PATTERN` in game-core/src/pranks/definition.ts enforces at load. Patterns are not ids, so the cross-reference pass leaves them alone (see CONTENT_ID_PATTERN in tools/content-validate/src/validate.ts)."
+    },
+    "authorityIdentifiable": {
+      "type": "boolean",
+      "description": "04:73: \"authorityIdentifiable must be set - default false for pranks like farts/alarms\". Required here so the default is a decision and not an absent key: true for Pull My Finger (04:85 \"Yes if watched\"), false for the fire alarm (04:151 \"No (unless seen pulling)\")."
+    },
+    "heat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tier", "delta"],
+      "properties": {
+        "tier": { "enum": ["low", "medium", "high"] },
+        "delta": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "description": "04:69: \"heat.tier must map to tier system; numeric delta may be authored in data\" - hence the object is optional. `delta` is in D-302 accumulator units (heat 0-3, one level every HEAT_INTERVAL_SECONDS). Only one number is canon: 04:52 authors the fire alarm at 2. Omitting `heat` is not ungoverned - parsePrankDefinition resolves it from HEAT_DELTA_BY_TIER - which is why Pull My Finger (04:87 \"Heat: Low tier event\", no number) authors none."
+    },
+    "points": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base"],
+      "properties": {
+        "base": { "type": "number", "minimum": 0 },
+        "bonus": { "type": "array", "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" }, "uniqueItems": true }
+      },
+      "description": "04:70: \"points must be defined (base + bonuses)\" - required. Bonus entries are named conditions (\"escape_unidentified\", \"unwatched\"); the executor pays `base` and applies nothing from `bonus` yet, because those conditions need the identification system."
+    },
+
+    "cooldownSeconds": {
+      "type": "number",
+      "minimum": 0,
+      "description": "04:61 and the per-definition rows: 30 seconds on the fire alarm (04:154, \"per prop\"), 0 on Pull My Finger (04:89: \"Cooldown: none by default; per-target cooldown TODO\" - a per-target cooldown needs the per-NPC state D-803 defers). The executor keys the cooldown by prank id plus prop id and starts it after the Trigger stage, so it throttles repeat pulls rather than the flow in progress."
+    },
+    "setupSteps": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+      "uniqueItems": true,
+      "description": "04:46's setup beats as bare tokens (\"reach_up\"). 04:72 requires content-id references of the staged effect and react lists only - see effectSteps."
+    },
+    "effectSteps": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(cue|vfx|prank|prop|zone|item|flag)\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+      "uniqueItems": true,
+      "description": "04:46 and 04:72: \"effectSteps and reactSteps must reference content IDs, not inline code\". The pattern is the set of D-813 prefixes a staged effect can name (shared/src/ids.ts); 04:58's example values (`alarm.ring`, `vfx.steam_burst`, `audio.fire_bell_loop`) are this era's spelling of `cue.alarm_ring` / `vfx.steam_burst` / `cue.fire_bell_loop`. None of those records exist yet - the cross-reference pass warns on each, and docs/packets/PRNK-001.md names the packets that owe them."
+    },
+    "reactSteps": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^(bark|cutscene|char|cue|vfx|flag)\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+      "uniqueItems": true,
+      "description": "The React stage's references (04:63). Authority investigation is deliberately not listed here: it is the AUTH packet's noise reaction, driven by `prank.effect.noisePriority`, not something a prank record schedules."
+    },
+    "npcReactionIds": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^bark\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+      "uniqueItems": true,
+      "description": "04:64. The one reference list the executor acts on today: for a targeted prank it emits one `prank.reacted` per entry. 04:64's `barks.student.panic` is `bark.student_panic` here, because `bark.` is shared's prefix (ids.ts:49)."
+    },
+    "audioCueIds": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^cue\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+      "uniqueItems": true,
+      "description": "04:65. Not consumed by the executor, which owns no audio; the presentation layer reads them off the registered definition."
+    },
+    "animationIds": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_.]*$" },
+      "uniqueItems": true,
+      "description": "04:66. Animation clip ids are asset references, not content records - shared/src/ids.ts has no animation prefix - so 04:62's spelling (`roger.pull_handle`) is kept verbatim and the cross-reference pass leaves them alone."
+    },
+    "failureModes": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+      "uniqueItems": true,
+      "description": "04:60's vocabulary: not_in_range, wrong_verb, cooldown, target_walks_away, already_active, interrupted. Author-facing labels; the executor refuses by its own gates (the first five of these plus zone_not_allowed) rather than by this list."
+    },
+    "notes": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Canon citations for this record and any reference in it that another packet still owes."
+    }
+  }
+}

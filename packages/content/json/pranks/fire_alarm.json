@@ -1,0 +1,26 @@
+{
+  "$comment": "The second PRNK-001 record (08:436): 04:145-159's Fire Alarm, whose field values are also 04's worked example of the data schema (04:44-66). tier high + heat delta 2 are 04:148 and 04:152, plus the delta 04:52's example authors - the only numeric heat delta in canon. cooldownSeconds 30 is 04:154 (\"per prop\"), which is how the executor keys it: prank id plus prop id. allowedZones is 04:150's \"Hallways\" spelled as one trailing-wildcard pattern in the zone.* namespace; 04:50's own example drops the namespace (`hallway.*`), and CCR-1 in docs/packets/PRNK-001.md files that spelling difference, since every id in this pack is namespaced (D-813). prop.fire_alarm.basic is already declared in ../json/props/hallway_north_1.json, whose hooks.on_interact points back at prank.fire_alarm (hooks are not cross-reference-checked - see that file's comment). cue./vfx./bark. ids here have no records yet; the cross-reference pass warns on each and docs/packets/PRNK-001.md names the packets that owe them. \"School-wide event\" (04:152) and \"possible emergency-response NPCs\" (04:159) are not modeled in v0.1 - the alarm's reach today is the noise priority the authority state machine hears.",
+  "pranks": [
+    {
+      "id": "prank.fire_alarm",
+      "displayName": "Fire Alarm",
+      "tier": "high",
+      "flow": ["interact", "setup", "trigger", "effect", "react"],
+      "triggerVerb": "pull",
+      "requiredProps": ["prop.fire_alarm.basic"],
+      "allowedZones": ["zone.hallway*"],
+      "authorityIdentifiable": false,
+      "heat": { "tier": "high", "delta": 2 },
+      "points": { "base": 150, "bonus": ["escape_unidentified"] },
+      "cooldownSeconds": 30,
+      "setupSteps": ["reach_up"],
+      "effectSteps": ["cue.alarm_ring", "cue.fire_bell_loop", "vfx.steam_burst"],
+      "reactSteps": ["bark.student_panic"],
+      "npcReactionIds": ["bark.student_panic"],
+      "audioCueIds": ["cue.fire_alarm_pull", "cue.fire_bell_loop"],
+      "animationIds": ["roger.pull_handle"],
+      "failureModes": ["not_in_range", "already_active"],
+      "notes": "04:145-159. \"All authorities investigate\" is not authored here: it is the authority state machine reacting to this prank's noise priority (D-306, D-409), so a prank record cannot schedule an investigation. \"No direct ID of Roger\" is why authorityIdentifiable is false (04:73 defaults alarms to false). points.bonus escape_unidentified is named but unpaid - the bonus needs an identification system that does not exist yet."
+    }
+  ]
+}

@@ -5,32 +5,37 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CHAR-001` — Roger placeholder model data: the first character record, its schema, and
-the one-player rule. Worked on `task/CHAR-001-roger-placeholder-model` as a single packet.
-`packages/content/json` gained its first character: `characters/roger.json` — one record, `char.roger`,
-debug label `ROGER`, orangutan, grade 10, `playerCharacter: true`, `modelStage: "placeholder"`, a
-0.35 m × 0.6 half-height capsule at 1.8 kg (mirroring `PLAYER_CAPSULE` and boot's `CharacterDesc`, so no
-fourth copy of those numbers), nine movements, five interaction verbs, two outfits, and 33 name-keyed
-animation clips standing in for 02:82-91's ten need-lines. `packages/content/schemas` gained its fifth
-schema, `char.schema.json` (19 fields, 11 required, enums only where canon closes a set), and
-`packages/content/src/index.ts` flipped the `character` kind's `schema: null` to that filename — the file is
-named for the `char.` **prefix**, not the kind, because `schemas.ts` / `validate.ts` match coverage by
-prefix; a `character.schema.json` would never match. `tools/content-validate` gained one pack rule (at most
-one record may set `playerCharacter: true`, 02 D-201 — the second claim names the first), and the character
-kind joined the shipped-file, debug-label (30 labels) and schema-coverage (five schemas, four covered kinds)
-assertions. `pnpm content:validate` exits 0 over 7 files with 0 errors and the same single allowed warning
-CONTENT-002 left (`item.bottle_rocket`); the `no content schema registered for prefix "char."` warning can no
-longer fire. 584 unit and 24 integration tests green, lint and every typecheck project clean, `pnpm build`
-unchanged from the CORE-002 / CONTENT-001 / CONTENT-002 chunks (`apps/web` reads no content). **Three
-Content / Map-owned paths were borrowed under 08:82 and need sign-off:** the new schema file, the registry
-row's `schema` field, and `packages/content/src/index.test.ts`'s coverage invariants. Not done: nothing loads
-the record — XWR-1 asks Architecture/Ground to read `char.roger.stance` instead of `PLAYER_CAPSULE`, XWR-2
-asks Renderer for the `modelStage`-driven placeholder and the 06:195 silhouette test, XWR-3 reports that the
-engine's driven body is `player.roger` while the content id is `char.roger` (reported, not renamed).
-CCR-1…CCR-3 ask the context docs for the schema-naming-by-prefix rule, the two roster columns the record
-needs, and a doc home for the clip names. Packet file: [`docs/packets/CHAR-001.md`](docs/packets/CHAR-001.md).
+**Current packet:** `PRNK-001` — the five-stage prank executor and the two prank records 04 names for it.
+Worked on `task/PRNK-001-prank-executor` as a single packet, based on `main` at `0aa29d8`.
+`packages/game-core/src/pranks/` gained both halves of the machine: `definition.ts` — the loader's gate for
+04:41-72's field list, sixteen guards deep, unknown keys rejected by name, `heat` required as a pair,
+`flow` pinned to 04:71's five canon stages, bare-token and content-id step shapes told apart, zone
+matchers evaluated rather than guessed — and `executor.ts`, a `FixedLoopSystem` that walks one run at a
+time through D-402's five stages, refuses at `start()` with `already_active` / `wrong_verb` /
+`not_in_range` / `cooldown` / `zone_not_allowed`, starts 04:154's cooldown at the trigger stage keyed per
+(prank, prop), and pays heat and points exactly once, at `react`, through injected ports so neither system
+is imported here (07:187). `packages/content/json/pranks/` gained `pull_my_finger.json` and
+`fire_alarm.json`, `packages/content/schemas` its sixth schema `prank.schema.json`, the `prank` kind its
+first covered registry row, and `packages/game-core/src/index.ts` its first `./pranks/*` exports. The
+cross-reference pass in `tools/content-validate` grew the `prank.` prefix and `pack.test.ts` grew the
+13-warning debt ledger that names every pending id (Notes 4). 648 unit and 24 integration tests green,
+lint, `tsconfig.tests.json` and every typecheck project clean, `pnpm content:validate` exits 0 over 9 files
+/ 213 records / 0 errors / exactly the 13 ledgered warnings, `pnpm build` unchanged from the CORE-002 /
+CONTENT-001 / CONTENT-002 / CHAR-001 chunks (`apps/web` still does not import the executor). **The first CI
+run on this branch was red, at typecheck, and that red was hiding a test file CI had never collected** —
+eight errors, seven of them a single `const` arrow TypeScript would not read as a `never` return so none of
+the guard sites narrowed, the eighth a zone hook typed `string` where the gate wants shared's `ZoneId`; the
+suite then failed five of its own 27 cases on fixture mistakes, never on executor behaviour. Notes 12-13
+carry the write-up, the lesson, and the record of this packet's own prose naming API that never shipped. Not done: nothing triggers a prank in the running game — XWR-2 hands
+that host to whoever wires the interaction path, and v0.1 exposes no `abort()` / `reset()`, so a run that
+starts always walks to `react` and pays; XWR-3 needs the active-zone feed (WRLD-001); XWR-1 leaves
+`points.base` provisional until the score system exists. The eight `cue.` / `vfx.` / `bark.` ids the two
+records name have no records yet (Notes 4, and the 06 packets that owe them), and `points.bonus`
+`escape_unidentified` is named and unpaid. CCR-1…CCR-3 ask the context docs for 04's own id spellings, a
+per-character reaction shape, and a ruling on stage durations. Packet file:
+[`docs/packets/PRNK-001.md`](docs/packets/PRNK-001.md).
 
-**Previous packets:** `CONTENT-002` — merged in PR #11 (`1e43a5c`); `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
+**Previous packets:** `CHAR-001` — merged in PR #12 (`0aa29d8`); `CONTENT-002` — merged in PR #11 (`1e43a5c`); `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
 (`7676f2a`); `CORE-001` — CORE-001b merged in PR #6 (`4319ce2`), CORE-001a merged in PR #5
 (`6ce13b1`); `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR #3
 (`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
@@ -67,7 +72,7 @@ made by the human, not by the agent executing a packet.
 | 7 | CONTENT-001 | Content schemas + validator CLI + north entrance zone data + debug labels | ARCH-002 | QUEUED |
 | 8 | CONTENT-002 | Hallway zone blockout data: lockers, fire alarm, bottle rocket locker, mop bucket, PA speaker | CONTENT-001 | QUEUED |
 | 9 | CHAR-001 | Roger placeholder model data + movement animation stubs | CONTENT-001, CORE-001 | QUEUED |
-| 10 | PRNK-001 | Five-stage prank executor + prank.pull_my_finger + prank.fire_alarm stubs | CORE-001 | QUEUED |
+| 10 | PRNK-001 | Five-stage prank executor + prank.pull_my_finger + prank.fire_alarm stubs | CORE-001 | IN PROGRESS (`task/PRNK-001-five-stage-prank-executor`) |
 | 11 | UI-001 | Notebook/graffiti HUD shell: heat, score, prompt, pause, skip stub | ARCH-002 | QUEUED |
 | 12 | CUT-001 | Custom lightweight cutscene manager + cutscene.class_bored stub | CORE-001 | QUEUED |
 | 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | QUEUED |
@@ -110,6 +115,7 @@ made by the human, not by the agent executing a packet.
 | CONTENT-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CONTENT-002 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CHAR-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
+| PRNK-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -166,6 +172,26 @@ still `item.bottle_rocket`, and the pack no longer carries the `char.` prefix's
 "no content schema registered" warning, which is what the borrowed schema file buys. Three Content / Map
 paths are borrowed and listed for sign-off in the packet's XWR preamble. The assets gate keeps its loud
 skip. `docker:build` and `e2e` were not run locally and stay skip-gated (DEPLOY-001 / SMOKE-001).
+
+The PRNK-001 row was measured on `task/PRNK-001-prank-executor`: 648 unit tests (32 files —
+`packages/game-core/src/pranks/` contributes 56 across two new suites, `tools/content-validate` now 94
+across three), 24 integration tests (4 files, unchanged), `eslint .` clean, every typecheck project and
+`tsconfig.tests.json` clean, and `pnpm build` emitting the same `rapier-*.js` (4,336.73 kB) and app chunk
+(797.75 kB) as CORE-002, CONTENT-001, CONTENT-002 and CHAR-001 — `apps/web` still does not import the
+executor. The content column is a fourth real pass: `pnpm content:validate` exits 0 over **9 files**, 213
+records, 0 errors and **13 warnings** — the count left 1 because this packet authored references to eight
+`cue.` / `vfx.` / `bark.` ids no manifest defines, and `pack.test.ts` now carries those 13 as a named debt
+ledger rather than a tolerance (Notes 4). **This branch's first CI run was red at typecheck, and the red
+had been hiding a suite that had never run.** Eight errors: seven were one `const` arrow TypeScript would
+not accept as a `never` return, so no `fail()` guard narrowed anything, and the eighth a zone hook typed
+`string` where the gate wants `@rbr2/shared`'s `ZoneId`. Once `executor.test.ts` collected, five of its 27
+cases failed on their own fixtures — `createFixedLoop`'s 250 ms frame clamp turned `pump(1000)` into zero
+ticks, one case fed the parser a three-stage flow the parser exists to reject, one inherited the single
+active-run slot from an earlier case, and two assumed pack content that does not exist (a second fire
+alarm, a cooldown on the prank 04:87 gives none). No executor behaviour was wrong. Notes 12-13 carry the
+write-up, including the packet's own prose naming API that never shipped. The assets gate keeps its loud
+skip (ART-001); `docker:build` and `e2e` were not run locally and stay skip-gated (DEPLOY-001 /
+SMOKE-001).
 
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);
