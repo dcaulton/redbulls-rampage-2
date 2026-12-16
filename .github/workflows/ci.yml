@@ -54,7 +54,7 @@ jobs:
       - name: Integration tests
         run: pnpm test:integration
 
-      - name: Content validation (skips loudly until CONTENT-001)
+      - name: Content validation (the shipped pack must validate)
         run: pnpm content:validate
 
       - name: Asset manifest validation (skips loudly until ART-001)
@@ -66,8 +66,33 @@ jobs:
       - name: Container build (skips loudly until DEPLOY-001 lands deploy/)
         run: pnpm docker:build
 
-      - name: Browser smoke (skips loudly until SMOKE-001)
+      # playwright.config.ts names the runner's Google Chrome (`channel: "chrome"`) so the smoke gate
+      # downloads no browser. ubuntu-latest has carried google-chrome in its image for years; if that
+      # ever stops being true this step moves the gate onto Playwright's own Chromium instead of
+      # letting a real check die on a missing binary. Empty RBR2_E2E_CHANNEL is the documented switch.
+      - name: Browser for the smoke gate
+        run: |
+          if command -v google-chrome >/dev/null 2>&1; then
+            echo "Using the runner's Chrome: $(google-chrome --version)"
+          else
+            echo "No Google Chrome on this runner — installing Playwright Chromium instead."
+            pnpm exec playwright install --with-deps chromium
+            echo "RBR2_E2E_CHANNEL=" >> "$GITHUB_ENV"
+          fi
+
+      - name: Browser smoke (Playwright, WebGL2 on the runner's Chrome)
         run: pnpm test:e2e
+
+      - name: Upload browser smoke artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            artifacts/playwright-report
+            artifacts/playwright
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Summarise skipped gates
         if: always()

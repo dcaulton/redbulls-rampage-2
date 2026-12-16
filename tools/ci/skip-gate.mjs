@@ -16,20 +16,13 @@ import process from "node:process";
 
 // Gates that have no implementation yet, and the packet that owns them.
 // Keyed by the gate name passed on the command line.
+// SMOKE-001 retired the `e2e` and `test:e2e` entries that used to head this map: `pnpm test:e2e`
+// now runs `playwright test` for real (`playwright.config.ts`, `e2e/smoke.spec.ts`), and routing a
+// gate that runs back through here is exactly the lie this file exists to prevent — a skip record
+// reads as "did not run". What the browser still cannot drive (walking Roger, pulling a prank: no
+// input adapter, no prank executor in boot's loop) is a *coverage gap*, recorded in
+// docs/packets/SMOKE-001.md and annotated on the Playwright run, not a skipped gate.
 const SKIP_REASONS = {
-  e2e: {
-    reason:
-      "Playwright is not installed in this workspace yet and apps/web has no gameplay to drive; " +
-      "ARCH-001 ships the boot shell only.",
-    owner: "SMOKE-001 (browser smoke) + CORE-002 (drivable game loop)",
-    followUp: "tools/ci/README.md#e2e",
-  },
-  "test:e2e": {
-    reason:
-      "Alias of the e2e gate — Playwright is not installed in this workspace yet.",
-    owner: "SMOKE-001 (browser smoke) + CORE-002 (drivable game loop)",
-    followUp: "tools/ci/README.md#e2e",
-  },
   perf: {
     reason:
       "No frame-time budget harness yet; measuring the empty driver loop would be meaningless.",

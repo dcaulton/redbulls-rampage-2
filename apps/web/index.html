@@ -3,6 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <!--
+      Deliberately empty, and deliberately inline. A page with no `rel="icon"` makes Chrome request
+      /favicon.ico on every navigation, and `vite preview` answers that with a 404 — which SMOKE-001's
+      console-error assertion then reports as a boot failure (e2e/smoke.spec.ts keeps that assertion
+      strict on purpose). A data: URL satisfies the lookup without a request and without a file, so
+      the gate owes nothing to an icon that does not exist yet. Replace the href when ART-001 ships
+      branding (tools/ci/README.md#assets); do not delete the line, or the browser's own 404 comes
+      back and reads as a broken boot.
+    -->
+    <link rel="icon" href="data:," />
     <title>Redbulls Rampage 2 — internal build</title>
     <!--
       Internal codename only. "Redbulls Rampage 2" must never appear in a public
