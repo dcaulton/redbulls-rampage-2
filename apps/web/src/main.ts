@@ -1,3 +1,4 @@
+import { SHIPPED_CUTSCENES } from "@rbr2/content";
 import { createDomSurface } from "@rbr2/ui";
 import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
@@ -125,6 +126,10 @@ async function main(): Promise<void> {
       // tests run in `node` (UI-001 Note 5). The HUD's per-frame expiry runs inside boot's frame
       // pump (`boot.ts`, `onFrame`), so the shell only supplies the host.
       hudSurface: createDomSurface(dom.uiRoot),
+      // CUT-001: the shipped cutscene records — 07 "Boot sequence" step 1 ("Load content") as far as
+      // the shell goes. `boot()` hands them to the cutscene runtime's parser, which reports and drops
+      // anything it cannot read rather than letting one bad timeline stop the sim from coming up.
+      cutsceneDefinitions: SHIPPED_CUTSCENES,
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
       rendererNoticeRoot: dom.rendererNotice,

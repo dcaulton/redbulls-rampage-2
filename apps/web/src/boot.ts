@@ -2,6 +2,7 @@ import type {
   BootDependencies,
   BootReport,
   CharacterDesc,
+  CutsceneDefinition,
   EntityId,
   IPhysics,
   IRenderer,
@@ -14,6 +15,12 @@ import type {
   Vector3,
 } from "@rbr2/shared";
 import { DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
+import {
+  createCutsceneManager,
+  createSimulationGate,
+  parseCutsceneTimeline,
+  type CutsceneManager,
+} from "@rbr2/cutscene";
 import {
   GameEventBus,
   createFixedLoop,
@@ -74,6 +81,13 @@ export interface GameHandle {
    * (UI-001 Verification 1).
    */
   readonly hud: HudHandle | null;
+  /**
+   * CUT-001: the cutscene runtime. `request(id)` plays one (07:238 'requested via trigger'),
+   * `skip()` ends it early, and `simulationPaused` says whether the sim is frozen right now. The
+   * classroom trigger that calls `request` is still owed here; the runtime, the pause and the
+   * skip are what this ships.
+   */
+  readonly cutscene: CutsceneManager;
   readonly report: BootReport;
   /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
   readonly loop: FixedLoop | null;
@@ -183,6 +197,12 @@ export interface BootOptions extends BootDependencies {
    * (a headless harness, a future screenshot rig) gets.
    */
   readonly hudSurface?: HudSurface;
+  /**
+   * CUT-001: the raw cutscene records to install (07 'Cutscenes'). Records rather than a loader:
+   * `main.ts` supplies the shipped content pack and a test can hand boot a small one. Records the
+   * parser rejects are reported and dropped — a bad cutscene must not stop the sim from booting.
+   */
+  readonly cutsceneDefinitions?: readonly Record<string, unknown>[];
 }
 
 /**
@@ -254,11 +274,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // loop. It mounts before the renderer so the overlay exists even where a later stage hard-stops
   // (07:399's physics failure).
   //
-  // Two of its ports are deliberately left unconnected, and both are known seams rather than
-  // oversights. `onPauseChange` would need a pause on `FixedLoop`, which game-core does not expose
-  // yet — the HUD owns the panel (06:132) and the simulation freeze stays XWR-1's. `onSkipRequest`
-  // needs the cutscene manager CUT-001 owns (XWR-2); until something emits `cutscene.started` the
-  // skip panel never opens.
+  // One of its ports is deliberately left unconnected: `onPauseChange` would need a pause on
+  // `FixedLoop`, which game-core does not expose yet — the HUD owns the panel (06:132) and the
+  // simulation freeze stays XWR-1's. Its skip port is connected just below: the HUD opens the skip
+  // panel on `cutscene.started` and hands the click to the cutscene runtime, which is the only
+  // thing that can end a timeline (CUT-001).
   const hud =
     deps.hudSurface === undefined
       ? null
@@ -266,6 +286,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           surface: deps.hudSurface,
           bus,
           warn: (message) => messages.push(message),
+          // CUT-001: the HUD's skip button ends the cutscene that opened the panel — the runtime
+          // decides whether anything is playing; the HUD never learns what a timeline is.
+          onSkipRequest: (): void => cutscene.skip(),
         });
   record(
     "ui-initialised",
@@ -490,6 +513,42 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     },
   };
 
+  // CUT-001: the cutscene runtime, built from whatever records the parser accepted — `main.ts`
+  // hands it the shipped content pack through `deps` (07 'Cutscenes'). The manager subscribes to
+  // the bus on construction, so a `cutscene.requested` from any source (a trigger, the debug
+  // console, a test) arrives exactly once, and the manager's own emissions cannot re-enter.
+  //
+  // Records go through the parser one at a time, because `parseCutsceneTimeline` is all-or-nothing
+  // and one bad timeline in the pack must not cost the player the run they are booting into. A
+  // rejection is named on the debug overlay, which is where every other boot degradation lands.
+  const cutsceneDefinitions: CutsceneDefinition[] = [];
+  for (const record of deps.cutsceneDefinitions ?? []) {
+    try {
+      cutsceneDefinitions.push(...parseCutsceneTimeline(record));
+    } catch (cause) {
+      messages.push(`cutscene: dropped an unparseable record — ${String(cause)}`);
+    }
+  }
+  const cutscene: CutsceneManager = createCutsceneManager({
+    bus,
+    definitions: cutsceneDefinitions,
+    warn: (message) => messages.push(`cutscene: ${message}`),
+  });
+
+  // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
+  // that freeze lands, and it lands by not ticking the systems the loop owns: no gameplay system
+  // reads `simulationPaused`, and the cutscene package never learns what Rapier is (07 'Package
+  // boundaries'). Render, the HUD, the overlay and the loop itself stay live — only the simulation
+  // entries are wrapped, so `onFrame` still fires every animation frame.
+  const simulationGate = createSimulationGate(() => !cutscene.simulationPaused);
+  // `TickedSystem` is game-core's `FixedLoopSystem` re-described by the cutscene package (it may
+  // not import game-core — see pause-gate.ts); the two are structurally identical, so these wrappers
+  // still satisfy `createFixedLoop`'s `systems` array and keep their `name` for `onSystemError`.
+  const gatedSystems = [
+    simulationGate.gate(physicsSystem),
+    simulationGate.gate(heat),
+  ];
+
   let loop: FixedLoop | null = null;
 
   /**
@@ -540,6 +599,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     heat,
     save,
     hud,
+    cutscene,
     report: {
       reached,
       backend: capability.backend,
@@ -568,7 +628,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         now: overrides.now,
         requestFrame: overrides.requestFrame,
         cancelFrame: overrides.cancelFrame,
-        systems: [physicsSystem, heat],
+        systems: gatedSystems,
         onFrame: (info: FixedFrameInfo): void => {
           // One render per animation frame, interpolated against the last tick (D-708).
           // `update` and `render` both take the frame: the old boot called `update` once
@@ -597,6 +657,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // system could expire them from (UI-001 Note 7). It sits outside the `recovering` guard:
           // the HUD is DOM, so a lost GPU device is no reason for it to go stale.
           hud?.frame();
+          // CUT-001: the timeline steps from the frame callback rather than a tick — a cutscene is what
+          // freezes sim time, so a tick-driven timeline could never advance while it plays. Outside the
+          // `recovering` guard: advancing a timeline is not a GPU call (see the gate above).
+          cutscene.advance(info.frameMs);
         },
       });
       loop = active;
@@ -615,6 +679,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       loop = null;
       // The HUD before the renderer: it holds bus subscriptions, and tearing it down while events
       // could still arrive would leave listeners on a dead overlay (UI-001).
+      // The cutscene before the HUD: the manager holds a bus subscription and can be holding the
+      // simulation gate shut, and either left behind outlives this handle as a hidden pause.
+      cutscene.dispose();
       hud?.dispose();
       renderer.dispose();
       // Frees the Rapier world's WASM handles; a booted game left alive across a

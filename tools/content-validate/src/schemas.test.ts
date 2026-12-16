@@ -47,6 +47,7 @@ describe("loadContentSchemas — shipped schemas", () => {
     expect(shipped.loaded).toBe(true);
     expect(shipped.files).toEqual([
       "char.schema.json",
+      "cutscene.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
       "prank.schema.json",
@@ -59,6 +60,7 @@ describe("loadContentSchemas — shipped schemas", () => {
   it("registers one validator per kind, named by the file stem", () => {
     expect([...shipped.byKind.keys()].sort()).toEqual([
       "char",
+      "cutscene",
       "flag",
       "manifest",
       "prank",
@@ -82,6 +84,13 @@ describe("loadContentSchemas — shipped schemas", () => {
     // ordinary case, asserted so `char` stays the only kind whose file stem differs from its name.
     expect(schemaForContentId(shipped, "prank.fire_alarm")?.kind).toBe("prank");
     expect(schemaForContentId(shipped, "prank.fire_alarm")?.validate).toBe(shipped.byKind.get("prank"));
+    // CUT-001: the cutscene kind's file is named for its prefix too, and this is the row that turns
+    // `cutscene.class_bored` from unchecked data into shape-checked data (@rbr2/content's registry
+    // points the kind at cutscene.schema.json rather than null).
+    expect(schemaForContentId(shipped, "cutscene.class_bored")?.kind).toBe("cutscene");
+    expect(schemaForContentId(shipped, "cutscene.class_bored")?.validate).toBe(
+      shipped.byKind.get("cutscene"),
+    );
   });
 
   it("returns null for an id outside the content grammar and for an unregistered kind", () => {

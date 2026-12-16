@@ -590,6 +590,7 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
       "characters/roger.json",
+      "cutscenes/class_bored.json",
       "manifest.json",
       "pranks/fire_alarm.json",
       "pranks/pull_my_finger.json",
@@ -654,6 +655,7 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
   it("shape-checks every record kind the pack ships", () => {
     expect(report.schemaFiles).toEqual([
       "char.schema.json",
+      "cutscene.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
       "prank.schema.json",
@@ -661,9 +663,17 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       "zone.schema.json",
     ]);
     // `char.` is covered as of CHAR-001: the schema is named for the prefix, which is what the CLI
-    // matches, not for the `character` kind stem.
+    // matches, not for the `character` kind stem. `cutscene.` joins that list in CUT-001, whose
+    // cutscene.schema.json mirrors packages/cutscene/src/timeline.ts.
     expect(report.uncoveredPrefixes).toEqual([]);
-    expect(report.kindCounts).toEqual({ "char.": 1, "flag.": 1, "prank.": 2, "prop.": 26, "zone.": 2 });
+    expect(report.kindCounts).toEqual({
+      "char.": 1,
+      "cutscene.": 1,
+      "flag.": 1,
+      "prank.": 2,
+      "prop.": 26,
+      "zone.": 2,
+    });
   });
 
   it("ships the two prank records 08:436 names, scoped to zones that exist", () => {
@@ -864,9 +874,18 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // The directory half of @rbr2/content's layout contract. The declared table itself is asserted
     // in packages/content/src/index.test.ts; the CLI may not import @rbr2/content (Notes 1: the
     // eslint boundary admits only @rbr2/shared), so the shipped shape is pinned here as literals.
-    // CONTENT_DIRS declares these five plus the five kinds whose data no packet has authored yet.
+    // CONTENT_DIRS declares these six plus the three kinds whose data no packet has authored yet
+    // (stunts, challenges, barks). `cutscenes/` is CUT-001's: json/cutscenes/class_bored.json is the
+    // pack's first timeline, shape-checked by cutscene.schema.json.
     const dirs = new Set(report.files.map((file) => dirname(file)).filter((dir) => dir !== "."));
-    expect([...dirs].sort()).toEqual(["characters", "pranks", "props", "world_flags", "zones"]);
+    expect([...dirs].sort()).toEqual([
+      "characters",
+      "cutscenes",
+      "pranks",
+      "props",
+      "world_flags",
+      "zones",
+    ]);
   });
 
   it("owns every declared zone in exactly one pack", () => {

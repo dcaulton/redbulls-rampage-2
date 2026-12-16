@@ -660,7 +660,10 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    expect(bootRig.panel()).toContain("listeners 0");
+    // One bus listener by the time the loop is running: the cutscene manager subscribes to
+    // `cutscene.requested` on construction (07:156's inbound event, CUT-001), and nothing else at boot
+    // subscribes to the bus.
+    expect(bootRig.panel()).toContain("listeners 1");
     bootRig.stop();
     bootRig.handle.dispose();
   });
@@ -1318,9 +1321,13 @@ describe("HUD mount (UI-001)", () => {
     expect(hudWidget(handle, "skip").classes.has(HUD_HIDDEN_CLASS)).toBe(false);
 
     hudWidget(handle, "skip-button").click();
-    // XWR-2: boot wires no `onSkipRequest`, because `packages/cutscene` is an empty placeholder and
-    // CUT-001 owns D-316's mid-cutscene rule. The HUD must not fake a skip by clearing state nobody
-    // answered for it.
+    // CUT-001 wired this click through the composition root (`onSkipRequest → cutscene.skip()`), so it
+    // does reach the runtime — and the runtime answers it with nothing: this rig never installed or
+    // requested `cutscene.monday_morning`, it only put the beat on the bus, so there is no cutscene to
+    // skip and no `cutscene.skipped` to publish. The HUD still must not decide its own request worked
+    // (XWR-2 / Note 2) — the cutscene it was told about is the cutscene it keeps showing until the bus
+    // says otherwise. The click's other half, where the manager really is playing, is
+    // `test/cutscene-pauses-and-skips.test.ts`.
     expect(handle.hud?.snapshot().cutscene?.cutsceneId).toBe("cutscene.monday_morning");
 
     handle.bus.emit("cutscene.finished", { cutsceneId: "cutscene.monday_morning" });

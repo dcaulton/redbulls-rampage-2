@@ -192,6 +192,12 @@ importers:
       '@eslint/js':
         specifier: ^9.39.5
         version: 9.39.5
+      '@rbr2/content':
+        specifier: workspace:*
+        version: link:packages/content
+      '@rbr2/cutscene':
+        specifier: workspace:*
+        version: link:packages/cutscene
       '@rbr2/game-core':
         specifier: workspace:*
         version: link:packages/game-core
@@ -237,6 +243,12 @@ importers:
 
   apps/web:
     dependencies:
+      '@rbr2/content':
+        specifier: workspace:*
+        version: link:../../packages/content
+      '@rbr2/cutscene':
+        specifier: workspace:*
+        version: link:../../packages/cutscene
       '@rbr2/game-core':
         specifier: workspace:*
         version: link:../../packages/game-core

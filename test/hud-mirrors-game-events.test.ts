@@ -133,7 +133,7 @@ class HudNodeDouble implements HudNode {
   clickHandlers(): number {
     return this.handlers.length;
   }
-  /** True while the skin's hide-with-class is on the node (`HUD_HIDDEN_CLASS`). */
+  /** True while the skin's hide-with-class is off the node (`HUD_HIDDEN_CLASS`). */
   shown(): boolean {
     return !this.classes.has(HUD_HIDDEN_CLASS);
   }
@@ -410,9 +410,12 @@ describe("HUD mirrors the game bus (UI-001)", () => {
     expect(hudWidget(handle, "skip-button").clickHandlers()).toBe(1);
 
     hudWidget(handle, "skip-button").click();
-    // boot wires no `onSkipRequest`, because `packages/cutscene` is still a placeholder and CUT-001
-    // owns D-316's mid-cutscene rule. The HUD must not decide its own request worked — the cutscene
-    // it was told about is the cutscene it keeps showing.
+    // CUT-001 wired this click through the composition root (`onSkipRequest → cutscene.skip()`), so it
+    // now reaches the runtime — and the runtime answers it with nothing. The manager was never told to
+    // play `cutscene.monday_morning`; only the bus was, so there is no cutscene to skip and no event to
+    // publish. The HUD must not decide its own request worked — the cutscene it was told about is the
+    // cutscene it keeps showing. `test/cutscene-pauses-and-skips.test.ts` covers the other half, where
+    // the manager really is playing.
     expect(handle.hud?.snapshot().cutscene?.cutsceneId).toBe("cutscene.monday_morning");
     expect(hudWidget(handle, "skip").shown()).toBe(true);
 
