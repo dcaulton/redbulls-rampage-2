@@ -20,13 +20,16 @@ deterministic glb possible.
 
 ## `proportions` keys (all required, all `number`, all > 0 unless noted)
 
-`heightMetres`, `shoulderWidthMetres`, `hipWidthMetres`, `torsoDepthMetres`, `headRadiusMetres`,
-`armUpperMetres`, `armLowerMetres`, `armRadiusMetres`, `legUpperMetres`, `legLowerMetres`, `legRadiusMetres`,
-`footLengthMetres`, `bellyMetres` (≥ 0 — 0 is a legal flat constitution).
+`heightMetres`, `shoulderWidthMetres`, `hipWidthMetres`, `torsoHeightMetres`, `torsoDepthMetres`,
+`headRadiusMetres`, `armUpperMetres`, `armLowerMetres`, `armRadiusMetres`, `legUpperMetres`, `legLowerMetres`,
+`legRadiusMetres`, `footLengthMetres`, `bellyMetres` (≥ 0 — 0 is a legal flat constitution).
 
 Consistency rule the converter enforces: `heightMetres` must fall inside
-`legUpper + legLower + torsoDepth + 2·headRadius` ±10%, and outside that window is an error rather than a silent
-re-scale.
+`legUpper + legLower + torsoHeight + 2·headRadius` ±10%, and outside that window is an error rather than a silent
+re-scale. (`torsoDepth` is front-back depth only; it feeds the torso box, not the height sum.)
+
+Note: 14 keys, not 13. `torsoHeightMetres` is required because the rigid `torso` node in CHRP-001 is a box
+that needs a height; the earlier draft's height rule leaned on depth by mistake.
 
 ## Closed vocabularies
 
@@ -74,7 +77,7 @@ pieces; `maxVariants` (1..16) is what `RNDR-002` uses to cap distinct material c
   "rig": "biped_v1",
   "proportions": {
     "heightMetres": 1.78, "shoulderWidthMetres": 0.46, "hipWidthMetres": 0.36,
-    "torsoDepthMetres": 0.30, "headRadiusMetres": 0.19, "bellyMetres": 0.02,
+    "torsoHeightMetres": 0.52, "torsoDepthMetres": 0.30, "headRadiusMetres": 0.19, "bellyMetres": 0.02,
     "armUpperMetres": 0.34, "armLowerMetres": 0.32, "armRadiusMetres": 0.085,
     "legUpperMetres": 0.30, "legLowerMetres": 0.28, "legRadiusMetres": 0.075,
     "footLengthMetres": 0.20

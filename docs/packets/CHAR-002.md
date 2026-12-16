@@ -41,7 +41,7 @@ Make the visual-parameter contract real: an optional `prefab` object on every `c
 - `char.schema.json` as CHAR-001 shipped it (19 fields, 11 required, `additionalProperties: false`)
 
 ## Contracts produced or changed
-- **New contract: `definitions.prefab`**, fields as listed in `docs/ws2/05_parameter_schema.md`: `version`, `tier`, `rig`, `proportions` (13 keys), `slots` (closed 9-name vocabulary), `morphs` (closed 4), `attachments` (4 pieces × 2 parts × 3 sockets), `outfits`, `variation`.
+- **New contract: `definitions.prefab`**, fields as listed in `docs/ws2/05_parameter_schema.md`: `version`, `tier`, `rig`, `proportions` (14 keys, including `torsoHeightMetres`), `slots` (closed 9-name vocabulary), `morphs` (closed 4), `attachments` (4 pieces × 2 parts × 3 sockets), `outfits`, `variation`.
 - The `char.` prefix keeps its fifth-schema registration; **`packages/shared/**` is unchanged** — no prefix, id or type is added.
 - No new content id; no reference from any zone, prop or manifest.
 

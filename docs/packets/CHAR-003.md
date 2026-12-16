@@ -47,7 +47,7 @@ Fill `char.roger.prefab` with numbers derived from 06:144-151 and nothing else: 
 - `char.roger` only. No new record; no reference from any zone, prop or manifest.
 
 ## Deliverable
-- One `prefab` block: `tier: "named"`, `rig: "biped_v1"`, 13 proportions, 7 slots, 4 morphs at 0, 3 attachments (cap + backpack visible, apron not), 2 outfits (`default_school`, `kitchen_apron`).
+- One `prefab` block: `tier: "named"`, `rig: "biped_v1"`, 14 proportions, 7 slots, 4 morphs at 0, 3 attachments (cap + backpack visible, apron not), 2 outfits (`default_school`, `kitchen_apron`).
 - A packet-table in this doc mapping every number to the 06:144-151 / 03:32 line it comes from.
 - No `.glb`, no code, no tool changes.
 
