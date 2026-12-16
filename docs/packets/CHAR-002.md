@@ -62,19 +62,19 @@ Make the visual-parameter contract real: an optional `prefab` object on every `c
 - **Manual/smoke: none** — nothing renders. The PR body carries the `content:validate` output and the schema test names.
 
 ## Definition of done checklist
-- [ ] Lint passes (`eslint .` clean)
-- [ ] Typecheck passes (`pnpm -r typecheck` + `pnpm typecheck:root`)
-- [ ] Unit tests added and passing
-- [ ] Integration tests passing (24, unchanged)
-- [ ] Content validation passes (7 files, 0 errors, 1 known warning)
-- [ ] Build passes (chunk set unchanged)
-- [ ] Container build passes — n/a, no `deploy/**`
-- [ ] Playwright smoke passes — n/a, no boot/gameplay change
-- [ ] Debug labels added — n/a, no new record
-- [ ] Docs updated (this packet + `PACKETS.md`; context docs via CCR only)
-- [ ] Smoke screenshot/video attached — n/a, nothing visible
-- [ ] No-touch paths untouched (`packages/content/src/**`, `packages/shared/**`, `apps/**`, `render-three/**`, `assets/**` unchanged in `git status`)
-- [ ] No new canon invented — every field is a transcription, cited in its `description`
+- [x] Lint passes (`eslint .` clean)
+- [x] Typecheck passes (`pnpm -r typecheck` + `pnpm typecheck:root`)
+- [x] Unit tests added and passing (+19 cases: 17 schema, 2 pack)
+- [x] Integration tests passing (39 over 6 files, unchanged — see the verification note below on the packet's stale 24)
+- [x] Content validation passes (10 files, 0 errors, the same 13 ledgered warnings — see the verification note on the packet's stale 7/1)
+- [x] Build passes (chunk hashes unchanged from DEPLOY-001's row)
+- [x] Container build passes — n/a, no `deploy/**`
+- [x] Playwright smoke passes — n/a, no boot/gameplay change
+- [x] Debug labels added — n/a, no new record
+- [x] Docs updated (this packet + `PACKETS.md`; context docs via CCR only)
+- [x] Smoke screenshot/video attached — n/a, nothing visible
+- [x] No-touch paths untouched (`packages/content/src/**`, `packages/shared/**`, `apps/**`, `render-three/**`, `assets/**` unchanged in `git status`)
+- [x] No new canon invented — every field is a transcription, cited in its `description`
 
 ## Scope budget
 2 h. One definition set, one small data edit, ~16 tests. If the definitions pass ~250 lines, split `variation` into a follow-up instead of widening this packet (08:222).
@@ -84,3 +84,33 @@ Make the visual-parameter contract real: an optional `prefab` object on every `c
 - **CCR-1** (07: name the `prefab` block, who validates it, and that one tool is the sole glb producer) and **CCR-3** (02: `Prefab tier` column beside `Model stage`) go in the PR body. `docs/context/**` is never edited.
 - `prefab` is optional forever: every record that existed before this packet must keep validating without it.
 - `variation` has no named-tier meaning; do not fold it into `proportions`.
+
+## Verification (measured on `task/CHAR-002-prefab-parameter-schema`, branched from `main` at `fc9dce3`)
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| Lint | `pnpm lint` | pass — `eslint .` silent, exit 0 |
+| Typecheck | `pnpm typecheck` + `pnpm typecheck:root` | pass — 14 projects and `tsconfig.tests.json`, no diagnostics |
+| Unit | `pnpm test` | pass — **822** tests / 39 files (`main` is at 803; this packet adds 19) |
+| Integration | `pnpm test:integration` | pass — 39 tests / 6 files, untouched by this packet |
+| Content | `pnpm content:validate` | pass — 10 files, 243 records, **0 errors**, 13 warnings, 7 schemas |
+| Build | `pnpm build` | pass — `rapier-tMBXwmGl.js` 4,336.73 kB + `index-BABwwBF5.js` 822.60 kB, byte-identical filenames to DEPLOY-001's row |
+| Assets / Container / e2e | | skip — `assets` stays ART-001's; nothing under `deploy/**`, `apps/**` or the loop moved |
+
+Two things in the content row are the real assertions. Seven schemas load and the `char.` prefix keeps its registration, so the new block is being checked rather than waved through; and the warning count is **still 13** — PRNK-001's ledgered `cue.` / `vfx.` / `bark.` edges — which is what "this packet authored no dangling reference" looks like in this output.
+
+**Where the packet's own acceptance numbers were stale.** They were copied from CHAR-001's row, and PRNK-001, CUT-001, UI-001 and SMOKE-001 have all landed since:
+
+1. "`CONTENT_SCHEMA_FILES` is still 5" — the shipped set is **7**; `prank` and `cutscene` arrived after this packet was written. What this packet actually had to preserve is "no eighth schema file and no registry change", and `packages/content/src/**` is absent from `git diff --name-only`. `schemas.test.ts`'s enumeration case pins the seven names.
+2. "584 baseline" → the branch parent is at **803**, and the new total is **822**.
+3. "`test:integration` 24/4 unchanged" → **39/6**, a growth SMOKE-001's row already records.
+4. "7 files, 0 errors, 1 warning" → **10 files, 243 records, 0 errors, 13 warnings**. The load-bearing halves (0 errors, no "no content schema registered" warning) hold exactly.
+5. "app chunk identical at 797.75 kB" → it is **822.60 kB**, which SMOKE-001 attributed to UI-001's HUD and CUT-001's cutscene entering boot's import graph. The stronger and still-true claim is that the emitted chunk *names* are unchanged from DEPLOY-001's run: this packet adds no code to the bundle.
+
+**Two rules the schema cannot state, and where they live instead.** draft-07 can test an array item against a fixed vocabulary but never against a sibling array, so `attachments[].slot` ∈ declared `slots[].name`, `outfits[].pieces` ⊆ declared `attachments[].piece`, `variation.varySlots` ⊆ declared slots minus `skin`, and `variation.attachSets` ⊆ declared pieces are all `pack.test.ts` assertions, together with slot-name uniqueness and the rule that `prefab.outfits` mirrors the record's own `outfits` name-for-name. The `variation` halves run over every record that carries a prefab, so CHAR-004's four generic records are covered the moment they land; Roger exercises the two named-tier halves today.
+
+**Ajv strict mode and `not`.** `loadContentSchemas` builds `new Ajv({ allErrors: true, strict: true })`, and strict mode refuses a subschema that `required`s a key nothing in scope declares in `properties`. That is why the tier rules read `"not": {"properties": {"variation": {}}, "required": ["variation"]}` instead of the shorter `"not": {"required": ["variation"]}`: the empty property schema is the price of the strictness check, not a hole in the constraint. `schemas.test.ts` keeps its "runs ajv in strict mode so a mistyped keyword cannot weaken a schema" case, which is what catches the difference.
+
+**Left to the converter on purpose.** docs/ws2/05:27-29 writes `heightMetres` ≈ `legUpper + legLower + torsoHeight + 2·headRadius` ±10% as "the consistency rule **the converter** enforces", so it is CHRP-001's error to raise, not a pack rule. Roger's numbers already land on the sum exactly (0.4 + 0.4 + 0.6 + 2×0.2 = 1.8 = `heightMetres`), and the schema description cites the rule so a content author is not surprised by a converter failure later.
+
+**Left to CHAR-003 on purpose.** Every slot in Roger's block is `#808080` and his proportions are a generic 1.8 m body. That is shape, not opinion — 06:144-151's orange jersey, sideways cap and `#2C4A7A`-class colour work is CHAR-003's, and it will move these values under the same schema and tests.
