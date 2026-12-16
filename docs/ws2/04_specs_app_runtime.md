@@ -94,8 +94,8 @@ an XWR and approved by the human first (08:82 cross-workstream rule).
 
 **Dependencies.** `CHRP-003` (committed glb + binder), `CHAR-003`. Blocks `CHRP-004`.
 
-**Requests.** XWR-1 (`RenderEntity.visualState` for morphs/attachments/variant), XWR-3 (export `loadCharacterAsset`
-for the designer), CCR-1 (07 render notes: glb path, slot tint ignored in v1).
+**Requests.** `ARCH-003` (W2-0) supplies `RenderEntity.visualState`; `RNDR-002` consumes it, it does not file it again.
+XWR-3 (export `loadCharacterAsset` for the designer), CCR-1 (07 render notes: glb path, slot tint ignored in v1).
 
 ---
 

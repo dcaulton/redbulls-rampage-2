@@ -75,7 +75,7 @@ it re-opens one.
 
 | ID | Target | Ask | Blocking? |
 | --- | --- | --- | --- |
-| XWR-1 | Architecture — `packages/shared/src/renderer.ts` | Add an optional `visualState` to `RenderEntity`: `{ morphs?: Partial<Record<"squash"\|"stretch"\|"blink"\|"mouth_open", number>>; attachments?: readonly ("cap"\|"hair"\|"apron"\|"backpack")[]; slots?: Partial<Record<SlotName, number>>; variantIndex?: number }`, and a matching `CharacterSlotName` type. | **Yes** for morph driving, per-slot tint and outfit switching; **no** for RNDR-002's load path |
+| XWR-1 | Architecture — `packages/shared/src/renderer.ts` | **WRITTEN AS `ARCH-003` (W2-0).** Optional `visualState` on `RenderEntity` + the `CHARACTER_SLOT_NAMES` / `CHARACTER_ATTACHMENT_PIECES` / `CHARACTER_MORPH_TARGETS` vocabularies and `clampMorphInfluence`. | Delivered by W2-0; **no longer open** |
 | XWR-2 | Tooling — `tools/asset-manifest/src/manifest.ts` + CI | Extend `ID_PATTERN` to accept `char.` (asset ids reuse the character id), add 3 tests, and remove `assets:validate` from `tools/ci/skip-gate.mjs` once `assets/characters/manifest.json` exists. | **Yes** for CHRP-003 |
 | XWR-3 | Renderer — `packages/render-three` | Export `loadCharacterAsset(assetId)` / `disposeCharacterAsset(assetId)` for the designer's preview, and confirm the `three/examples/jsm/loaders/GLTFLoader` import's bundle cost against the current 797 kB app chunk. | **Yes** for DSGN-002 |
 | XWR-4 | Architecture + Input — `packages/input` (currently an unowned two-const stub) | Assign the package an owner for post-v0.1; add touch → action-id mapping per `DEFAULT_BINDINGS` and an `isMobile` capability flag consumed by `CHARACTER_TIER_BUDGET`. | No (post-v0.1) |

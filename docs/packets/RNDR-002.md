@@ -80,7 +80,8 @@ Make `{ kind: "mesh", meshId: "char.roger" }` draw a committed glb instead of `M
 
 ## Notes / open questions
 - **Dependencies.** CHRP-003 (committed glb + binder) and CHAR-003. Batch E. Blocks CHRP-004.
-- **XWR-1** — `RenderEntity.visualState` (`morphs`, `attachments`, `slots`, `variantIndex`). Blocking for *driving* morphs, tinting slots and switching outfits; **not** blocking for this packet's load path.
+- **XWR-1** — `RenderEntity.visualState` (`morphs`, `attachments`, `slots`, `variantIndex`) is **written as `ARCH-003` (W2-0)**;
+  this packet pins the binder's initial weights and default attachment visibility so nothing is lost if the field lands late.
 - **XWR-3** — export the loader for DSGN-002; confirm the `GLTFLoader` bundle cost against the 797.75 kB app chunk baseline before merge.
 - Reachable debug stubs stay: an unknown `meshId` must still draw something visible, never an invisible entity.
 - Do not open the door to a second glTF loader implementation: this module is the only importer in the repo, exactly as `charpipe` is the only exporter.

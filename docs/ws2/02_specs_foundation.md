@@ -97,4 +97,5 @@ sideways cap, orange jersey block, loose limbs, apron kitchen-only, backpack car
 
 **Dependencies.** `CHAR-002`.
 
-**Requests.** CCR-2 (name the generic variant menu in 06), XWR-1 (`variantIndex` in the runtime state channel).
+**Requests.** CCR-2 (name the generic variant menu in 06), `variantIndex` in the renderer state channel (delivered by
+`ARCH-003`, W2-0).

@@ -29,7 +29,7 @@ opened for that packet (08:415), and re-sequencing is the human's (08:410).
 | D1 | Prefab parameters live as an optional **`prefab` block inside the character record**, not a new content kind/prefix. | 07:269-276 gives one file per character; 08:74 already calls prefab data WS8's. Avoids a `packages/shared` prefix change. | CCR-1, CCR-3 |
 | D2 | Geometry is **procedural from parameters**; `charpipe` is the only `.glb` producer. No Blender, no imported art. | Agents emit JSON only; repo has no art source; "chunky low-poly, readability first". | CCR-1 |
 | D3 | v1 = **rigid part hierarchy**, no skinning, closed 4-morph set. | No clip assets exist (`animationClips` are name-keyed metadata); "morph targets simplest possible". | CCR-2 |
-| D4 | Colour comes from **named material slots** in the glb; runtime may tint per instance. | Generic tier = one shared base; designer's "colour blocks". | CCR-2, XWR-1 |
+| D4 | Colour comes from **named material slots** in the glb; runtime may tint per instance. | Generic tier = one shared base; designer's "colour blocks". | CCR-2, `ARCH-003` |
 | D5 | Generic tier = **one base glb** + scale/palette/attachment toggles. No per-NPC glb. | 06:189 "shared skeletons, low-cost reactions"; draw-call budget. | CCR-2 |
 | D6 | Output path `assets/characters/<name>/<name>_body_base.glb`; asset id = character id. | 06:429 naming; makes `charId → assetId` identity. Needs `assets/**` (ART-001) + manifest pattern. | XWR-2 |
 | D7 | "Mobile" ships **constraints + constants only** in v0.1; runtime behaviour is post-v0.1. | 09:14 excludes mobile; metainstruction is a reducibility rule, not a v0.1 feature. | CCR-2, XWR-4 |

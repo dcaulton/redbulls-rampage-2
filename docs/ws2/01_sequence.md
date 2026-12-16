@@ -2,6 +2,7 @@
 
 | # | Packet | Title | Workstream | Depends on | Truly blocks |
 | --- | --- | --- | --- | --- | --- |
+| 0 | `ARCH-003` | `RenderEntity.visualState`: shared presentation channel for character look | Architecture / App Boot | — | — |
 | 1 | `CHAR-002` | Prefab parameter schema v1 + `prefab` block on the char record | Characters / Models | — | 2,3,4,5,6 |
 | 2 | `CHAR-003` | Roger named-tier prefab | Characters / Models | CHAR-002 | 5, 8 |
 | 3 | `CHAR-004` | Generic tier: shared base + variation slots | Characters / Models | CHAR-002 | 5, 8 |
@@ -21,7 +22,8 @@
   (generic_*.json), `CHRP-001` (`tools/charpipe/**`), `DSGN-001` (`apps/character-designer/**`).
 - **Batch C (serial):** `CHRP-002` — needs one real prefab and the core builder.
 - **Batch D (parallel, after C):** `CHRP-003` (assets + manifest + tooling CRs) and `DSGN-002` (preview, which needs the built glb path but writes no tool).
-- **Batch E:** `RNDR-002` — Renderer-owned, gated on the XWR-1 shared-interface approval and on at least one committed glb.
+- **Batch E:** `RNDR-002` — Renderer-owned, gated on the ARCH-003 shared-interface field (`RenderEntity.visualState`,
+  W2-0) and on at least one committed glb.
 - **Batch F (post-v0.1):** `CHRP-004`.
 
 ## Critical path

@@ -101,6 +101,7 @@ claimed by opening its own PR (08:415).
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
+| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
 | W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **QUEUED** |
 | W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **QUEUED** |
@@ -112,18 +113,19 @@ claimed by opening its own PR (08:415).
 | W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **QUEUED** |
 | W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **QUEUED** (post-v0.1) |
 
-**Parallel batches.** A: CHAR-002 alone. B (four agents, no shared files): CHAR-003, CHAR-004, CHRP-001,
-DSGN-001. C: CHRP-002. D: CHRP-003 ∥ DSGN-002. E: RNDR-002. F: CHRP-004.
-**Critical path:** `CHAR-002 → CHAR-003 → CHRP-001 → CHRP-002 → CHRP-003 → RNDR-002 → CHRP-004`.
+**Parallel batches.** A0 (independent, no shared files, start any time): ARCH-003 ∥ CHAR-002. B (four agents, no shared
+files): CHAR-003, CHAR-004, CHRP-001, DSGN-001. C: CHRP-002. D: CHRP-003 ∥ DSGN-002. E: RNDR-002. F: CHRP-004.
+**Critical path:** `CHAR-002 → CHAR-003 → CHRP-001 → CHRP-002 → CHRP-003 → RNDR-002 → CHRP-004`. ARCH-003 is off the
+critical path and blocks nothing: `visualState` is optional, so a late ARCH-003 never breaks RNDR-002.
 
 **Decisions behind the table** are recorded in [`docs/ws2/00_decisions.md`](docs/ws2/00_decisions.md): Q1–Q4
-ratified by the human (Q3 by CHAR-001's precedent), Q5–Q13 accepted as documented defaults. No packet is blocked on
-an open question.
+ratified by the human (Q3 by CHAR-001's precedent), Q5–Q15 accepted as documented defaults (Q14: `RNDR-002` stays
+inside Wave 2; Q15: XWR-1 lands as `ARCH-003`). No packet is blocked on an open question.
 
 **Gates this wave must keep.** `pnpm content:validate` stays at 0 errors; `char:build`/`char:check` are added to the
 harness only through XWR-5; `tools/ci/skip-gate.mjs` is untouched until XWR-2 is approved; `docs/context/**` is never
-edited (CCR-1…CCR-4 are filed in PR bodies instead); `packages/shared/**` is never written without an architecture
-packet (XWR-1 is the one that will need it).
+edited (CCR-1…CCR-4 are filed in PR bodies instead); `packages/shared/**` is written by exactly one packet in this
+wave, ARCH-003 (W2-0), which *is* the D-811 architecture approval for XWR-1 — no other packet may open it.
 
 **What Wave 2 deliberately does not contain** (see `docs/ws2/01_sequence.md`): the remaining P0 cast records, skeletal
 animation or clip assets, LOD generation, and `json/barks/**`.

@@ -19,6 +19,8 @@ No packet is gated on a question.
 | Q11 | `modelStage` promotion | **Own small packet**, after the first approved glb exists | not in this sequence |
 | Q12 | Root scripts + CI job | **File XWR-5**; scripts land with `CHRP-001`, the CI job with `CHRP-002` | no agent edits root CI unprompted |
 | Q13 | Removing the `assets:validate` loud SKIP | **XWR-2**, not an agent "fix" | `CHRP-003` files it; `tools/ci/skip-gate.mjs` stays no-touch |
+| Q14 | Does RNDR-002 (a Renderer-owned packet) stay inside Wave 2, or get handed to the Renderer workstream as an XWR only? | **Stays in Wave 2 as W2-9** — the WS2 plan owns the character path end to end; the packet file still carries the XWR label and the human's gate | `RNDR-002` is QUEUED with a Renderer workstream tag |
+| Q15 | Should XWR-1 (`RenderEntity.visualState`) wait for a separate architecture round? | **No** — written as `ARCH-003` (W2-0), independent, off the critical path, and itself the D-811 approval; `visualState` is optional so the field never blocks `RNDR-002` | `ARCH-003` is QUEUED in parallel with `CHAR-002` |
 
 **How future questions should be asked** (so a human can answer them): one sentence of context, a yes/no or an
 A-vs-B choice, and a recommended default that the agent will take if the human says nothing. Anything that reads as a
