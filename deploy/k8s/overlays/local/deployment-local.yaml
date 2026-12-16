@@ -1,0 +1,17 @@
+# Local-cluster Deployment tweak: use the preloaded image.
+#
+# overlays/local assumes `kind load docker-image rbr2-web:ci` (or minikube's `image load`), which puts
+# the layer in the node but leaves no registry that can serve it. With the base's IfNotPresent the
+# kubelet still tries to resolve the reference and lands on ErrImagePull, which reads like a broken
+# manifest rather than a missing registry. Never makes it use the loaded layer.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rbr2-web
+  namespace: redbulls-rampage
+spec:
+  template:
+    spec:
+      containers:
+        - name: web
+          imagePullPolicy: Never

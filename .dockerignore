@@ -1,0 +1,49 @@
+# Build-context hygiene for deploy/docker/Dockerfile.
+#
+# The builder stage runs `pnpm install --frozen-lockfile` and `pnpm build` from a clean tree, so
+# everything a developer's working copy carries is both wasted bytes and a stale-input risk:
+#
+#   node_modules/  would ship this machine's platform-specific esbuild/rollup native binaries into a
+#                  Linux image, and pnpm then sees a tree it did not install.
+#   dist/          is worse — a copied apps/web/dist lets the image "succeed" while serving a bundle
+#                  the container never built, which is exactly the lie the docker:build gate exists to
+#                  avoid (tools/ci/docker-build.sh).
+#
+# Keep in sync with .gitignore; the two lists differ only in what a git checkout legitimately needs
+# (.git/, docs/) versus what a container build needs (nothing).
+
+# Installed dependencies and build output
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+**/build/
+coverage/
+.vite/
+*.tsbuildinfo
+
+# Test and CI scratch — the image must not be able to read a previous run's verdict
+test-results/
+artifacts/
+playwright-report/
+*.log
+
+# Repo metadata the build never reads
+.git/
+.github/
+docs/
+*.md
+
+# Local secrets and editor noise. 07:459: the container needs no runtime env secrets, so nothing
+# here is allowed in, and a layer-copied .env would survive into an image someone else pulls.
+.env
+.env.local
+.DS_Store
+*.swp
+
+# What must NOT be ignored, stated so nobody "tidies" this file into breaking the build:
+#   package.json pnpm-lock.yaml pnpm-workspace.yaml .nvmrc .npmrc
+#   apps/** packages/** tools/** deploy/**
+# There is no negation rule below on purpose — an allow-list would be safer, but pnpm's
+# `COPY apps/*/package.json` fan-out cannot express one, so the whole source tree goes in.

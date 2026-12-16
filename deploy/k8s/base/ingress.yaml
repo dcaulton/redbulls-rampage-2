@@ -1,0 +1,57 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rbr2-web
+  namespace: redbulls-rampage
+  labels:
+    app.kubernetes.io/name: rbr2-web
+    app.kubernetes.io/component: web
+    app.kubernetes.io/part-of: redbulls-rampage
+  annotations:
+    # 07:489 leaves the ingress class and TLS issuer explicitly open, so the two lines that depend
+    # on them are here as named, commented placeholders rather than invented values. Uncommenting
+    # them is a one-line change each once the cluster answers "which ingress controller" and "which
+    # ClusterIssuer"; guessing wrong on the first is an Ingress nobody serves, and wrong on the
+    # second is a CertificateRequest that fails in a namespace nobody is watching.
+    #
+    # cert-manager.io/cluster-issuer: <cluster-issuer-name>
+    # nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    {}
+spec:
+  # TODO(07:489): confirm against the cluster — `kubectl get ingressclasses`. "nginx" is the common
+  # name and the safest placeholder, but on a Traefik or HAProxy cluster this line is wrong and the
+  # Ingress will sit there with no address, silently.
+  ingressClassName: nginx
+  tls:
+    # D-909: "shipped means live at redbulls-rampage.dcaulton.dev". HTTP-only is not shipped, so TLS
+    # is in the base rather than left to an overlay. Until cert-manager (or a manually supplied
+    # certificate) fills this secret, the browser gets a certificate error — a loud failure, which is
+    # better than the quiet kind.
+    - hosts:
+        - redbulls-rampage.dcaulton.dev
+      secretName: redbulls-rampage-tls
+  rules:
+    - host: redbulls-rampage.dcaulton.dev
+      http:
+        paths:
+          # Prefix / to the single static app. There is no second backend to route between in v0.1,
+          # and the app has no server-side paths — /healthz is served by nginx inside the same
+          # container and is reachable through this same rule.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: rbr2-web
+                port:
+                  number: 80
+
+# Deliberately absent: Strict-Transport-Security.
+#
+# HSTS belongs here (or in nginx) and is not set, on purpose. The TLS path is unverified — the
+# ingress class and issuer are both TODO (07:489) — and HSTS on a hostname whose HTTPS is broken is
+# the one mistake that stops being fixable from the server side: browsers cache it, and
+# dcaulton.dev is a parent domain other services live under, so a bad preload here is not contained
+# to this game. Add it once https://redbulls-rampage.dcaulton.dev is confirmed serving over TLS.
+#
+# Also absent: a www/ apex redirect, compression at the edge, and any rate limiting. nginx already
+# gzips (deploy/docker/nginx.conf) and there is no second vhost to redirect.

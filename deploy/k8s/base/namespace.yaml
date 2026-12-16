@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: redbulls-rampage
+  labels:
+    app.kubernetes.io/name: redbulls-rampage
+    app.kubernetes.io/part-of: redbulls-rampage
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    # warn/audit on the same level so a future manifest that breaks `restricted` shows up in API
+    # responses before it starts failing to schedule.
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted

@@ -1,0 +1,24 @@
+# Local-cluster Ingress: same routing, no certificate story.
+#
+# base/ingress.yaml declares TLS for redbulls-rampage.dcaulton.dev. On a laptop cluster there is no
+# issuer and no DNS for that host, so applying the base as-is would create an Ingress referencing a
+# secret that will never exist. This patch drops the tls block and moves the host to a .localhost
+# name, which browsers and `curl --resolve` both treat as the loopback without a DNS record.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: rbr2-web
+  namespace: redbulls-rampage
+spec:
+  tls: []
+  rules:
+    - host: redbulls-rampage.localhost
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: rbr2-web
+                port:
+                  number: 80

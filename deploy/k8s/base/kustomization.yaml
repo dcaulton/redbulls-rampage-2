@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# Base layer: what the app *is*, not where it runs. Registry and tag are set here rather than inside
+# deployment.yaml so that changing where the image comes from is a transformer edit, not an edit to a
+# workload that is currently serving traffic. overlays/{local,prod} are where an environment belongs.
+
+namespace: redbulls-rampage
+
+resources:
+  - namespace.yaml
+  - configmap-nginx.yaml
+  - deployment.yaml
+  - service.yaml
+  - ingress.yaml
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/part-of: redbulls-rampage
+      app.kubernetes.io/managed-by: kustomize
+
+images:
+  # ASSUMPTION, unconfirmed — 07:489 lists "registry" as an open decision.
+  #
+  # docker.io/dcaulton/* is chosen because it is the one registry this workstation is already
+  # authenticated to: ~/.docker/config.json carries credentials for index.docker.io and the images
+  # already built here are pushed under dcaulton/. If the cluster should pull from ghcr.io instead
+  # (a ghcr.io/dopeytree/* image exists locally too), this is the only line that has to change, and
+  # the cluster then also needs an imagePullSecret or node-level credentials — see deploy/README.md.
+  #
+  # newTag is a placeholder, never `latest` (07:461: image tags are immutable). The deploy step
+  # overwrites it with the git SHA:
+  #   cd deploy/k8s/overlays/prod && kustomize edit set image \
+  #     rbr2-web=docker.io/dcaulton/redbulls-rampage:$(git rev-parse --short HEAD)
+  - name: rbr2-web
+    newName: docker.io/dcaulton/redbulls-rampage
+    newTag: v0.0.1-dev

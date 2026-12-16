@@ -29,7 +29,7 @@ pipeline starts lying. So:
 | Content validation | `pnpm content:validate` | `packages/content/json/**` | runs (since CONTENT-001) |
 | Asset manifest | `pnpm assets:validate` | `assets/manifest.json` | skip → ART-001 |
 | Build | `pnpm build` | `apps/web` | runs |
-| Container | `pnpm docker:build` | `deploy/Dockerfile` | skip → DEPLOY-001 |
+| Container | `pnpm docker:build` | `deploy/docker/Dockerfile` + a container runtime | runs (since DEPLOY-001) |
 | Browser smoke | `pnpm test:e2e` | built `apps/web/dist` + Chrome/SwiftShader | runs (since SMOKE-001) |
 
 ### e2e
@@ -75,10 +75,29 @@ art packet) plus CONTENT-001 for content-side id rules.
 
 ### docker:build
 
-`tools/ci/docker-build.sh` builds `deploy/Dockerfile` only if it exists; until
-the Deployment workstream lands `deploy/**` it skips with a reason. Once it
-exists the gate also requires `apps/web/dist`, so it must run after `pnpm build`
-(the workflow already orders it that way).
+`pnpm docker:build` builds `deploy/docker/Dockerfile` (07:443) as `rbr2-web:ci` and then asserts on the
+artifact rather than trusting exit code 0: the runtime user is not root (07:450), and `index.html`,
+`assets/`, the nginx config and its `/healthz` location are actually present inside the image. It must
+run after `pnpm build`, because the image copies `apps/web/dist` (the workflow already orders it).
+
+DEPLOY-001 wired this and deleted the `docker:build` entry from `skip-gate.mjs`; like `e2e`, it must not
+come back. A container that was never built being reported as "skipped" and then reaching a cluster is a
+worse failure than a red PR.
+
+One legitimate skip remains: a machine with no container runtime at all (`docker` absent, and no host
+runtime reachable through `flatpak-spawn`). It prints why. `RBR2_NO_SKIPS=1` turns it into a failure.
+
+Knobs:
+
+- `RBR2_DOCKER_IMAGE` — tag to build, default `rbr2-web:ci`.
+- `RBR2_DOCKER_CMD` — the runtime invocation. This project's dev box is a Flatpak-sandboxed shell whose
+  container runtime lives on the host, which the script auto-detects; set it explicitly to
+  `flatpak-spawn --host docker` to force it. Caveat worth knowing before the confusing error: a
+  host-spawned runtime sees the host filesystem, so a build context under the sandbox's private `/tmp`
+  does not exist for it. Contexts under the real home directory are shared.
+
+What this gate does **not** do: push, or apply anything to a cluster. `deploy/**` is applied by a human
+— see `deploy/README.md`.
 
 ## Local usage
 
@@ -89,8 +108,10 @@ pnpm content:validate && pnpm assets:validate && pnpm docker:build && pnpm test:
 # `test:e2e` needs a build to preview, so order it after `pnpm build` — the Playwright
 # webServer runs `vite preview`, which refuses to start on an empty `apps/web/dist`.
 
-# Prove the gates are not skipping quietly before a release:
-RBR2_NO_SKIPS=1 pnpm docker:build   # exits 1 while deploy/** has not landed
+# Prove the gates are not skipping quietly before a release. After DEPLOY-001 the only gate left that
+# can skip is `assets:validate` (ART-001) and `perf`; docker:build now fails rather than skipping if
+# this machine has no container runtime:
+RBR2_NO_SKIPS=1 pnpm docker:build
 ```
 
 `artifacts/` is gitignored; `gate-skips.json` is uploaded as a workflow artifact
