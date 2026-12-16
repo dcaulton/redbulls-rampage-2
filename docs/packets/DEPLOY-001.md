@@ -213,3 +213,13 @@ only inside the comment explaining why the directive is absent. Manifests: `over
 `overlays/local` each render **5 resources** and pass `kubeconform --strict` at **5 valid / 0 invalid /
 0 errors**.
 
+Browser: `pnpm test:e2e` → **7 passed** (~8.5 s) against `vite preview` of the same `dist` the image
+copies, and Chrome 159 loading the container's own output on `:18080` reported **0 CSP violations** with a
+dumped DOM byte-identical to the `vite preview` DOM — that comparison is how F-1 and F-2 were caught rather
+than shipped.
+
+Commit accounting: the numbers above were measured on `1d4cf87`. `43a947c` (finding F-9) and `8d44e9b`
+(tracker) change only `tools/ci/skip-gate.mjs`, `tools/ci/README.md` and these two docs — no manifests, no
+Dockerfile, no nginx config — and `pnpm lint`, `node deploy/k8s/gen-configmap.mjs --check` and
+`RBR2_NO_SKIPS=1 pnpm docker:build` (PASS, `user=101`, 93 MiB) were re-run green on the pushed head.
+
