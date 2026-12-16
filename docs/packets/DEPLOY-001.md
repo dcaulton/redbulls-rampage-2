@@ -161,6 +161,22 @@ surfaced. The artifacts were not the hard part; establishing what "verified" can
   `alpine/k8s:1.31.9`** (`invalid Kustomization: json: unknown field "pullPolicy"`). `overlays/local`
   sets `imagePullPolicy` with a patch instead, which works on any version. Recorded so nobody
   "simplifies" it back into the transformer.
+- **F-8 — the skip ledger is local, append-only state, so it reads as status when it is only history.**
+  `artifacts/gate-skips.json` (gitignored — `artifacts/` is `.gitignore:15`, and `git ls-files artifacts/`
+  returns nothing) still carries five `docker:build` skip records dated 2026-12-13 even though that entry is
+  gone from `tools/ci/skip-gate.mjs` and the gate now builds. Anyone asking "is the image built in CI?" by
+  grepping the ledger gets the wrong answer. Nothing pruned here: it is untracked local state and `tools/ci`
+  owns the format. `tools/ci/README.md` points at the script as the live set.
+- **F-9 — my own first commit did not do what its message said, and the second one fixes it.** Commit
+  `1d4cf87` claimed "Retired skip-gate entries: `docker:build`/`deferred_until_ci_runtime` and
+  `deploy:apply`/`no_ci_runtime`". Only half-true: the diff added the explanatory comment above `SKIP_REASONS`
+  and never removed the `"docker:build"` key from it (`git show --stat` shows `9 +++++++++`, zero
+  deletions), so the file contradicted itself for one commit. And there was never a `deploy:apply` entry —
+  neither in `SKIP_REASONS` nor in the pre-DEPLOY-001 `docker-build.sh` (`git show 144f852:tools/ci/docker-build.sh`
+  has no such string). The follow-up commit deletes the real entry, leaving `perf` and `assets`. Recorded
+  here rather than quietly amended, because a force-push over a branch a reviewer may have fetched is worse
+  than a wrong bullet in a message, and because the lesson is the one 08:453 is already about: the *record*
+  of what a gate did has to be as careful as the gate.
 
 **Not verified, and only your cluster can.** 09:140-142 is *not* closed by this branch. Schema-valid
 manifests and a container that serves correctly on `:18080` are the most this machine can prove. Still

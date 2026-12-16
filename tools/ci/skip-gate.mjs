@@ -43,12 +43,6 @@ const SKIP_REASONS = {
     owner: "ART-001 (art pipeline) + CONTENT-001 (content ids)",
     followUp: "tools/ci/README.md#assets",
   },
-  "docker:build": {
-    reason:
-      "deploy/Dockerfile has not landed; deploy/** is Deployment-workstream territory.",
-    owner: "DEPLOY-001 (Dockerfile + nginx + k8s base)",
-    followUp: "tools/ci/README.md#dockerbuild",
-  },
 };
 
 const name = process.argv[2] ?? "unspecified";

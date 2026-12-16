@@ -17,6 +17,10 @@ pipeline starts lying. So:
   four skipped gates says so on its face.
 - `RBR2_NO_SKIPS=1` turns every skip into a failure. It is `0` for PRs and
   should be `1` for release tags (owned by `DEPLOY-001`).
+  **Correction from DEPLOY-001:** that packet landed the container gate but deliberately did not add a
+  release-tag workflow, so nothing in CI sets `RBR2_NO_SKIPS=1` yet — the flag is honoured by the gates and
+  driven by humans (`RBR2_NO_SKIPS=1 pnpm docker:build`). Wiring the tag trigger is still open; see
+  `deploy/README.md` "no CD job".
 
 ## Gate inventory
 
