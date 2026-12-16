@@ -1,0 +1,23 @@
+{
+  "$comment": "The v0.1 cutscene stub (08:441, 09:38 \"one cutscene stub\"). Source: 02:461 — `cutscene.class_bored`, cast \"Roger, teacher/students\", purpose \"Establish Roger's boredom and school vibe\", trigger \"**Ask**: first classroom idle trigger or proximity\". The trigger is an open question in canon, so no trigger field exists here and no system emits `cutscene.requested` for it (docs/packets/CUT-001.md Note 6, XWR-4). Cast is `char.roger` alone: 02:461's teacher and students have no records on main, and 08:420 forbids inventing characters, so the beat is staged with Roger only (Note 7, XWR-7). No `bark.`/`cue.`/`vfx.`/`zone.` reference is authored — 06:373 leaves the storyboard TODO, and the 13-warning pending-reference ledger in tools/content-validate/src/pack.test.ts:612 stays at 13. `clip` is the roger.json animationClips key `bored_in_class` (CHAR-001). `asset` and `preset` are free labels, not asset ids: no asset manifest exists yet (ART-001), and packages/ui has no comic-panel slot to draw a panel in (UI-001, XWR-6). Durations are this packet's pacing, not canon. CUT-001.",
+  "cutscenes": [
+    {
+      "id": "cutscene.class_bored",
+      "cast": ["char.roger"],
+      "steps": [
+        { "type": "pauseGame" },
+        { "type": "setCamera", "preset": "classroom_desk" },
+        { "type": "anim", "actor": "char.roger", "clip": "bored_in_class" },
+        { "type": "wait", "ms": 1200 },
+        { "type": "panel", "asset": "panel_class_bored_01" },
+        { "type": "wait", "ms": 1800 },
+        { "type": "panel", "asset": "panel_class_bored_02" },
+        { "type": "wait", "ms": 1600 },
+        { "type": "fadeOut", "ms": 400 },
+        { "type": "setCamera", "preset": "sandbox_follow" },
+        { "type": "fadeIn", "ms": 400 },
+        { "type": "resumeGame" }
+      ]
+    }
+  ]
+}

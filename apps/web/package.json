@@ -11,6 +11,8 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@rbr2/content": "workspace:*",
+    "@rbr2/cutscene": "workspace:*",
     "@rbr2/game-core": "workspace:*",
     "@rbr2/physics-rapier": "workspace:*",
     "@rbr2/render-three": "workspace:*",

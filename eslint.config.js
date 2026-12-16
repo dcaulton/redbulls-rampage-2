@@ -59,7 +59,13 @@ const NO_TESTING_IMPORT = {
  * PlaceholderRenderer — 07 "apps/web wires together: renderer backend selection"), and
  * `@rbr2/ui` from UI-001 (07 "Boot sequence" step 3 "UI mount": the shell mounts the HUD into
  * `#ui-root` and hands it nothing but the bus — the HUD imports no game system, and no game
- * system imports it).
+ * system imports it), and `@rbr2/cutscene` from CUT-001 (07 "Cutscenes": the cutscene runtime is a
+ * leaf engine package, but the shell is the one that constructs the manager, gates the simulation
+ * systems with `createSimulationGate`, and drives `advance()` from the frame callback — the same
+ * composition-root job it already does for the loop and the HUD), and `@rbr2/content` from CUT-001 (the
+ * shell is what hands the shipped cutscene records to the runtime — `main.ts` passes `SHIPPED_CUTSCENES`
+ * to `boot()`. Naming the data package here pulls JSON and nothing else: `@rbr2/content` is declared
+ * behaviour-free in its own header, so the schema validator cannot ride into the browser with it).
  *
  * The `!` exemptions match the bare package name only, so a deep import such as
  * `@rbr2/game-core/src/core/heat` is still caught by the deep-pattern entry
@@ -69,6 +75,8 @@ const NO_TESTING_IMPORT = {
 const ADMITTED_ROOT_EXPORTS = [
   "!@rbr2/physics-rapier",
   "!@rbr2/game-core",
+  "!@rbr2/cutscene",
+  "!@rbr2/content",
   "!@rbr2/render-three",
   "!@rbr2/ui",
 ];
@@ -213,10 +221,24 @@ export default tseslint.config(
               // Same reason as above: the integration project's job (07 "Testing")
               // is asserting that real cross-package wiring is wired, so it names
               // the package under test — here the real save adapter, the real heat
-              // system and (UI-001) the real `mountHud`.
-              group: ["@rbr2/*", "@rbr2/*/*", "!@rbr2/shared", "!@rbr2/testing", "!@rbr2/game-core", "!@rbr2/ui"],
+              // system, (UI-001) the real `mountHud`, and (CUT-001) the real
+              // `CutsceneManager` + `createSimulationGate`: the pause acceptance is about
+              // those two meeting, and a double stub of both would prove nothing.
+              // `@rbr2/content` joins it for CUT-001 because the timeline under test is the *shipped
+              // record*: `packages/cutscene` may not import the pack (07 "Dependency rule"), so the
+              // content-JSON-to-parser seam is only visible from this project.
+              group: [
+                "@rbr2/*",
+                "@rbr2/*/*",
+                "!@rbr2/shared",
+                "!@rbr2/testing",
+                "!@rbr2/game-core",
+                "!@rbr2/cutscene",
+                "!@rbr2/content",
+                "!@rbr2/ui",
+              ],
               message:
-                "Root integration tests import @rbr2/shared, @rbr2/testing, @rbr2/game-core and @rbr2/ui by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
+                "Root integration tests import @rbr2/shared, @rbr2/testing, @rbr2/game-core, @rbr2/cutscene, @rbr2/content and @rbr2/ui by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
             },
             {
               group: ["**/packages/**", "**/tools/**"],

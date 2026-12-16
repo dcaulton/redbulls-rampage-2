@@ -79,13 +79,16 @@ describe("CONTENT_RECORD_KINDS — content-ID grammar", () => {
 });
 
 describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
-  it("ships a schema for exactly the five record kinds the pack carries today", () => {
+  it("ships a schema for exactly the six record kinds the pack carries today", () => {
     expect(kindsWithSchema.map((entry) => entry.kind)).toEqual([
       "zone",
       "prop",
       "flag",
       "prank",
       "character",
+      // CUT-001 authored cutscene.schema.json as the JSON-Schema mirror of
+      // packages/cutscene/src/timeline.ts, the only timeline parser.
+      "cutscene",
     ]);
     // Schema files are named after the content-ID prefix, not after the kind stem:
     // `tools/content-validate/src/schemas.ts` resolves a record through `schemaKindForPrefix`, so a
@@ -96,12 +99,7 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
   });
 
   it("leaves every unauthored kind explicitly schema-less instead of covered", () => {
-    expect(kindsWithoutSchema.map((entry) => entry.kind)).toEqual([
-      "stunt",
-      "challenge",
-      "bark",
-      "cutscene",
-    ]);
+    expect(kindsWithoutSchema.map((entry) => entry.kind)).toEqual(["stunt", "challenge", "bark"]);
   });
 
   it("declares the manifest schema once plus one file per covered kind", () => {

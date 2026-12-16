@@ -10,9 +10,9 @@
  * This package holds **data and constants**, not behaviour: the CLI that enforces them
  * is `tools/content-validate`, and the eslint boundary admits only `@rbr2/shared` to the
  * CLI's own sources (`tools` … `src`) — which is why that CLI reads the schema files off
- * disk instead of importing them (CONTENT-001 packet note 1). Nothing is imported here at
- * all, so a future apps/web boot can name this package without a schema validator entering
- * the browser bundle.
+ * disk instead of importing them (CONTENT-001 packet note 1). The only things imported here
+ * are this package's own shipped JSON records (CUT-001's `SHIPPED_CUTSCENES` below), so a
+ * browser boot can name this package and pull in data — never a schema validator.
  *
  * Convention this package declares (CONTENT-001): a file inside a pack directory wraps
  * its records under a key equal to the plural of the record kind (`{ "props": [ … ] }`),
@@ -27,6 +27,8 @@
  * `contentIdPrefixOf`); content ids are stable strings — "changing IDs is a breaking
  * content change" (07).
  */
+
+import shippedCutscenes from "../json/cutscenes/class_bored.json";
 
 export const CONTENT_PACKAGE = "@rbr2/content";
 
@@ -134,7 +136,10 @@ export const CONTENT_RECORD_KINDS: readonly ContentRecordKind[] = Object.freeze(
     dir: `${CONTENT_JSON_DIR}/cutscenes`,
     recordKey: "cutscenes",
     prefix: "cutscene",
-    schema: null,
+    // CUT-001 authored both halves: the record grammar lives in
+    // packages/cutscene/src/timeline.ts and this schema is its JSON-Schema mirror, so the pack's
+    // shape pass can check a timeline before anything at runtime tries to parse it.
+    schema: "cutscene.schema.json",
   }),
 ]);
 
@@ -147,5 +152,20 @@ export const CONTENT_DIRS: readonly string[] = Object.freeze(
 export const CONTENT_SCHEMA_FILES: readonly string[] = Object.freeze([
   "manifest.schema.json",
   ...CONTENT_RECORD_KINDS.flatMap((entry) => (entry.schema === null ? [] : [entry.schema])),
+]);
+
+/**
+ * The shipped cutscene records, as the pack holds them (CUT-001).
+ *
+ * Raw records, not parsed timelines: the timeline grammar and its parser belong to
+ * `@rbr2/cutscene` (`packages/cutscene/src/timeline.ts`), and this package stays behaviour-free
+ * (07 "Content architecture"). The composition root passes these to `boot()`, which hands them to
+ * the cutscene runtime; `cutscene.schema.json` is what the shape pass checks them against here.
+ *
+ * Frozen, like everything else this package exports — a cutscene the runtime has already read must
+ * not be editable by whatever it is passed to.
+ */
+export const SHIPPED_CUTSCENES: readonly Record<string, unknown>[] = Object.freeze([
+  shippedCutscenes,
 ]);
 

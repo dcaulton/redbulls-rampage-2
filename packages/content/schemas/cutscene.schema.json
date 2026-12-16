@@ -1,0 +1,152 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/cutscene",
+  "title": "Cutscene record (02:458-463 cutscene index, 07:356-383 step grammar)",
+  "description": "One file per cutscene under json/cutscenes/. `steps` is 07:361's grammar verbatim — `{ \"type\": \"pauseGame\" | \"setCamera\" | \"panel\" | \"bark\" | \"anim\" | \"wait\" | \"fadeOut\" | \"fadeIn\" | \"resumeGame\", ... }` — and this schema is its JSON-Schema mirror of packages/cutscene/src/timeline.ts, which is the only parser (07:361 itself calls the grammar's prose form ambiguous, so a second parser here would be a second opinion nobody asked for; CONTENT-001 set the precedent by mirroring pranks/definition.ts instead). `packages/cutscene/src/timeline.test.ts` asserts that a record this schema accepts is a record the parser accepts. `cast` is `char.*` only (07:365 `actor: \"char.beulah\"`) and `barkId` is `bark.*`; both namespaces are reference-checked pack-wide, which is why the shipped record authors neither.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "cast", "steps"],
+  "properties": {
+    "$comment": { "type": "string" },
+    "id": {
+      "type": "string",
+      "pattern": "^cutscene\\.[a-z0-9]+(_[a-z0-9]+)*$"
+    },
+    "cast": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/characterId" },
+      "description": "The \"Cast\" column of 02:460. The parser enforces the namespace and the pack's cross-reference pass enforces existence, so a cast list cannot name a character that was never authored (D-203's rule for everything else)."
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": { "type": { "const": "pauseGame" }, "$comment": { "type": "string" } },
+            "description": "07:362 — freeze the open world while the sequence plays. The runtime treats only this step as a pause request; the cutscene's own lifetime is what gates simulation (docs/packets/CUT-001.md Notes 2), so a timeline that omits this step still pauses and still resumes."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "preset"],
+            "properties": {
+              "type": { "const": "setCamera" },
+              "preset": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
+                "description": "07:363 spells it `classroom_wide`. A free snake token, not an id: no camera-preset registry exists yet, and giving it a dotted namespace would make the cross-reference pass warn about a namespace no record owns."
+              },
+              "$comment": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "asset"],
+            "properties": {
+              "type": { "const": "panel" },
+              "asset": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
+                "description": "07:364's comic-panel step. A free snake token rather than an `asset.`/`vfx.` reference: 06:373's storyboard is TODO and no asset-manifest entry exists for panel art yet (ART-001), so a reference here would be a promise the pack cannot keep."
+              },
+              "ms": { "$ref": "#/definitions/stepDurationMs" },
+              "$comment": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "speaker", "barkId"],
+            "properties": {
+              "type": { "const": "bark" },
+              "speaker": { "$ref": "#/definitions/characterId" },
+              "barkId": {
+                "type": "string",
+                "pattern": "^bark\\.[a-z0-9]+(_[a-z0-9]+)*$",
+                "description": "07:366. The runtime forwards this as `audio.bark` with `source: \"cutscene\"` (events.ts:242-246); the audio side has no bark record to resolve it against yet, which is why the shipped record authors none."
+              },
+              "ms": { "$ref": "#/definitions/stepDurationMs" },
+              "$comment": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "actor", "clip"],
+            "properties": {
+              "type": { "const": "anim" },
+              "actor": { "$ref": "#/definitions/characterId" },
+              "clip": {
+                "type": "string",
+                "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
+                "description": "07:365 `clip: \"angry_slam\"` — a key of the actor record's `animationClips` table (char.schema.json), which is why it is a bare snake token and not a namespaced id. json/cutscenes/class_bored.json uses Roger's `bored_in_class`."
+              },
+              "ms": { "$ref": "#/definitions/stepDurationMs" },
+              "$comment": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type", "ms"],
+            "properties": {
+              "type": { "const": "wait" },
+              "ms": { "$ref": "#/definitions/stepDurationMs" },
+              "$comment": { "type": "string" }
+            },
+            "description": "07:367 — the only step whose `ms` is required, because a wait with no duration would hold the cutscene open forever."
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": { "const": "fadeOut" },
+              "ms": { "$ref": "#/definitions/stepDurationMs" },
+              "$comment": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": { "const": "fadeIn" },
+              "ms": { "$ref": "#/definitions/stepDurationMs" },
+              "$comment": { "type": "string" }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["type"],
+            "properties": {
+              "type": { "const": "resumeGame" },
+              "$comment": { "type": "string" }
+            },
+            "description": "07:368. Optional and non-load-bearing: simulation resumes when the cutscene ends, so a record that drops this step still hands control back."
+          }
+        ]
+      }
+    }
+  },
+  "definitions": {
+    "characterId": {
+      "type": "string",
+      "pattern": "^char\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$"
+    },
+    "stepDurationMs": {
+      "type": "number",
+      "exclusiveMinimum": 0,
+      "maximum": 10000000,
+      "description": "Milliseconds, mirroring the parser's `ms` rule: a positive finite number no longer than MAX_STEP_DURATION_MS in packages/cutscene/src/timeline.ts. A step that could never be reached would make the timeline un-advanceable, which makes a stuck cutscene indistinguishable from a finished one."
+    }
+  }
+}
