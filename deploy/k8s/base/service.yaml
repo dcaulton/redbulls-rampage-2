@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: rbr2-web
+  namespace: redbulls-rampage
+  labels:
+    app.kubernetes.io/name: rbr2-web
+    app.kubernetes.io/component: web
+    app.kubernetes.io/part-of: redbulls-rampage
+spec:
+  # 07:483 — ClusterIP. Nothing in v0.1 needs an external address; the Ingress is the only way in,
+  # so there is no LoadBalancer/NodePort to leave open.
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: rbr2-web
+    app.kubernetes.io/component: web
+  ports:
+    # 80 -> 8080: clients and the Ingress speak the conventional port, the container keeps its
+    # unprivileged one. Naming the port lets deployment.yaml's probes refer to it as `http`.
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP

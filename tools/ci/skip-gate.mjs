@@ -22,6 +22,15 @@ import process from "node:process";
 // reads as "did not run". What the browser still cannot drive (walking Roger, pulling a prank: no
 // input adapter, no prank executor in boot's loop) is a *coverage gap*, recorded in
 // docs/packets/SMOKE-001.md and annotated on the Playwright run, not a skipped gate.
+//   perf:    see below.
+//   assets:  see below.
+//
+// DEPLOY-001 retired the `docker:build` entry that used to sit here. `deploy/docker/Dockerfile` has
+// landed, so `pnpm docker:build` now runs `docker build` for real; routing a gate that runs back
+// through this file is the lie this map exists to prevent — a skip record reads as "did not run",
+// and after DEPLOY-001 it would also be how a container that was never built reaches a cluster.
+// tools/ci/docker-build.sh still skips, with a reason, on a machine that genuinely has no container
+// runtime — but that branch no longer has an entry to borrow, and RBR2_NO_SKIPS=1 turns it red.
 const SKIP_REASONS = {
   perf: {
     reason:
@@ -33,12 +42,6 @@ const SKIP_REASONS = {
     reason: "No committed asset pipeline yet — assets/ does not exist.",
     owner: "ART-001 (art pipeline) + CONTENT-001 (content ids)",
     followUp: "tools/ci/README.md#assets",
-  },
-  "docker:build": {
-    reason:
-      "deploy/Dockerfile has not landed; deploy/** is Deployment-workstream territory.",
-    owner: "DEPLOY-001 (Dockerfile + nginx + k8s base)",
-    followUp: "tools/ci/README.md#dockerbuild",
   },
 };
 

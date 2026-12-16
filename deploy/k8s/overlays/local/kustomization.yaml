@@ -1,0 +1,43 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# A throwaway cluster on a workstation (kind/minikube/k3d), used to answer "do these manifests
+# actually apply and serve" without touching the cluster that owns redbulls-rampage.dcaulton.dev.
+# Not a development environment for the app itself — `pnpm dev` is that.
+#
+#   kind create cluster
+#   pnpm docker:build                                   # produces rbr2-web:ci
+#   kind load docker-image rbr2-web:ci
+#   kubectl apply -k deploy/k8s/overlays/local
+#   kubectl -n redbulls-rampage port-forward svc/rbr2-web 8080:80
+#   curl -s localhost:8080/healthz                      # -> ok
+#
+# Deliberate differences from prod, all of them so a local run does not need a registry, a DNS
+# record, or a certificate:
+
+resources:
+  - ../../base
+
+patches:
+  # No certificate exists for a cluster on a laptop, and the base Ingress declares TLS. Dropping the
+  # tls block and the hostname keeps `kubectl apply` from creating a Secret nobody can satisfy.
+  - path: ingress-local.yaml
+  # The image is loaded with `kind load docker-image`, so the kubelet must be told not to ask a
+  # registry for it. Done as a patch rather than via the images transformer's `pullPolicy` field
+  # because that field needs kustomize newer than the one bundled in the tooling most people have
+  # installed — verified against kustomize as shipped in alpine/k8s:1.31.9, which rejects it with
+  # `invalid Kustomization: json: unknown field "pullPolicy"`.
+  - path: deployment-local.yaml
+
+# One replica: a single-node kind cluster gains nothing from two, and it halves the memory the
+# throwaway cluster needs.
+replicas:
+  - name: rbr2-web
+    count: 1
+
+images:
+  # The local image, built by `pnpm docker:build` as rbr2-web:ci and loaded into the cluster rather
+  # than pushed anywhere.
+  - name: rbr2-web
+    newName: rbr2-web
+    newTag: ci

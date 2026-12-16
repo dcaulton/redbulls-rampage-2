@@ -1,0 +1,47 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# The environment that answers to redbulls-rampage.dcaulton.dev (07:467, D-909).
+#
+# This overlay carries only what differs between "the app" and "the app, live": replica count and the
+# immutable image tag. Registry/repo stay in base/kustomization.yaml, so a registry move is one edit
+# in one file rather than a hunt through overlays.
+
+resources:
+  - ../../base
+
+labels:
+  - includeSelectors: false
+    pairs:
+      app.kubernetes.io/version: placeholder-set-the-tag
+      environment: prod
+
+# Tag policy (07:461): immutable, git-SHA based, never `latest`.
+#
+# Do not hand-edit the tag. Set it as part of the deploy so the manifest in git and the bytes in the
+# registry cannot drift apart:
+#
+#   cd deploy/k8s/overlays/prod
+#   kustomize edit set image rbr2-web=docker.io/dcaulton/redbulls-rampage:$(git rev-parse --short HEAD)
+#   kubectl apply -k .
+#
+# The placeholder tag below is intentionally unresolvable: applying this overlay without running the
+# command above fails at image pull with a NameNotFound, which is a loud, correct failure. A tag that
+# silently pointed at some old image would be the worse outcome.
+images:
+  - name: rbr2-web
+    newName: docker.io/dcaulton/redbulls-rampage
+    newTag: placeholder-set-the-tag
+
+replicas:
+  - name: rbr2-web
+    count: 2
+
+# Not here on purpose:
+#   - TLS/issuer patch: 07:489 leaves the ClusterIssuer name open. Add
+#       patches: [{ path: ingress-tls.yaml }]
+#     plus `cert-manager.io/cluster-issuer` on the Ingress once the name is known, then HSTS
+#     (see the note at the bottom of base/ingress.yaml for why HSTS waits).
+#   - imagePullSecrets: base assumes the nodes can pull from the registry. If they cannot, add
+#       { apiVersion: v1, kind: ServiceAccount, ... } plus a docker-registry secret here —
+#       deploy/README.md carries the command.
