@@ -22,7 +22,7 @@ low-poly rigid part hierarchy from primitives, write glTF 2.0 binary plus the bi
   attachments:[{piece,node,defaultVisible}], bounds, triangles, sha256 }`.
 - Morphs are emitted **always**, index-stable even at 0: `squash`,`stretch` on `torso`; `blink`,`mouth_open` on
   `head`.
-- Fixture tests: minimal prefab → 15-node tree, 2 morph-target meshes, 1..8 materials, glb JSON chunk round-trips
+- Fixture tests: minimal prefab → 16-node rig + 4 `attach_*` children (20 total), 2 morph-target meshes, 1..9 materials, glb JSON chunk round-trips
   through the package's own reader.
 - No Three.js anywhere in the tool (07:25); deps limited to `node` + a small glb writer (+ the repo's `ajv`).
 - `lint`, `typecheck` (16 projects after this package), `test` pass; `pnpm build` of `apps/web` unchanged.

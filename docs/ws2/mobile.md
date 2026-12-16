@@ -6,7 +6,7 @@ implement or stub, and the reason every WS2 asset stays reducible.
 ## Assets (already reducible by contract)
 
 - Same `.glb` + `.binder.json` as desktop; **no separate mobile asset set**.
-- One rigid rig, ≤ 8 material slots, exactly 4 morph targets, no textures, no skins, no animations.
+- One rigid rig, ≤ 9 material slots (the full closed vocabulary), exactly 4 morph targets, no textures, no skins, no animations.
 - Generic tier: one `char.generic_v1` asset; variation is `heightScaleRange`, `girthRange`, `varySlots`,
   `attachSets`, bounded by `variation.maxVariants`.
 
