@@ -26,19 +26,40 @@ pipeline starts lying. So:
 | Typecheck | `pnpm typecheck` | `pnpm -r typecheck` + `tsconfig.tests.json` | runs |
 | Unit | `pnpm test` | `vitest.config.ts` | runs |
 | Integration | `pnpm test:integration` | `vitest.integration.config.ts` | runs |
-| Content validation | `pnpm content:validate` | `packages/content/json/**` | skip → CONTENT-001 |
+| Content validation | `pnpm content:validate` | `packages/content/json/**` | runs (since CONTENT-001) |
 | Asset manifest | `pnpm assets:validate` | `assets/manifest.json` | skip → ART-001 |
 | Build | `pnpm build` | `apps/web` | runs |
 | Container | `pnpm docker:build` | `deploy/Dockerfile` | skip → DEPLOY-001 |
-| Browser smoke | `pnpm test:e2e` | Playwright + drivable loop | skip → SMOKE-001, CORE-002 |
+| Browser smoke | `pnpm test:e2e` | built `apps/web/dist` + Chrome/SwiftShader | runs (since SMOKE-001) |
 
 ### e2e
 
-Playwright is not a dependency yet and `apps/web` has no gameplay to drive;
-ARCH-001 shipped the boot shell only. Owner: **SMOKE-001** (Wave 1 order 14),
-which needs GRND-001, RNDR-001, CORE-002, PRNK-001 and UI-001 first. The smoke
-target is the vertical slice in `08_AGENT_WORKFLOW.md:431-445`, and 08:444/08:63
-leave "which scenario is the CI gate" as an open workflow TODO.
+`pnpm test:e2e` runs `playwright test` against the **built** `apps/web/dist`, served by
+`vite preview` (`playwright.config.ts`, `e2e/smoke.spec.ts`). SMOKE-001 landed it and deleted the
+`e2e` / `test:e2e` entries from `skip-gate.mjs`; they must not come back. A gate that runs and is
+recorded as skipped is precisely the lie this directory exists to prevent.
+
+Two properties are load-bearing:
+
+- **`?renderer=webgl2` is authoritative.** `apps/web/src/dev-flags.ts` treats it as a demand, not a
+  preference: if WebGL2 cannot be provided, boot shows the 07:399 error screen and the gate goes red
+  rather than quietly testing a backend nobody asked for (08:446 names the WebGL2 fallback as the
+  thing that must pass). Chrome therefore runs with `--use-gl=angle --use-angle=swiftshader
+  --enable-unsafe-swiftshader --ignore-gpu-blocklist`; `--enable-unsafe-swiftshader` became mandatory
+  in Chrome M137, so a driver update can turn this gate red without anything in the repo changing.
+- **The browser is the host's Chrome** (`channel: "chrome"`), so the gate never downloads a Playwright
+  browser. `RBR2_E2E_CHANNEL=` (empty) selects Playwright's own Chromium instead, which then needs
+  `npx playwright install --with-deps chromium`. `RBR2_E2E_PORT` moves the preview server off 4173.
+
+One worker, no retries: the tick-rate and freeze assertions are timing assertions, and two browsers on
+one CPU make them lie. Video is off because Playwright renders it with a bundled ffmpeg binary — the
+same download this gate avoids — so failures carry a trace (`pnpm exec playwright show-trace
+artifacts/playwright/<test>/trace.zip`) and a screenshot instead. The workflow uploads
+`artifacts/playwright*`.
+
+What the browser still cannot drive — walking Roger, pulling a prank, because boot's loop registers
+only physics and heat — is a **coverage gap** recorded in `docs/packets/SMOKE-001.md` and annotated on
+the run itself, not a skipped gate.
 
 ### perf
 
@@ -65,8 +86,11 @@ exists the gate also requires `apps/web/dist`, so it must run after `pnpm build`
 pnpm lint && pnpm typecheck && pnpm test && pnpm test:integration && pnpm build
 pnpm content:validate && pnpm assets:validate && pnpm docker:build && pnpm test:e2e
 
+# `test:e2e` needs a build to preview, so order it after `pnpm build` — the Playwright
+# webServer runs `vite preview`, which refuses to start on an empty `apps/web/dist`.
+
 # Prove the gates are not skipping quietly before a release:
-RBR2_NO_SKIPS=1 pnpm test:e2e
+RBR2_NO_SKIPS=1 pnpm docker:build   # exits 1 while deploy/** has not landed
 ```
 
 `artifacts/` is gitignored; `gate-skips.json` is uploaded as a workflow artifact
