@@ -58,6 +58,10 @@
       "description": "02:523 accepts \"a placeholder or approved model\"; this records which, so CHAR-001's placeholder is never mistaken for final art. 06:195's silhouette readability test is what moves a record to \"approved\"."
     },
     "stance": { "$ref": "#/definitions/stance" },
+    "prefab": {
+      "$ref": "#/definitions/prefab",
+      "description": "The machine-readable body this character will be built from: metres, material slots, morph defaults and worn pieces (docs/ws2/05_parameter_schema.md). Optional by design and optional forever — every record authored before CHAR-002 keeps validating without it, because `charpipe` is the only consumer and it iterates the records that carry one. `tools/charpipe` (CHRP-001) is the sole producer of the `.glb` this compiles to, so no other tool may author the same body twice (CCR-1). It never touches `modelStage`: a prefab on a `placeholder` record is a placeholder body (02:523)."
+    },
     "silhouette": {
       "type": "array",
       "minItems": 1,
@@ -207,6 +211,316 @@
         },
         "loop": { "type": "boolean" }
       }
+    },
+    "prefabProportions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "heightMetres",
+        "shoulderWidthMetres",
+        "hipWidthMetres",
+        "torsoHeightMetres",
+        "torsoDepthMetres",
+        "headRadiusMetres",
+        "armUpperMetres",
+        "armLowerMetres",
+        "armRadiusMetres",
+        "legUpperMetres",
+        "legLowerMetres",
+        "legRadiusMetres",
+        "footLengthMetres",
+        "bellyMetres"
+      ],
+      "description": "The measurements charpipe builds the rigid mesh from: metres, body space, Y-up, +Z forward, origin between the feet — the convention `entity-visuals.ts` already uses when it measures a capsule tip-to-tip (docs/ws2/05_parameter_schema.md). All fourteen keys are required, because a missing limb length is a number the converter would have to invent. Consistency rule CHRP-001 enforces: `heightMetres` must fall inside `legUpper + legLower + torsoHeight + 2 * headRadius` plus or minus 10 percent.",
+      "properties": {
+        "heightMetres": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Crown to floor, in the same tip-to-tip convention `entity-visuals.ts` measures a placeholder capsule with — Roger's today stands 1.9 m tall, so the collider and the mesh disagree by however far this key strays. The ±10% consistency rule above is internal to the proportions; CHRP-001 is what enforces it."
+        },
+        "shoulderWidthMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Outer-to-outer width across the shoulder line." },
+        "hipWidthMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Outer-to-outer width across the hip line." },
+        "torsoHeightMetres": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Shoulder line to hip line — the height of the rigid `torso` box, so it is a measured key rather than something derived from depth."
+        },
+        "torsoDepthMetres": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Front-to-back thickness only. It feeds the torso box and deliberately takes no part in the height sum."
+        },
+        "headRadiusMetres": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Radius of the head sphere. The height rule counts two of them, chin to crown."
+        },
+        "armUpperMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Shoulder to elbow." },
+        "armLowerMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Elbow to wrist. 02:62's \"long orangutan arms\" is a ratio of armUpper+armLower to legUpper+legLower, which is why both are separate keys." },
+        "armRadiusMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Radius of the arm capsule/cylinder." },
+        "legUpperMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Hip to knee." },
+        "legLowerMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Knee to ankle." },
+        "legRadiusMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Radius of the leg capsule/cylinder." },
+        "footLengthMetres": { "type": "number", "exclusiveMinimum": 0, "description": "Heel to toe along +Z, the direction the rig faces." },
+        "bellyMetres": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Girth offset applied to the torso and hips. `minimum`, not `exclusiveMinimum`: 0 is a legal flat constitution, and this is the key 06:189's generic girth range writes through."
+        }
+      }
+    },
+    "prefabSlotName": {
+      "type": "string",
+      "enum": ["skin", "hair", "eye", "jersey", "jumpsuit", "cap", "shoe", "apron", "backpack"],
+      "description": "The closed material-slot vocabulary (docs/ws2/05_parameter_schema.md). Closed on purpose: these strings become glTF material names, and the designer, charpipe and the renderer all branch on them, so a tenth name is a change to three components rather than a keystroke. `jersey`/`jumpsuit`/`cap` are 02:60-68's named wardrobe, `apron` is D-203's kitchen-only piece, `backpack` is 03:32's carried item, and `skin`/`hair`/`eye` are the body itself."
+    },
+    "prefabSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "color"],
+      "description": "One named material slot: the unit 06:142 authors characters in (\"colour blocks\") and the unit a glb is baked with, so runtime tinting (ws2 README D4) has a stable name to tint.",
+      "properties": {
+        "name": { "$ref": "#/definitions/prefabSlotName" },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$",
+          "description": "sRGB hex, six digits, no alpha — the form `packages/render-three/src/entity-visuals.ts` and glTF's baseColorFactor both accept without a conversion step."
+        },
+        "roughness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Optional. Default 0.85, which is ENTITY_MATERIAL_STYLE's value in the renderer today, so a prefab with no opinion still matches the primitives on screen."
+        },
+        "metalness": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Optional. Default 0, again ENTITY_MATERIAL_STYLE's, because nothing in this school is chrome."
+        }
+      }
+    },
+    "prefabMorphs": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["squash", "stretch", "blink", "mouth_open"],
+      "description": "Exactly four morph targets, each a 0..1 default weight baked into the glb (docs/ws2/05_parameter_schema.md, 07 Q5). The count is a budget, not a taste call: 06:375-400's mobile/desktop budgets and RNDR-002's per-instance morph state both size themselves to four, and a fifth key is a post-v1 change to the converter and the renderer, not a content edit.",
+      "properties": {
+        "squash": { "type": "number", "minimum": 0, "maximum": 1, "description": "Target node `torso`. Landings and the ragdoll's impact beat." },
+        "stretch": { "type": "number", "minimum": 0, "maximum": 1, "description": "Target node `torso`. Jumps and vaults." },
+        "blink": { "type": "number", "minimum": 0, "maximum": 1, "description": "Target node `head`. Keeps idle characters alive without an animation clip." },
+        "mouth_open": { "type": "number", "minimum": 0, "maximum": 1, "description": "Target node `head`. Barks and the BUSTED face (02:82-91)." }
+      }
+    },
+    "prefabAttachment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["piece", "part", "socket", "slot", "visible"],
+      "description": "One wearable piece hung on the rig. `piece`, `part` and `socket` are closed vocabularies because charpipe emits a node per attachment and the renderer toggles it by name — there is no third case to write code for (docs/ws2/05_parameter_schema.md).",
+      "properties": {
+        "piece": {
+          "type": "string",
+          "enum": ["cap", "hair", "apron", "backpack"],
+          "description": "The four pieces canon actually puts on characters: 02:66's cap and kitchen apron, 03:32's backpack, 06:189's generic hair."
+        },
+        "part": {
+          "type": "string",
+          "enum": ["head", "torso"],
+          "description": "The rigid node the piece hangs from. Everything on this rig is rigid, so a piece is parented to a node rather than skinned."
+        },
+        "socket": {
+          "type": "string",
+          "enum": ["top", "back", "front"],
+          "description": "Where on that node it sits — `top` for the cap 02:66 wears sideways, `back` for the backpack, `front` for the apron."
+        },
+        "slot": {
+          "$ref": "#/definitions/prefabSlotName",
+          "description": "The material slot this piece draws its colour from. It must name a slot the same record declares; draft-07 cannot compare two array items, so pack.test.ts enforces that pairing."
+        },
+        "visible": {
+          "type": "boolean",
+          "description": "Whether the piece starts worn. D-203 is why this exists: the apron is modelled and bound but starts hidden, and the kitchen outfit is what shows it. On the generic tier every entry is false — a catalogue of what that skeleton could wear, not what it wears."
+        }
+      }
+    },
+    "prefabOutfit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "wornWhen", "pieces"],
+      "description": "A named subset of `attachments` for one context — the machine-readable twin of the record-level `outfits` entry it shares a `name` with, so 02:60-68 stays readable prose while the renderer gets a list of pieces to toggle.",
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Lower snake, the same grammar as an animation clip key." },
+        "wornWhen": {
+          "type": "string",
+          "enum": ["default", "kitchen"],
+          "description": "The two contexts 02:60-68 and 03:32 name, mirroring the record-level `outfit.wornWhen`. Exactly one outfit of a named record is `default`."
+        },
+        "pieces": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["cap", "hair", "apron", "backpack"] },
+          "description": "The pieces this outfit wears. Every entry must be a piece the same record declares in `attachments` — checked in pack.test.ts, not here."
+        }
+      }
+    },
+    "prefabVariation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["heightScaleRange", "girthRange", "varySlots", "attachSets", "maxVariants"],
+      "description": "The generic tier's closed menu (docs/ws2/05_parameter_schema.md), and what makes 06:189's \"generic teachers, hall monitors, VP/principal, students... shared skeletons\" cost one rig instead of four. Ranges, not values: the record describes the population a variant is drawn from, and the draw happens at load. Forbidden on named records.",
+      "properties": {
+        "heightScaleRange": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0.85, "maximum": 1.15 },
+          "description": "[min, max] multiplier on the shared base height, clamped to the window 05 fixes so a student and a principal stay on one skeleton."
+        },
+        "girthRange": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number", "minimum": 0, "maximum": 0.15 },
+          "description": "[min, max] metres added to `bellyMetres`. The ceiling keeps the silhouette readable (06:195) instead of a blob."
+        },
+        "varySlots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["hair", "eye", "jersey", "jumpsuit", "cap", "shoe", "apron", "backpack"] },
+          "description": "Which slots may be recoloured between variants. `skin` is absent from this vocabulary on purpose: 06:189's shared skeleton keeps one skin per base, and RNDR-002 clones a material per varying slot, so a longer list is more clones."
+        },
+        "attachSets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": { "type": "string", "enum": ["cap", "hair", "apron", "backpack"] }
+          },
+          "description": "The variants' whole wardrobe: each inner list is one combination of declared attachment pieces a variant may wear. An empty combination is not allowed — \"wears nothing\" is the record wearing no attachments, not a menu entry."
+        },
+        "maxVariants": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "How many distinct variants this record may produce. RNDR-002 uses it to cap distinct material clones, which is why it is bounded and why it is content's decision rather than the renderer's."
+        }
+      }
+    },
+    "prefab": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "tier", "rig", "proportions", "slots"],
+      "description": "One rigid `biped_v1` body described in metres, closed vocabularies and named material slots (docs/ws2/05_parameter_schema.md). The tier half of the block is 06:142-196's two production routes: a named character gets its own body, 06:189's generic cast shares one. Everything else exists so `tools/charpipe` can be deterministic — JSON in, one .glb out, no importer and no hand-edited binary (CCR-1).",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "const": 1,
+          "description": "Version of this block itself, so a future `biped_v2` or a unit change is a numbered migration rather than a silent re-author of every record."
+        },
+        "tier": {
+          "type": "string",
+          "enum": ["named", "generic"],
+          "description": "06:142-196's split. `named` = one body and one .glb per record; `generic` = 06:189's shared skeleton plus a closed variation menu. It drives what the converter may emit, never what the character looks like."
+        },
+        "rig": {
+          "type": "string",
+          "const": "biped_v1",
+          "description": "The one part hierarchy (CHRP-001's 16-node rigid mesh) every character shares. A const, not an enum: a second rig is an architecture change, and CHRP-001 emits one .glb per `rig` for the generic tier."
+        },
+        "proportions": { "$ref": "#/definitions/prefabProportions" },
+        "slots": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/prefabSlot" },
+          "contains": {
+            "type": "object",
+            "required": ["name"],
+            "properties": { "name": { "const": "skin" } }
+          },
+          "description": "06:142's \"colour blocks\" as named material slots: the glTF material names charpipe bakes and the renderer may tint per instance. `skin` is always required — it is the one surface the variation menu may not recolour, and a body with no skin surface cannot pass 06:195's silhouette test. `uniqueItems` catches a copy-pasted duplicate slot; two slots sharing one name with different colours is caught by the pack test, because draft-07 cannot compare a field across array items."
+        },
+        "morphs": {
+          "$ref": "#/definitions/prefabMorphs",
+          "description": "The four morph-target defaults. Required for a named character (06:375-400 caps the count at four); the generic tier omits it and inherits the shared body's zeroed targets."
+        },
+        "attachments": {
+          "type": "array",
+          "maxItems": 12,
+          "items": { "$ref": "#/definitions/prefabAttachment" },
+          "description": "Wearable pieces hung on sockets instead of modelled into the body: 02:60-68's cap, backpack and kitchen-only apron, plus 06:189's generic hair. Capped at the closed product of the three vocabularies (4 pieces x 2 parts x 3 sockets) — more hung pieces than that is a modelling decision no document has authored. A `named` record needs at least one; every `generic` entry is a hidden catalogue row."
+        },
+        "outfits": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/definitions/prefabOutfit" },
+          "description": "Named subsets of `attachments` per context — the machine-readable twin of the record-level `outfits` prose list, and what turns D-203's \"apron only in the kitchen\" into a switchable set rather than a second model. Forbidden on `generic`: canon gives the generic cast no wardrobe (06:189). A `named` record must carry one outfit whose `wornWhen` is `default`."
+        },
+        "variation": { "$ref": "#/definitions/prefabVariation" }
+      },
+      "allOf": [
+        {
+          "description": "The `named` row of docs/ws2/05_parameter_schema.md's tier matrix: own proportions, own morphs, at least one worn piece and a default outfit, and no variation menu — a named character is not assembled from a menu.",
+          "if": { "type": "object", "required": ["tier"], "properties": { "tier": { "const": "named" } } },
+          "then": {
+            "type": "object",
+            "required": ["morphs", "attachments", "outfits"],
+            "not": { "type": "object", "properties": { "variation": {} }, "required": ["variation"] },
+            "properties": {
+              "morphs": {},
+              "attachments": { "type": "array", "minItems": 1 },
+              "outfits": {
+                "type": "array",
+                "minItems": 1,
+                "contains": {
+                  "type": "object",
+                  "required": ["wornWhen"],
+                  "properties": { "wornWhen": { "const": "default" } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "The `generic` row: the menu is mandatory, because it is the only difference between two generic records; outfits are forbidden; and every catalogue attachment is hidden, so 06:189's shared skeleton never wears a cap by accident. Morphs may be present only as the four zeros the shared body already carries.",
+          "if": { "type": "object", "required": ["tier"], "properties": { "tier": { "const": "generic" } } },
+          "then": {
+            "type": "object",
+            "required": ["variation"],
+            "not": { "type": "object", "properties": { "outfits": {} }, "required": ["outfits"] },
+            "properties": {
+              "variation": {},
+              "attachments": {
+                "type": "array",
+                "not": {
+                  "type": "array",
+                  "contains": {
+                    "type": "object",
+                    "required": ["visible"],
+                    "properties": { "visible": { "const": true } }
+                  }
+                }
+              },
+              "morphs": {
+                "type": "object",
+                "properties": {
+                  "squash": { "type": "number", "const": 0 },
+                  "stretch": { "type": "number", "const": 0 },
+                  "blink": { "type": "number", "const": 0 },
+                  "mouth_open": { "type": "number", "const": 0 }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }

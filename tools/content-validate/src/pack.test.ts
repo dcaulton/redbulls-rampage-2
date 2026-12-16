@@ -11,7 +11,7 @@
  * Records run against permissive schemas so a schema complaint cannot mask a pack complaint; the
  * last block is the exception, running a small pack against the real `packages/content/schemas`.
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -511,7 +511,28 @@ interface ShippedCharacter extends Labelled {
   modelStage: string;
   stance: { capsuleRadiusMetres: number; capsuleHalfHeightMetres: number; massKg: number };
   movementSet: string[];
+  outfits: { name: string; wornWhen: string }[];
   animationClips: Record<string, { states: string[]; loop: boolean }>;
+  /** Optional here because it is optional in the schema — CHAR-002 keeps every older record legal. */
+  prefab?: ShippedPrefab;
+}
+/** `definitions.prefab` as the pack writes it (docs/ws2/05_parameter_schema.md). */
+interface ShippedPrefab {
+  version: number;
+  tier: string;
+  rig: string;
+  proportions: Record<string, number>;
+  slots: { name: string; color: string; roughness?: number; metalness?: number }[];
+  morphs?: Record<string, number>;
+  attachments: { piece: string; part: string; socket: string; slot: string; visible: boolean }[];
+  outfits?: { name: string; wornWhen: string; pieces: string[] }[];
+  variation?: {
+    heightScaleRange: number[];
+    girthRange: number[];
+    varySlots: string[];
+    attachSets: string[][];
+    maxVariants: number;
+  };
 }
 interface ShippedManifest {
   schemaVersion: number;
@@ -765,6 +786,99 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       expect(clip.states.length).toBeGreaterThan(0);
       expect(typeof clip.loop).toBe("boolean");
     }
+  });
+
+  it("cross-checks Roger's prefab against itself: declared slots, declared pieces", () => {
+    // CHAR-002's two cross-field rules, which no JSON Schema can state: draft-07 can test an array item
+    // against a fixed vocabulary but never against a sibling array. So `attachments[].slot` naming a
+    // slot the record does not declare, and `outfits[].pieces` wearing a piece the record does not
+    // declare, are pack rules — and both would otherwise reach CHRP-001 as a missing material or a
+    // phantom node in the .glb. Slot-name uniqueness lives here too, for the same reason: two `jersey`
+    // slots with different colours are schema-clean, and one of them would silently win at bake time.
+    const record = must(
+      shippedCharacters.find((character) => character.id === "char.roger"),
+      "char.roger",
+    );
+    const prefab = must(record.prefab, "char.roger `prefab`");
+    expect(prefab.version, "one version, bumped only with a migration").toBe(1);
+    expect(prefab.tier).toBe("named");
+    expect(prefab.rig).toBe("biped_v1");
+    expect(Object.keys(prefab.proportions)).toHaveLength(14);
+
+    const slotNames = prefab.slots.map((entry) => entry.name);
+    expect(new Set(slotNames).size, "no slot name declared twice").toBe(slotNames.length);
+    expect(slotNames).toContain("skin");
+    for (const attachment of prefab.attachments) {
+      expect(
+        slotNames,
+        `attachment ${attachment.piece} draws colour from declared slot ${attachment.slot}`,
+      ).toContain(attachment.slot);
+    }
+    const declaredPieces = new Set(prefab.attachments.map((entry) => entry.piece));
+    for (const outfit of prefab.outfits ?? []) {
+      for (const piece of outfit.pieces) {
+        expect([...declaredPieces], `outfit ${outfit.name} wears declared piece ${piece}`).toContain(piece);
+      }
+    }
+    // The machine half and the prose half are the same pair of outfits: same names, same contexts, same
+    // order. Record-level `outfits` stays the readable item list, `prefab.outfits` is what the renderer
+    // toggles, and the twin is only worth having if a name cannot drift from one side to the other
+    // (02:60-68, D-203).
+    expect(
+      (prefab.outfits ?? []).map((outfit) => `${outfit.name}:${outfit.wornWhen}`),
+      "prefab.outfits mirrors the record's outfits entry for entry",
+    ).toEqual(record.outfits.map((outfit) => `${outfit.name}:${outfit.wornWhen}`));
+    expect(prefab.attachments.find((entry) => entry.piece === "apron")?.visible, "D-203").toBe(false);
+
+    // And the same two rules for the half of the block no shipped record populates yet. docs/ws2/05's
+    // `varySlots` subset rule and `attachSets` rule are both cross-array, so neither is stateable in
+    // draft-07; writing them here over EVERY prefab rather than only over Roger means CHAR-004's four
+    // generic records are checked the moment they land instead of the first time someone reads the doc.
+    for (const character of shippedCharacters) {
+      const block = character.prefab;
+      if (block === undefined) continue;
+      const declared = new Set(block.slots.map((entry) => entry.name));
+      const pieces = new Set(block.attachments.map((entry) => entry.piece));
+      for (const slotName of block.variation?.varySlots ?? []) {
+        expect([...declared], `${character.id} varies declared slot ${slotName}`).toContain(slotName);
+        expect(slotName, `${character.id} may not vary its skin`).not.toBe("skin");
+      }
+      for (const attachSet of block.variation?.attachSets ?? []) {
+        for (const piece of attachSet) {
+          expect([...pieces], `${character.id} varies declared piece ${piece}`).toContain(piece);
+        }
+      }
+    }
+  });
+
+  it("gives a prefab to no record the validator does not read", () => {
+    // The two ways this block rots silently: a `prefab` on a kind that has no use for one — a prop with
+    // body proportions nothing loads — and a `prefab` in a file the loader never opens, which reads
+    // exactly like "that character has no prefab". The file list answers the second; pinning which
+    // records carry one answers the first. `["char.roger"]` is this packet's line, and CHAR-004 moves
+    // it on purpose with four generic records rather than anything drifting into place by accident.
+    const characterFiles = readdirSync(join(PACK_ROOT, "characters"))
+      .filter((file) => file.endsWith(".json"))
+      .sort();
+    const carrying = characterFiles.flatMap((file) =>
+      (
+        JSON.parse(readFileSync(join(PACK_ROOT, "characters", file), "utf8")) as {
+          characters: ShippedCharacter[];
+        }
+      )
+        .characters.filter((character) => character.prefab !== undefined)
+        .map((character) => character.id),
+    );
+    expect(carrying).toEqual(["char.roger"]);
+    for (const file of characterFiles) {
+      expect(report.files, `validator opens characters/${file}`).toContain(`characters/${file}`);
+    }
+    const strays = report.files
+      .filter((file) => !file.startsWith("characters/"))
+      .filter(
+        (file) => JSON.stringify(JSON.parse(readFileSync(join(PACK_ROOT, file), "utf8"))).includes('"prefab"'),
+      );
+    expect(strays, "no zone, prop, flag, prank or cutscene record carries a prefab").toEqual([]);
   });
 
   it("puts an interactable inside the boot walk (03 D-502)", () => {
