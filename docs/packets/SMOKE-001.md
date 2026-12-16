@@ -152,3 +152,25 @@ for which branch of that probe it took.
 **CCR for the context docs.** 08:446 says "spawn, move, trigger a prank stub"; the closest thing that
 exists today is "boot, fall, freeze, skip". Either the Wave 1 table gains a drivable-slice line or 446 is
 reworded. Per 08:417 this packet reports rather than edits.
+
+**Close-out, after the merge.** PR #16 merged into `main` as `f9430bc` with both checks green. Three things
+were settled by reading rather than by assuming:
+
+1. **CI agrees with the local box.** The run on the merge commit
+   ([#33](https://github.com/dcaulton/redbulls-rampage-2/actions/runs/49716968154)) completed `success` in
+   1m34s, and `pnpm test:e2e` was re-run on `main` afterwards: 7 passed, 8.5s, exit 0.
+2. **Its one annotation is not this packet's.** The single annotation on the run is GitHub's own warning
+   that `actions/checkout@v4`, `actions/setup-node@v4`, `actions/upload-artifact@v4` and
+   `pnpm/action-setup@v4` still target the deprecated Node 20 runner runtime. It is cosmetic today and
+   eventually will not be; the version bump is a Tooling / Architecture change, not a reason to reopen this
+   gate, so it is recorded here and left alone.
+3. **The probe question from the CI note is still open, and stays open.** Which branch of the
+   "Browser for the smoke gate" probe CI took — the runner's `google-chrome` or `playwright install
+   chromium` — is not answerable from public run metadata: the job and its conclusion are visible, step
+   output is not. The gate is known to have run and passed in CI; it has not been *observed* choosing a
+   browser there. Read that step's output on the next CI run rather than trusting that `ubuntu-latest`
+   still ships Chrome.
+
+Bookkeeping closed with the packet: Wave 1 row 14 flipped to `MERGED`, the tracker's "Current packet" block
+retired to the merged form, and the twelve merged `task/*` branches deleted from origin (08:207), each
+confirmed an ancestor of `main` first.

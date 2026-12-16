@@ -5,36 +5,20 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `SMOKE-001` — the Playwright smoke gate: the built bundle in a real Chrome on software
-WebGL2, which is the first time this repo's Rapier WASM has been loaded by anything other than a mock.
-Worked on `task/SMOKE-001-playwright-smoke`, based on `main` at `c3b9074`. Two new files and one retired
-skip. `playwright.config.ts` serves `apps/web/dist` through `vite preview` rather than the dev server — the
-class of failure this gate exists for is bundling (inlined base64 WASM, chunk loading, minified property
-access on `__rbr2__`) — names the machine's installed Chrome via `RBR2_E2E_CHANNEL` so the gate downloads no
-browser, and hands Chrome ANGLE's SwiftShader behind `--enable-unsafe-swiftshader` because neither this box
-nor a runner has a GPU; `?renderer=webgl2` is then an authoritative request, so a machine without WebGL2
-goes red instead of silently testing a substitute backend. `e2e/smoke.spec.ts` runs **7 tests** on one
-worker with no retries, and every assertion goes through a surface the app already ships — `__rbr2__`
-(`apps/web/src/main.ts`), the DOM `index.html` ships, and the HUD nodes `packages/ui` builds: WebGL2 boot
-against a real Rapier world; ticks and frames advancing separately at 60 Hz (D-708); Rapier integrating
-gravity on the fixed step; the HUD patching real DOM from bus events once heat enters through the system;
-the debug overlay's `webgl2/<tier>` + `physics: rapier` identity line; `?debug=0` off and an absent flag on;
-`cutscene.class_bored` freezing the falling player exactly while a real click on the HUD's skip button
-resumes it, the bus reading requested → started → skipped. 803 unit (39 files) and 39 integration (6 files)
-tests green, lint and every typecheck project clean with `e2e/**` and `playwright.config.ts` now inside
-`tsconfig.tests.json`, `pnpm content:validate` unchanged at 10 files / 227 records / 0 errors / the same 13
-ledgered warnings, `pnpm build` emitting the same 4,336.73 kB `rapier-*.js` and an 822.60 kB app chunk (up
-from PRNK-001's 797.75 kB — UI-001's and CUT-001's boot wiring, not this packet's). **`pnpm test:e2e` exits
-0 on three consecutive clean runs (9.3s / 11.1s / 11.2s), and `e2e` has left the skip ledger.** The browser
-caught three things no node test could: **F-2** the app requested `/favicon.ico`, `vite preview` answered
-404 and Chrome logged it as a console error, which the strict console assertion turns red — `apps/web/
-index.html` now carries an inline `data:,` link; **F-1** the real world holds exactly one body, the player
-capsule, because the shipped zone blockout has no colliders, so Roger free-falls through the floor forever —
-asserted as a finding and annotated on the run, not encoded as correct; **F-3** the HUD score stays at 0
-because no score system exists (PRNK-001's XWR-1). Walking Roger and pulling a prank are not covered,
-because `packages/input` is still a two-const stub and boot's loop registers only physics, heat and the
-cutscene gate — that gap is annotated on the run and written up, which is not the same as skipped. Packet
-file: [`docs/packets/SMOKE-001.md`](docs/packets/SMOKE-001.md).
+**Current packet:** none — the tracker is between packets. `SMOKE-001` merged in PR #16 (`f9430bc`), which made
+08:446 ("Playwright smoke passes on WebGL2 fallback") a fact instead of a skip record: `pnpm test:e2e` now runs
+7 Playwright tests against `vite preview` over the built `apps/web/dist`, on the host's Chrome with ANGLE
+SwiftShader, one worker and no retries, and `e2e` / `test:e2e` are gone from `tools/ci/skip-gate.mjs` for good.
+Its measured gate row is in **Gate state on main** below. What the harness rationale, the two flag discoveries,
+findings **F-1** (the shipped zone blockout carries no colliders, so the world holds exactly one body and Roger
+free-falls through the floor), **F-2** (the page had no icon; Chrome's `/favicon.ico` 404 read as a broken boot,
+fixed with an inline `data:,` link) and **F-3** (no score system exists, so the HUD score stays 0), and the
+deliberate coverage gaps — no walking Roger, no pulling a prank, because `packages/input` is a two-const stub and
+boot's loop registers only physics, heat and the cutscene gate — are all written up in
+[`docs/packets/SMOKE-001.md`](docs/packets/SMOKE-001.md) and annotated on the run itself rather than recorded as
+skips. Post-merge the gate was re-run on `main` and CI run #33 is green on the merge commit. The only `QUEUED`
+row left in the Wave 1 table is `DEPLOY-001`, and re-sequencing after a merge belongs to the human (08:410), so
+no successor packet is claimed here.
 
 **Recently merged, written up in their own files:** `CUT-001` (PR #15, `c3b9074`) — the manager, the pause
 gate and `cutscene.class_bored`, closing UI-001's unconnected `onSkipRequest`; `UI-001` (PR #14, `26dd31d`)
@@ -46,12 +30,14 @@ ids those records name and no record declares — 13 warnings that `pack.test.ts
 ledger. Those three packets never updated this file, so they have no gate rows: nobody measured them on a
 branch this tool could reach, and SMOKE-001 did not re-measure merged history to invent numbers for them.
 
-**Previous packets:** `CUT-001` — merged in PR #15 (`c3b9074`); `UI-001` — merged in PR #14 (`26dd31d`); `PRNK-001` — merged in PR #13 (`0dac915`); `CHAR-001` — merged in PR #12 (`0aa29d8`); `CONTENT-002` — merged in PR #11 (`1e43a5c`); `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
+**Previous packets:** `SMOKE-001` — merged in PR #16 (`f9430bc`); `CUT-001` — merged in PR #15 (`c3b9074`); `UI-001` — merged in PR #14 (`26dd31d`); `PRNK-001` — merged in PR #13 (`0dac915`); `CHAR-001` — merged in PR #12 (`0aa29d8`); `CONTENT-002` — merged in PR #11 (`1e43a5c`); `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
 (`7676f2a`); `CORE-001` — CORE-001b merged in PR #6 (`4319ce2`), CORE-001a merged in PR #5
 (`6ce13b1`); `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR #3
 (`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
-(`932a3c7`). Task branches for merged packets may still be on origin and should be deleted
-(08:207).
+(`932a3c7`). The twelve merged `task/*` branches still sitting on origin were deleted at SMOKE-001's
+close-out (08:207), each one first confirmed an ancestor of `main` so nothing unmerged could go. The local
+copies were kept for archaeology, which is why `git branch --list 'task/*'` still lists twelve of them; drop
+them with `git branch -D` whenever the human wants the noise gone.
 
 
 ## How to tell what is happening right now
@@ -87,7 +73,7 @@ made by the human, not by the agent executing a packet.
 | 11 | UI-001 | Notebook/graffiti HUD shell: heat, score, prompt, pause, skip stub | ARCH-002 | **MERGED** (PR #14, `26dd31d`) |
 | 12 | CUT-001 | Custom lightweight cutscene manager + cutscene.class_bored stub | CORE-001 | **MERGED** (PR #15, `c3b9074`) |
 | 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | QUEUED |
-| 14 | SMOKE-001 | Playwright smoke: boot in WebGL2, spawn, move, trigger a prank stub | GRND-001, RNDR-001, CORE-002, PRNK-001, UI-001 | **IN PROGRESS** (`task/SMOKE-001-playwright-smoke`) |
+| 14 | SMOKE-001 | Playwright smoke: boot in WebGL2, spawn, move, trigger a prank stub | GRND-001, RNDR-001, CORE-002, PRNK-001, UI-001 | **MERGED** (PR #16, `f9430bc`) |
 
 Statuses above were reconciled with `git log` by SMOKE-001 at the human's request, because nine rows had
 never been flipped: PRNK-001, UI-001 and CUT-001 merged without touching this table, and ARCH-002, GRND-001,
