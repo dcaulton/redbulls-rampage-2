@@ -91,6 +91,46 @@ never been flipped: PRNK-001, UI-001 and CUT-001 merged without touching this ta
 CORE-002, CONTENT-001, CONTENT-002 and CHAR-001 were still reading IN PROGRESS / QUEUED / DRAFTED long after
 their PRs merged. Order and dependencies are untouched — that part stays the human's (08:410).
 
+## Wave 2 — Character visual pipeline (WS2)
+
+Proposed sequence for the character visual pipeline, planned in
+[`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
+`docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
+(08:410).** Nothing in this table is claimed: DEPLOY-001's review above is still the open row, and each packet is
+claimed by opening its own PR (08:415).
+
+| # | Packet | Title | Workstream | Depends on | Status |
+| --- | --- | --- | --- | --- | --- |
+| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
+| W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **QUEUED** |
+| W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **QUEUED** |
+| W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **QUEUED** |
+| W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **QUEUED** |
+| W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **QUEUED** |
+| W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **QUEUED** |
+| W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **QUEUED** |
+| W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **QUEUED** |
+| W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **QUEUED** |
+| W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **QUEUED** (post-v0.1) |
+
+**Parallel batches.** A0 (independent, no shared files, start any time): ARCH-003 ∥ CHAR-002. B (four agents, no shared
+files): CHAR-003, CHAR-004, CHRP-001, DSGN-001. C: CHRP-002. D: CHRP-003 ∥ DSGN-002. E: RNDR-002. F: CHRP-004.
+**Critical path:** `CHAR-002 → CHAR-003 → CHRP-001 → CHRP-002 → CHRP-003 → RNDR-002 → CHRP-004`. ARCH-003 is off the
+critical path and blocks nothing: `visualState` is optional, so a late ARCH-003 never breaks RNDR-002.
+
+**Decisions behind the table** are recorded in [`docs/ws2/00_decisions.md`](docs/ws2/00_decisions.md): Q1–Q4
+ratified by the human (Q3 by CHAR-001's precedent), Q5–Q15 accepted as documented defaults (Q14: `RNDR-002` stays
+inside Wave 2; Q15: XWR-1 lands as `ARCH-003`). No packet is blocked on an open question.
+
+**Gates this wave must keep.** `pnpm content:validate` stays at 0 errors; `char:build`/`char:check` are added to the
+harness only through XWR-5; `tools/ci/skip-gate.mjs` is untouched until XWR-2 is approved; `docs/context/**` is never
+edited (CCR-1…CCR-4 are filed in PR bodies instead); `packages/shared/**` is written by exactly one packet in this
+wave, ARCH-003 (W2-0), which *is* the D-811 architecture approval for XWR-1 — no other packet may open it.
+
+**What Wave 2 deliberately does not contain** (see `docs/ws2/01_sequence.md`): the remaining P0 cast records, skeletal
+animation or clip assets, LOD generation, and `json/barks/**`.
+
+
 ## Decisions
 
 - **ARCH-002 is not "Shared interfaces v0" (resolved by the human).** That
