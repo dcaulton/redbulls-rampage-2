@@ -5,7 +5,18 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** none — the tracker is between packets. `SMOKE-001` merged in PR #16 (`f9430bc`), which made
+**Current packet:** `DEPLOY-001` — **IN REVIEW** as `task/DEPLOY-001-container-and-manifests`
+(`1d4cf87`; PR to be opened from the compare link, which prefills the body from the commit message). Wave
+1's last "not built" row per this file: `deploy/docker/Dockerfile`, `deploy/docker/nginx.conf`,
+`deploy/k8s/base` + `overlays/{prod,local}` and the `docker:build` gate all exist and pass here — the
+gate row is in **Gate state on main** below, and the image was watched serving the app to Chrome 159 with 0 CSP violations
+and a DOM byte-identical to `vite preview`. What it is *not* is deployed: no CD job was added (07:489), and
+three values only the operator can confirm — the registry the cluster can pull, the ingress class, the TLS
+issuer — are open at the top of [`deploy/README.md`](deploy/README.md). Findings, including the CSP rule
+that would have silently stripped the HUD's styling in production, are in
+[`docs/packets/DEPLOY-001.md`](docs/packets/DEPLOY-001.md).
+
+**Previously:** `SMOKE-001` merged in PR #16 (`f9430bc`), which made
 08:446 ("Playwright smoke passes on WebGL2 fallback") a fact instead of a skip record: `pnpm test:e2e` now runs
 7 Playwright tests against `vite preview` over the built `apps/web/dist`, on the host's Chrome with ANGLE
 SwiftShader, one worker and no retries, and `e2e` / `test:e2e` are gone from `tools/ci/skip-gate.mjs` for good.
@@ -16,9 +27,9 @@ fixed with an inline `data:,` link) and **F-3** (no score system exists, so the 
 deliberate coverage gaps — no walking Roger, no pulling a prank, because `packages/input` is a two-const stub and
 boot's loop registers only physics, heat and the cutscene gate — are all written up in
 [`docs/packets/SMOKE-001.md`](docs/packets/SMOKE-001.md) and annotated on the run itself rather than recorded as
-skips. Post-merge the gate was re-run on `main` and CI run #33 is green on the merge commit. The only `QUEUED`
-row left in the Wave 1 table is `DEPLOY-001`, and re-sequencing after a merge belongs to the human (08:410), so
-no successor packet is claimed here.
+skips. Post-merge the gate was re-run on `main` and CI run #33 is green on the merge commit. `DEPLOY-001`
+was then claimed as Wave 1's last open row; re-sequencing after a merge belongs to the human (08:410), so
+nothing beyond it is claimed here.
 
 **Recently merged, written up in their own files:** `CUT-001` (PR #15, `c3b9074`) — the manager, the pause
 gate and `cutscene.class_bored`, closing UI-001's unconnected `onSkipRequest`; `UI-001` (PR #14, `26dd31d`)
@@ -72,7 +83,7 @@ made by the human, not by the agent executing a packet.
 | 10 | PRNK-001 | Five-stage prank executor + prank.pull_my_finger + prank.fire_alarm stubs | CORE-001 | **MERGED** (PR #13, `0dac915`) |
 | 11 | UI-001 | Notebook/graffiti HUD shell: heat, score, prompt, pause, skip stub | ARCH-002 | **MERGED** (PR #14, `26dd31d`) |
 | 12 | CUT-001 | Custom lightweight cutscene manager + cutscene.class_bored stub | CORE-001 | **MERGED** (PR #15, `c3b9074`) |
-| 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | QUEUED |
+| 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | **IN REVIEW** (`task/DEPLOY-001-container-and-manifests`, `1d4cf87`; built and schema-validated locally, not applied to a cluster) |
 | 14 | SMOKE-001 | Playwright smoke: boot in WebGL2, spawn, move, trigger a prank stub | GRND-001, RNDR-001, CORE-002, PRNK-001, UI-001 | **MERGED** (PR #16, `f9430bc`) |
 
 Statuses above were reconciled with `git log` by SMOKE-001 at the human's request, because nine rows had
@@ -119,6 +130,7 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 | CHAR-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | PRNK-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | SMOKE-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | **pass** |
+| DEPLOY-001 | pass | pass | pass | pass | pass | pass | skip | **pass** (builds, never pushes) | pass |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -211,6 +223,26 @@ keep their loud skips; `e2e` has been deleted from `tools/ci/skip-gate.mjs`, bec
 not keep a skip record. What the browser cannot drive yet — walking Roger, pulling a prank — is recorded as
 findings F-1 to F-3 and as annotations on the run, not as a skip.
 
+The DEPLOY-001 row was measured on `task/DEPLOY-001-container-and-manifests`: the same 803 unit tests
+(39 files) and 39 integration tests (6 files), `eslint .` clean, every typecheck project and
+`tsconfig.tests.json` clean, `content:validate` at the same 10 files / 227 records / 0 errors / 13 ledgered
+warnings, `pnpm build` at byte-identical chunk hashes to SMOKE-001's (`rapier-tMBXwmGl.js` 4,336.73 kB,
+`index-BABwwBF5.js` 822.60 kB — which is what makes the immutable-tag rule in `overlays/prod` worth
+following), and **7 Playwright tests green in 8.5s** against `vite preview`, re-run here specifically to
+prove the packaging did not disturb boot. **The `docker` column stops being a skip for the first time:**
+`pnpm docker:build` builds `rbr2-web:ci` and asserts the container runs as `uid=101`; 93 MiB. Past the gate
+row the image was run and probed — `/healthz` 200 `ok`, `index.html` `no-cache`, assets `immutable` with
+exactly one `Cache-Control`, `rapier-*.js` gzip at 1,645,191 of 4,336,735 B, deep link 200 `text/html`,
+missing asset 404, dotfile 403, `40/40/80` body limits, `server_tokens off` — and **Chrome 159 loaded it
+with 0 CSP violations and a DOM byte-identical to `vite preview` of the same `dist`**, which is the claim
+that matters: the container serves the page the smoke gate already vouches for. Manifests render 5
+resources per overlay and pass `kubeconform --strict` at 5 valid / 0 invalid. `assets` keeps its skip
+(ART-001). **Nothing was applied to a cluster**: no CD job was added (07:489), and the registry,
+ingressClass and TLS-issuer questions at the top of `deploy/README.md` belong to the operator. The two
+findings worth reading before approving are in `docs/packets/DEPLOY-001.md` — F-1, where `style-src
+'self'` would have silently stripped the HUD's runtime styling in production, and F-5, where running the
+ConfigMap drift check in the same command as the generator is a guaranteed false pass.
+
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);
 the workflow renders them into every run summary so a skip can never be read as
@@ -222,6 +254,12 @@ loud, and `RBR2_NO_SKIPS=1 pnpm test:e2e` / `pnpm docker:build` both exit 1.
 `assets`, `docker:build` — because `pnpm test:e2e` runs Playwright instead of
 routing through the skipper, so `RBR2_NO_SKIPS=1 pnpm test:e2e` exits 0: there is
 nothing left in it to skip.
+**Superseded again by DEPLOY-001:** the live set is **two** — `perf` and `assets`.
+`docker:build` has been deleted from `tools/ci/skip-gate.mjs`, and the sentence above this one is now a
+historical note: `RBR2_NO_SKIPS=1 pnpm docker:build` **passes** (measured, not asserted). Note that
+`artifacts/gate-skips.json` is append-only and still carries five retired `docker:build` records — current
+skips must be read from `tools/ci/skip-gate.mjs`, never from whether the ledger mentions a gate — the
+ledger is local, gitignored state (`artifacts/` is `.gitignore:15`), not a committed record.
 **Gap found:** only `tools/ci/skip-gate.mjs` writes the ledger, so the run
 summary lists the `docker:build` skip; the two Tooling validators
 print `SKIPPED` + owner without recording. Wiring them in touches
