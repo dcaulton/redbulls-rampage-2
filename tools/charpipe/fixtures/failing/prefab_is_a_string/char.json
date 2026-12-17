@@ -1,0 +1,12 @@
+{
+  "_comment": [
+    "CHRP-002 rejection fixture: exactly one defect, exactly one error.",
+    "Defect: prefab_is_a_string."
+  ],
+  "characters": [
+    {
+      "id": "char.prefab_is_a_string",
+      "prefab": "roger body"
+    }
+  ]
+}

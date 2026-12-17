@@ -1,0 +1,172 @@
+{
+  "_comment": [
+    "CHRP-002 rejection fixture: the generic tier is one body (06:81).",
+    "char.b_divergent_generic changes a proportion the shared body is keyed on."
+  ],
+  "characters": [
+    {
+      "id": "char.a_shared_generic",
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.71,
+          "shoulderWidthMetres": 0.44,
+          "hipWidthMetres": 1.8,
+          "torsoHeightMetres": 0.58,
+          "torsoDepthMetres": 0.26,
+          "headRadiusMetres": 0.14,
+          "armUpperMetres": 0.31,
+          "armLowerMetres": 0.29,
+          "armRadiusMetres": 0.06,
+          "legUpperMetres": 0.4,
+          "legLowerMetres": 0.32,
+          "legRadiusMetres": 0.058,
+          "footLengthMetres": 0.25,
+          "bellyMetres": 0.02
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#B07A4E"
+          },
+          {
+            "name": "jumpsuit",
+            "color": "#3A5A78"
+          },
+          {
+            "name": "cap",
+            "color": "#151515"
+          },
+          {
+            "name": "shoe",
+            "color": "#202020"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "shoe",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.9,
+            1.1
+          ],
+          "girthRange": [
+            0,
+            0.06
+          ],
+          "varySlots": [
+            "cap",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "cap"
+            ],
+            [
+              "cap",
+              "backpack"
+            ]
+          ],
+          "maxVariants": 4
+        }
+      }
+    },
+    {
+      "id": "char.b_divergent_generic",
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.71,
+          "shoulderWidthMetres": 0.44,
+          "hipWidthMetres": 0.41,
+          "torsoHeightMetres": 0.58,
+          "torsoDepthMetres": 0.26,
+          "headRadiusMetres": 0.14,
+          "armUpperMetres": 0.31,
+          "armLowerMetres": 0.29,
+          "armRadiusMetres": 0.06,
+          "legUpperMetres": 0.4,
+          "legLowerMetres": 0.32,
+          "legRadiusMetres": 0.058,
+          "footLengthMetres": 0.25,
+          "bellyMetres": 0.02
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#B07A4E"
+          },
+          {
+            "name": "jumpsuit",
+            "color": "#3A5A78"
+          },
+          {
+            "name": "cap",
+            "color": "#151515"
+          },
+          {
+            "name": "shoe",
+            "color": "#202020"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "shoe",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.9,
+            1.1
+          ],
+          "girthRange": [
+            0,
+            0.06
+          ],
+          "varySlots": [
+            "cap",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "cap"
+            ],
+            [
+              "cap",
+              "backpack"
+            ]
+          ],
+          "maxVariants": 4
+        }
+      }
+    }
+  ]
+}

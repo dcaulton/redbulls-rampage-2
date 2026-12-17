@@ -1,0 +1,13 @@
+{
+  "_comment": [
+    "CHRP-002 skip fixture: a char record whose prefab was never authored.",
+    "It is reported under `skipped`, it is not an error, and naming it with --record",
+    "turns the same record into exactly one error - it was asked for by name."
+  ],
+  "characters": [
+    {
+      "id": "char.no_prefab_yet",
+      "name": "Not authored yet"
+    }
+  ]
+}
