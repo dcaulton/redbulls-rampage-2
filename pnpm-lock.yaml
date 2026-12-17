@@ -340,6 +340,15 @@ importers:
 
   tools/asset-manifest: {}
 
+  tools/charpipe:
+    dependencies:
+      '@rbr2/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      ajv:
+        specifier: ^8.17.1
+        version: 8.20.0
+
   tools/content-validate:
     dependencies:
       '@rbr2/shared':

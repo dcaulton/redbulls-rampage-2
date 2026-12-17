@@ -1,0 +1,377 @@
+{
+  "_comment": [
+    "Fixture prefabs for charpipe's own tests (CHRP-001: 'Fixtures may be inline JSON;",
+    "a real record is not required until CHRP-002'). These are deliberately NOT copies of",
+    "char.roger: they declare four-plus-one slots instead of Roger's seven so a test can",
+    "assert 'material count equals declared slots' against a number smaller than the nine",
+    "slot vocabulary. Proportions are chosen so heightMetres equals the part sum plus the",
+    "derived foot height, which puts the neck gap at zero and keeps the fixture inside the",
+    "family-3 rules for reasons a reader can check by hand."
+  ],
+  "named": {
+    "version": 1,
+    "tier": "named",
+    "rig": "biped_v1",
+    "proportions": {
+      "heightMetres": 1.77,
+      "shoulderWidthMetres": 0.42,
+      "hipWidthMetres": 0.32,
+      "torsoHeightMetres": 0.6,
+      "torsoDepthMetres": 0.24,
+      "headRadiusMetres": 0.15,
+      "armUpperMetres": 0.3,
+      "armLowerMetres": 0.28,
+      "armRadiusMetres": 0.055,
+      "legUpperMetres": 0.42,
+      "legLowerMetres": 0.33,
+      "legRadiusMetres": 0.06,
+      "footLengthMetres": 0.26,
+      "bellyMetres": 0
+    },
+    "slots": [
+      {
+        "name": "skin",
+        "color": "#8C5A33"
+      },
+      {
+        "name": "jersey",
+        "color": "#E64100"
+      },
+      {
+        "name": "cap",
+        "color": "#151515"
+      },
+      {
+        "name": "shoe",
+        "color": "#202020"
+      },
+      {
+        "name": "apron",
+        "color": "#F2F0EA"
+      }
+    ],
+    "morphs": {
+      "squash": 0,
+      "stretch": 0,
+      "blink": 0,
+      "mouth_open": 0
+    },
+    "attachments": [
+      {
+        "piece": "cap",
+        "part": "head",
+        "socket": "top",
+        "slot": "cap",
+        "visible": true
+      },
+      {
+        "piece": "apron",
+        "part": "torso",
+        "socket": "front",
+        "slot": "apron",
+        "visible": false
+      }
+    ],
+    "outfits": [
+      {
+        "name": "default_school",
+        "wornWhen": "default",
+        "pieces": [
+          "cap"
+        ]
+      },
+      {
+        "name": "kitchen_apron",
+        "wornWhen": "kitchen",
+        "pieces": [
+          "cap",
+          "apron"
+        ]
+      }
+    ]
+  },
+  "generic": {
+    "version": 1,
+    "tier": "generic",
+    "rig": "biped_v1",
+    "proportions": {
+      "heightMetres": 1.71,
+      "shoulderWidthMetres": 0.44,
+      "hipWidthMetres": 0.34,
+      "torsoHeightMetres": 0.58,
+      "torsoDepthMetres": 0.26,
+      "headRadiusMetres": 0.14,
+      "armUpperMetres": 0.31,
+      "armLowerMetres": 0.29,
+      "armRadiusMetres": 0.06,
+      "legUpperMetres": 0.4,
+      "legLowerMetres": 0.32,
+      "legRadiusMetres": 0.058,
+      "footLengthMetres": 0.25,
+      "bellyMetres": 0.02
+    },
+    "slots": [
+      {
+        "name": "skin",
+        "color": "#B07A4E"
+      },
+      {
+        "name": "jumpsuit",
+        "color": "#3A5A78"
+      },
+      {
+        "name": "cap",
+        "color": "#151515"
+      },
+      {
+        "name": "shoe",
+        "color": "#202020"
+      }
+    ],
+    "attachments": [
+      {
+        "piece": "cap",
+        "part": "head",
+        "socket": "top",
+        "slot": "cap",
+        "visible": false
+      },
+      {
+        "piece": "backpack",
+        "part": "torso",
+        "socket": "back",
+        "slot": "shoe",
+        "visible": false
+      }
+    ],
+    "variation": {
+      "heightScaleRange": [
+        0.9,
+        1.1
+      ],
+      "girthRange": [
+        0,
+        0.06
+      ],
+      "varySlots": [
+        "cap",
+        "shoe"
+      ],
+      "attachSets": [
+        [
+          "cap"
+        ],
+        [
+          "cap",
+          "backpack"
+        ]
+      ],
+      "maxVariants": 4
+    }
+  },
+  "genericTwin": {
+    "version": 1,
+    "tier": "generic",
+    "rig": "biped_v1",
+    "proportions": {
+      "heightMetres": 1.71,
+      "shoulderWidthMetres": 0.44,
+      "hipWidthMetres": 0.34,
+      "torsoHeightMetres": 0.58,
+      "torsoDepthMetres": 0.26,
+      "headRadiusMetres": 0.14,
+      "armUpperMetres": 0.31,
+      "armLowerMetres": 0.29,
+      "armRadiusMetres": 0.06,
+      "legUpperMetres": 0.4,
+      "legLowerMetres": 0.32,
+      "legRadiusMetres": 0.058,
+      "footLengthMetres": 0.25,
+      "bellyMetres": 0.02
+    },
+    "slots": [
+      {
+        "name": "skin",
+        "color": "#B07A4E"
+      },
+      {
+        "name": "jumpsuit",
+        "color": "#3A5A78"
+      },
+      {
+        "name": "cap",
+        "color": "#151515"
+      },
+      {
+        "name": "shoe",
+        "color": "#202020"
+      }
+    ],
+    "attachments": [
+      {
+        "piece": "cap",
+        "part": "head",
+        "socket": "top",
+        "slot": "cap",
+        "visible": false
+      },
+      {
+        "piece": "backpack",
+        "part": "torso",
+        "socket": "back",
+        "slot": "shoe",
+        "visible": false
+      }
+    ],
+    "variation": {
+      "heightScaleRange": [
+        1,
+        1
+      ],
+      "girthRange": [
+        0,
+        0
+      ],
+      "varySlots": [
+        "shoe"
+      ],
+      "attachSets": [
+        [
+          "backpack"
+        ]
+      ],
+      "maxVariants": 2
+    }
+  },
+  "badSocket": {
+    "version": 1,
+    "tier": "named",
+    "rig": "biped_v1",
+    "proportions": {
+      "heightMetres": 1.77,
+      "shoulderWidthMetres": 0.42,
+      "hipWidthMetres": 0.32,
+      "torsoHeightMetres": 0.6,
+      "torsoDepthMetres": 0.24,
+      "headRadiusMetres": 0.15,
+      "armUpperMetres": 0.3,
+      "armLowerMetres": 0.28,
+      "armRadiusMetres": 0.055,
+      "legUpperMetres": 0.42,
+      "legLowerMetres": 0.33,
+      "legRadiusMetres": 0.06,
+      "footLengthMetres": 0.26,
+      "bellyMetres": 0
+    },
+    "slots": [
+      {
+        "name": "skin",
+        "color": "#8C5A33"
+      },
+      {
+        "name": "jersey",
+        "color": "#E64100"
+      },
+      {
+        "name": "cap",
+        "color": "#151515"
+      },
+      {
+        "name": "shoe",
+        "color": "#202020"
+      },
+      {
+        "name": "apron",
+        "color": "#F2F0EA"
+      }
+    ],
+    "morphs": {
+      "squash": 0,
+      "stretch": 0,
+      "blink": 0,
+      "mouth_open": 0
+    },
+    "attachments": [
+      {
+        "piece": "cap",
+        "part": "head",
+        "socket": "side",
+        "slot": "cap",
+        "visible": true
+      }
+    ],
+    "outfits": [
+      {
+        "name": "default_school",
+        "wornWhen": "default",
+        "pieces": [
+          "cap"
+        ]
+      }
+    ]
+  },
+  "duplicateSlot": {
+    "version": 1,
+    "tier": "named",
+    "rig": "biped_v1",
+    "proportions": {
+      "heightMetres": 1.77,
+      "shoulderWidthMetres": 0.42,
+      "hipWidthMetres": 0.32,
+      "torsoHeightMetres": 0.6,
+      "torsoDepthMetres": 0.24,
+      "headRadiusMetres": 0.15,
+      "armUpperMetres": 0.3,
+      "armLowerMetres": 0.28,
+      "armRadiusMetres": 0.055,
+      "legUpperMetres": 0.42,
+      "legLowerMetres": 0.33,
+      "legRadiusMetres": 0.06,
+      "footLengthMetres": 0.26,
+      "bellyMetres": 0
+    },
+    "slots": [
+      {
+        "name": "skin",
+        "color": "#8C5A33"
+      },
+      {
+        "name": "skin",
+        "color": "#C08050"
+      },
+      {
+        "name": "jersey",
+        "color": "#E64100"
+      }
+    ],
+    "morphs": {
+      "squash": 0,
+      "stretch": 0,
+      "blink": 0,
+      "mouth_open": 0
+    },
+    "attachments": [
+      {
+        "piece": "cap",
+        "part": "head",
+        "socket": "top",
+        "slot": "jersey",
+        "visible": true
+      }
+    ],
+    "outfits": [
+      {
+        "name": "default_school",
+        "wornWhen": "default",
+        "pieces": [
+          "cap"
+        ]
+      }
+    ]
+  },
+  "_comments": {
+    "genericTwin": "Byte-for-byte the same body as `generic` — same rig, the same fourteen proportions, the same four slots — and a different variation menu. This is the pair that must collapse onto one .glb: `06:81` allows one shared body, so the menu is the only thing allowed to differ.",
+    "badSocket": "`side` is not one of the three sockets char.schema.json:333 allows. ajv catches this; the point of the fixture is that the message names the attachment rather than the prefab as a whole.",
+    "duplicateSlot": "Two slots both named `skin` with different colours. char.schema.json's `uniqueItems` compares whole objects, so this pair passes ajv — `char.schema.json:270-273` says outright that a cross-item duplicate is the pack test's job. Here it is charpipe's, because two materials named `skin` would give the renderer two tint handles and one name to ask for."
+  }
+}
