@@ -1,0 +1,95 @@
+{
+  "_comment": [
+    "CHRP-002 rejection fixture: exactly one defect, exactly one error.",
+    "Defect: heightMetres 0.5487. The whole body is scaled by 0.31, so the ratio rules",
+    "(the +/-10% part-sum window, the neck gap over head radius) still hold and only the",
+    "absolute 0.6-2.4 m window (06_designer_converter.md:82-83) is broken."
+  ],
+  "characters": [
+    {
+      "id": "char.height_out_of_window",
+      "prefab": {
+        "version": 1,
+        "tier": "named",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 0.5487,
+          "shoulderWidthMetres": 0.1302,
+          "hipWidthMetres": 0.0992,
+          "torsoHeightMetres": 0.186,
+          "torsoDepthMetres": 0.0744,
+          "headRadiusMetres": 0.0465,
+          "armUpperMetres": 0.093,
+          "armLowerMetres": 0.0868,
+          "armRadiusMetres": 0.01705,
+          "legUpperMetres": 0.1302,
+          "legLowerMetres": 0.1023,
+          "legRadiusMetres": 0.0186,
+          "footLengthMetres": 0.0806,
+          "bellyMetres": 0.0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#8C5A33"
+          },
+          {
+            "name": "jersey",
+            "color": "#E64100"
+          },
+          {
+            "name": "cap",
+            "color": "#151515"
+          },
+          {
+            "name": "shoe",
+            "color": "#202020"
+          },
+          {
+            "name": "apron",
+            "color": "#F2F0EA"
+          }
+        ],
+        "morphs": {
+          "squash": 0,
+          "stretch": 0,
+          "blink": 0,
+          "mouth_open": 0
+        },
+        "attachments": [
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": true
+          },
+          {
+            "piece": "apron",
+            "part": "torso",
+            "socket": "front",
+            "slot": "apron",
+            "visible": false
+          }
+        ],
+        "outfits": [
+          {
+            "name": "default_school",
+            "wornWhen": "default",
+            "pieces": [
+              "cap"
+            ]
+          },
+          {
+            "name": "kitchen_apron",
+            "wornWhen": "kitchen",
+            "pieces": [
+              "cap",
+              "apron"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

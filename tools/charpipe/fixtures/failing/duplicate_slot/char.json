@@ -1,0 +1,97 @@
+{
+  "_comment": [
+    "CHRP-002 rejection fixture: exactly one defect, exactly one error.",
+    "Defect: duplicate_slot."
+  ],
+  "characters": [
+    {
+      "id": "char.duplicate_slot",
+      "prefab": {
+        "version": 1,
+        "tier": "named",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.77,
+          "shoulderWidthMetres": 0.42,
+          "hipWidthMetres": 0.32,
+          "torsoHeightMetres": 0.6,
+          "torsoDepthMetres": 0.24,
+          "headRadiusMetres": 0.15,
+          "armUpperMetres": 0.3,
+          "armLowerMetres": 0.28,
+          "armRadiusMetres": 0.055,
+          "legUpperMetres": 0.42,
+          "legLowerMetres": 0.33,
+          "legRadiusMetres": 0.06,
+          "footLengthMetres": 0.26,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#8C5A33"
+          },
+          {
+            "name": "jersey",
+            "color": "#E64100"
+          },
+          {
+            "name": "cap",
+            "color": "#151515"
+          },
+          {
+            "name": "shoe",
+            "color": "#202020"
+          },
+          {
+            "name": "apron",
+            "color": "#F2F0EA"
+          },
+          {
+            "name": "skin",
+            "color": "#123456"
+          }
+        ],
+        "morphs": {
+          "squash": 0,
+          "stretch": 0,
+          "blink": 0,
+          "mouth_open": 0
+        },
+        "attachments": [
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": true
+          },
+          {
+            "piece": "apron",
+            "part": "torso",
+            "socket": "front",
+            "slot": "apron",
+            "visible": false
+          }
+        ],
+        "outfits": [
+          {
+            "name": "default_school",
+            "wornWhen": "default",
+            "pieces": [
+              "cap"
+            ]
+          },
+          {
+            "name": "kitchen_apron",
+            "wornWhen": "kitchen",
+            "pieces": [
+              "cap",
+              "apron"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

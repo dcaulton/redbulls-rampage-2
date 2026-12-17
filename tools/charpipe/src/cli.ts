@@ -10,10 +10,16 @@
 // from `tools/charpipe`, and a generator whose output location depends on where it was
 // invoked from is a generator that cannot be gated.
 //
-// `--check` writes nothing: it rebuilds every asset in memory and compares against the
-// committed pair, reporting drift. That is the body CHRP-002 wraps `char:check` around
-// (`docs/ws2/07_mobile_risks_crs.md:82`), and it is only cheap because clause 2 of
-// `06_designer_converter.md:87-88` makes the builder deterministic.
+// `--check` writes nothing: it rebuilds every asset in memory, hashes each file with
+// sha256 and compares against the committed pair, reporting drift by record and both
+// hashes. CHRP-002 replaced this loop's byte comparison with that hash comparison —
+// same verdict, and it is what lets `char:check` name both hashes (`06:91`) and let a
+// consumer check one sidecar instead of diffing two binaries. It is only cheap because
+// clause 6 of `06_designer_converter.md:87-88` makes the builder deterministic.
+//
+// Validation runs through `validate.ts` (CHRP-002), which is the single place that
+// decides whether a record may be built. `06:91`'s `file:path: message` per failure and
+// the "one rejection, one error" rule are that module's contract, not this file's.
 //
 // Exit 0 when everything built (or matched), 1 on a validation or pack error, 2 when
 // `--check` found drift — the three-way split `docs/ws2/06_designer_converter.md:90-91`
@@ -32,12 +38,8 @@ import { fileURLToPath } from 'node:url';
 import process from 'node:process';
 import {
   buildAsset,
-  checkAttachmentResolution,
-  checkBuiltAsset,
-  checkRecordUniqueness,
   genericBaseKey,
   loadPrefabChecker,
-  validateRecordPrefab,
   type AssetInput,
   type BuiltAsset,
   type CharacterRecord,
@@ -45,7 +47,15 @@ import {
   type Prefab,
 } from './builder.ts';
 import { buildBinder, checkBinderAgainstGltf, writeBinder } from './binder.ts';
-import { assertFeatureFree, emitGlb, readGlb } from './gltf.ts';
+import { emitGlb, readGlb } from './gltf.ts';
+import { driftOf, formatDrift, type Drift } from './diff.ts';
+import {
+  checkBuiltAssetRules,
+  checkEmittedFeatures,
+  inspectRecord,
+  resolveGenericBases,
+  type Candidate,
+} from './validate.ts';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../../..');
 const DEFAULT_PACK = 'packages/content/json';
@@ -71,7 +81,8 @@ export interface Args {
 const BOOLEAN_FLAGS = new Set(['json', 'check', 'help', 'h']);
 
 /**
- * The pack directory is the one positional argument.
+ * The pack directory is the one positional argument — `--pack <dir>` is the same thing
+ * spelled as a flag, and `parseArgs` prefers the flag when both appear.
  *
  * "Doesn't start with `--`" is not enough to find it: in `--out /tmp/x` the path also
  * does not start with a dash, and taking it as the pack silently repointed the input at
@@ -105,8 +116,14 @@ export function parseArgs(argv: readonly string[]): Args {
   // per-record filter; `--only` is the one `--help` and the tests have always shown. Both
   // mean the same thing, so the docs and the tool cannot drift apart.
   const only = flag('only', '') || flag('record', '');
+  // The pack has two spellings — the bare positional this tool grew up with, and the
+  // `--pack <dir>` that `--help` and the file header advertise. A documented flag that
+  // silently does nothing is the worst failure an asset generator can have: `char:build
+  // --pack <fixtures>` would quietly rebuild the *content* pack into `--out` and look
+  // like it worked. The flag wins when both are given, because it is the explicit one.
+  const pack = flag('pack', '') !== '' ? flag('pack', '') : (positional ?? DEFAULT_PACK);
   return {
-    pack: resolve(REPO_ROOT, positional ?? DEFAULT_PACK),
+    pack: resolve(REPO_ROOT, pack),
     schemaDir: resolve(REPO_ROOT, flag('schema-dir', DEFAULT_SCHEMA_DIR)),
     out: resolve(REPO_ROOT, flag('out', DEFAULT_ASSET_ROOT)),
     only: only === '' ? null : only.startsWith(CHAR_ID_PREFIX) ? only : `${CHAR_ID_PREFIX}${only}`,
@@ -248,8 +265,9 @@ export function finishAsset(asset: BuiltAsset, outRoot: string): AssetOutput {
  * Re-read the emitted container and hold the sidecar against it.
  *
  * The two files are one contract, and the failure this catches is the ordinary one:
- * someone regenerates half of it. `readGlb` + `assertFeatureFree` also re-apply the
- * feature ban to the bytes rather than to the in-memory document they came from.
+ * someone regenerates half of it. `checkEmittedFeatures` applies the 0-textures /
+ * 0-animations ban to the parsed container rather than to the in-memory document that
+ * built it, so a `.glb` that grew a key by hand is refused here too.
  */
 export function checkAssetPair(output: AssetOutput): Issue[] {
   const issues: Issue[] = [];
@@ -258,7 +276,7 @@ export function checkAssetPair(output: AssetOutput): Issue[] {
   };
   try {
     const parsed = readGlb(output.glb);
-    assertFeatureFree(parsed.json);
+    issues.push(...checkEmittedFeatures(output.assetId, parsed.json));
     const sidecar = JSON.parse(output.binder) as Parameters<typeof checkBinderAgainstGltf>[0];
     for (const problem of checkBinderAgainstGltf(sidecar, parsed.json, output.glb)) say(problem);
   } catch (error) {
@@ -279,8 +297,12 @@ export interface RunReport {
   /** Generic records folded into another record's body: `06:81`'s shared base. */
   shared: { id: string; into: string }[];
   built: { assetId: string; glbPath: string; bytes: number; triangles: number; nodes: number }[];
-  /** Files that differ from what is committed (check) or were rewritten (build). */
-  changed: string[];
+  /**
+   * Files whose sha256 differs from what is committed (check) or that this run
+   * rewrote (build). Each entry names its record and both hashes (`06:91`), which is
+   * what the byte-level `changed: string[]` this replaces could not do.
+   */
+  drift: Drift[];
   /** Committed asset files no record produces any more. */
   stale: string[];
   issues: Issue[];
@@ -289,10 +311,6 @@ export interface RunReport {
 
 function bytesOf(payload: Uint8Array | string): Buffer {
   return typeof payload === 'string' ? Buffer.from(payload, 'utf8') : Buffer.from(payload);
-}
-
-function matches(path: string, payload: Uint8Array | string): boolean {
-  return existsSync(path) && readFileSync(path).equals(bytesOf(payload));
 }
 
 /** Every asset file under `<outRoot>/characters`, so a stale `.glb` can be named. */
@@ -336,7 +354,7 @@ export function runCli(args: Args): RunReport {
     skipped: [],
     shared: [],
     built: [],
-    changed: [],
+    drift: [],
     stale: [],
     issues,
     problems,
@@ -353,25 +371,32 @@ export function runCli(args: Args): RunReport {
     problems.push(`${args.pack}: no char record with id "${args.only}"`);
   }
 
-  const convertible: { record: CharacterRecord; prefab: Prefab }[] = [];
-  for (const { record, file } of selected) {
-    if (record.prefab === undefined || record.prefab === null) {
-      report.skipped.push({ id: record.id, file });
+  const candidates: Candidate[] = [];
+  for (const entry of selected) {
+    // One verdict per record: skipping is not an error, and an invalid record produces
+    // its issues and stops there. Families 1-3 and 5 gate the build — geometry from a
+    // prefab that failed them is not a shape worth measuring, and its budget numbers
+    // would be noise on top of the real complaint.
+    const verdict = inspectRecord(entry, checker, { requested: args.only !== null });
+    if (verdict.kind === 'skip') {
+      report.skipped.push({ id: entry.record.id, file: entry.file });
       continue;
     }
-    const prefab = record.prefab as Prefab;
-    const before = issues.length;
-    issues.push(...validateRecordPrefab(record, checker));
-    issues.push(...checkAttachmentResolution(record, prefab));
-    issues.push(...checkRecordUniqueness(record, prefab));
-    // Families 1-3 and 5 gate the build: geometry from a prefab that failed them is
-    // not a shape worth measuring, and its budget numbers would be noise.
-    if (issues.length > before) continue;
-    convertible.push({ record, prefab });
+    if (verdict.kind === 'invalid') {
+      issues.push(...verdict.issues);
+      continue;
+    }
+    candidates.push({ record: entry.record, prefab: verdict.prefab });
   }
 
-  const groups = new Map<string, { record: CharacterRecord; prefab: Prefab }[]>();
-  for (const entry of convertible) {
+  // `06:81`'s one generic body is a pack-level rule, so it lives in `validate.ts`
+  // rather than in this loop: a record whose rig, proportions or slots diverge from the
+  // shared body is an error, and it is dropped rather than given a second `.glb`.
+  const resolution = resolveGenericBases(candidates);
+  issues.push(...resolution.issues);
+
+  const groups = new Map<string, Candidate[]>();
+  for (const entry of resolution.buildable) {
     const key =
       entry.prefab.tier === 'generic' ? `generic|${genericBaseKey(entry.prefab)}` : `named|${entry.record.id}`;
     const bucket = groups.get(key);
@@ -394,7 +419,9 @@ export function runCli(args: Args): RunReport {
     let output: AssetOutput;
     try {
       const asset = buildAsset(input);
-      const built = checkBuiltAsset(asset);
+      // Family 4 plus the closed node vocabulary: budgets are meaningless until the
+      // hierarchy is assembled, so this is the earliest point they can be enforced.
+      const built = checkBuiltAssetRules(asset);
       if (built.length > 0) {
         issues.push(...built);
         continue;
@@ -428,8 +455,11 @@ export function runCli(args: Args): RunReport {
       [output.binderPath, output.binder],
     ];
     for (const [path, payload] of files) {
-      if (matches(path, payload)) continue;
-      report.changed.push(relative(args.out, path));
+      // sha256 rather than a byte compare: identical output is a hash equality, so the
+      // check and the report can quote the same number (`06:91`).
+      const drift = driftOf({ assetId: output.assetId, outRoot: args.out, path, payload });
+      if (drift === null) continue;
+      report.drift.push(drift);
       if (!args.check) {
         mkdirSync(dirname(path), { recursive: true });
         writeFileSync(path, bytesOf(payload));
@@ -461,7 +491,7 @@ export function runCli(args: Args): RunReport {
  */
 export function exitCodeOf(report: RunReport): number {
   if (report.issues.length + report.problems.length > 0) return 1;
-  if (report.mode === 'check' && report.changed.length + report.stale.length > 0) return 2;
+  if (report.mode === 'check' && report.drift.length + report.stale.length > 0) return 2;
   return 0;
 }
 
@@ -471,7 +501,7 @@ export function exitCodeOf(report: RunReport): number {
  * so its summary cannot disagree with the lines above it.
  */
 function reportFailureCount(report: RunReport): number {
-  const drift = report.mode === 'check' ? report.changed.length + report.stale.length : 0;
+  const drift = report.mode === 'check' ? report.drift.length + report.stale.length : 0;
   return report.issues.length + report.problems.length + drift;
 }
 
@@ -490,10 +520,12 @@ export function formatReport(report: RunReport): string {
     );
   }
   for (const entry of report.shared) lines.push(`    ${entry.id} shares ${entry.into}'s body`);
-  if (report.changed.length > 0) {
-    lines.push(
-      `  ${report.mode === 'check' ? 'DRIFT — would be rewritten' : 'written'}: ${report.changed.join(', ')}`,
-    );
+  if (report.drift.length > 0) {
+    // One line per drifted file: the file, the record, both hashes (`06:91`). In build
+    // mode the same line reads as "written", because there the difference was real and
+    // this run closed it.
+    const verb = report.mode === 'check' ? 'DRIFT' : 'WRITTEN';
+    for (const entry of report.drift) lines.push(`  ${verb} ${formatDrift(entry)}`);
   }
   if (report.stale.length > 0) lines.push(`  stale: ${report.stale.join(', ')}`);
   for (const issue of report.issues) {
@@ -505,11 +537,67 @@ export function formatReport(report: RunReport): string {
   lines.push(
     `  ${String(report.issues.length)} validation error(s), ${String(report.problems.length)} pack problem(s)` +
       (report.mode === 'check'
-        ? `, ${String(report.changed.length)} file(s) drifted, ${String(report.stale.length)} stale`
+        ? `, ${String(report.drift.length)} file(s) drifted, ${String(report.stale.length)} stale`
         : '') +
       (failed === 0 ? ' — OK' : ` — exit ${String(exit)}`),
   );
   return lines.join('\n');
+}
+
+/**
+ * `--json`, shaped as `06:90` fixes it: exit 0 carries `{ built, skipped, triangles,
+ * bytes }`. Those four are scalars, because a harness that has to reach into an array
+ * to learn how much work happened is a harness that will get it wrong. The rest of the
+ * human report rides along underneath them — per-asset detail, drift with both hashes,
+ * issues, problems — since a machine reading a failure needs the messages as well, and
+ * `06:90` prescribes those four keys, not an exclusive four.
+ */
+export interface JsonSummary {
+  mode: 'build' | 'check';
+  /** Assets written (build) or verified (check) — the count, not the list. */
+  built: number;
+  /** Records with no `prefab` yet, so `built: 0` is distinguishable from "empty pack". */
+  skipped: number;
+  triangles: number;
+  bytes: number;
+  nodes: number;
+  recordsFound: number;
+  exit: number;
+  packRoot: string;
+  schemaDir: string;
+  outRoot: string;
+  assets: RunReport['built'];
+  shared: RunReport['shared'];
+  skippedRecords: RunReport['skipped'];
+  drift: Drift[];
+  stale: string[];
+  issues: Issue[];
+  problems: string[];
+}
+
+export function jsonSummary(report: RunReport): JsonSummary {
+  const total = (pick: (asset: RunReport['built'][number]) => number): number =>
+    report.built.reduce((sum, asset) => sum + pick(asset), 0);
+  return {
+    mode: report.mode,
+    built: report.built.length,
+    skipped: report.skipped.length,
+    triangles: total((asset) => asset.triangles),
+    bytes: total((asset) => asset.bytes),
+    nodes: total((asset) => asset.nodes),
+    recordsFound: report.recordsFound,
+    exit: exitCodeOf(report),
+    packRoot: report.packRoot,
+    schemaDir: report.schemaDir,
+    outRoot: report.outRoot,
+    assets: report.built,
+    shared: report.shared,
+    skippedRecords: report.skipped,
+    drift: report.drift,
+    stale: report.stale,
+    issues: report.issues,
+    problems: report.problems,
+  };
 }
 
 const invokedDirectly =
@@ -522,11 +610,12 @@ if (invokedDirectly) {
       'usage: rbr2-charpipe [--pack <dir>] [--schema-dir <dir>] [--out <dir>]' +
         ' [--only|--record <char.id>] [--check] [--json]\n' +
         '  --check  rebuild in memory and compare with what is committed; write nothing\n' +
+        '  --json   machine summary { built, skipped, triangles, bytes } plus detail\n' +
         '  exit 0 clean, 1 validation or pack error, 2 char:check drift\n',
     );
     process.exit(0);
   }
   const report = runCli(args);
-  process.stdout.write(`${args.json ? JSON.stringify(report, null, 2) : formatReport(report)}\n`);
+  process.stdout.write(`${args.json ? JSON.stringify(jsonSummary(report), null, 2) : formatReport(report)}\n`);
   process.exit(exitCodeOf(report));
 }
