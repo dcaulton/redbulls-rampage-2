@@ -5,8 +5,19 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `DEPLOY-001` — **IN REVIEW** as `task/DEPLOY-001-container-and-manifests`
-(`1d4cf87`; PR to be opened from the compare link, which prefills the body from the commit message). Wave
+**Current packet:** `CHAR-002` — **IN REVIEW** as `task/CHAR-002-prefab-parameter-schema` (`0312a78`; PR
+to be opened from the compare link, which prefills the body from the commit message). Wave 2's Batch A row
+(PACKETS.md W2-1), independent of everything else in flight: `definitions.prefab` and its six companion
+definitions now exist in `packages/content/schemas/char.schema.json`, `char.roger` carries a minimal
+canon-neutral prefab, and 19 new cases in `tools/content-validate` cover the block and the two cross-array
+rules JSON Schema cannot state. `prefab` is optional and stays optional, so every record authored before
+this packet still validates. Nothing renders — the block is data nothing loads until `CHRP-001` builds the
+converter. Measured gate row is in **Gate state on main** below; the write-up, including the five places this
+packet's own acceptance numbers had gone stale, is in
+[`docs/packets/CHAR-002.md`](docs/packets/CHAR-002.md).
+
+**Also open from Wave 1:** `DEPLOY-001` — **IN REVIEW** as `task/DEPLOY-001-container-and-manifests`
+(`1d4cf87`; PR to be opened from the compare link). Wave
 1's last "not built" row per this file: `deploy/docker/Dockerfile`, `deploy/docker/nginx.conf`,
 `deploy/k8s/base` + `overlays/{prod,local}` and the `docker:build` gate all exist and pass here — the
 gate row is in **Gate state on main** below, and the image was watched serving the app to Chrome 159 with 0 CSP violations
@@ -96,13 +107,16 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 Proposed sequence for the character visual pipeline, planned in
 [`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
 `docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
-(08:410).** Nothing in this table is claimed: DEPLOY-001's review above is still the open row, and each packet is
-claimed by opening its own PR (08:415).
+(08:410).** Each packet is claimed by opening its own PR (08:415), and **one is claimed now**: W2-1
+(`CHAR-002`) is IN REVIEW at the top of this file, taken at the human's direction as Batch A. Everything
+below it stays unclaimed, and re-sequencing stays the human's (08:410) — including whether the four Batch B
+packets (CHAR-003, CHAR-004, CHRP-001, DSGN-001), all of which depend on CHAR-002's shape, may start once it
+merges.
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
 | W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
-| W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **QUEUED** |
+| W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **IN REVIEW** (`task/CHAR-002-prefab-parameter-schema`, `0312a78`) |
 | W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **QUEUED** |
@@ -171,6 +185,7 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | PRNK-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | SMOKE-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | **pass** |
 | DEPLOY-001 | pass | pass | pass | pass | pass | pass | skip | **pass** (builds, never pushes) | pass |
+| CHAR-002 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -282,6 +297,23 @@ ingressClass and TLS-issuer questions at the top of `deploy/README.md` belong to
 findings worth reading before approving are in `docs/packets/DEPLOY-001.md` — F-1, where `style-src
 'self'` would have silently stripped the HUD's runtime styling in production, and F-5, where running the
 ConfigMap drift check in the same command as the generator is a guaranteed false pass.
+
+The CHAR-002 row was measured on `task/CHAR-002-prefab-parameter-schema`: 822 unit tests (39 files —
+`tools/content-validate` now contributes 113 across three suites, up 19 from this packet's 17 schema and 2
+pack cases; `pack.test.ts` is at 47, `schemas.test.ts` at 48), 39 integration tests (6 files, untouched),
+`eslint .` clean, every typecheck project and `tsconfig.tests.json` clean, and `pnpm build` emitting the same
+`rapier-tMBXwmGl.js` (4,336.73 kB) and `index-BABwwBF5.js` (822.60 kB) DEPLOY-001 recorded — this packet adds
+a schema and a record, no code to the bundle. The content column is a fifth real pass: **10 files, 243
+records, 0 errors and the same 13 ledgered warnings**, 7 schemas loaded, and still no "no content schema
+registered" warning for the `char.` prefix. The warning count being *unchanged* is the load-bearing half: a
+new content block that named a reference nothing declares would have made it 14. `assets` keeps its loud skip
+(ART-001); `docker:build` and `e2e` stay skip-gated here because nothing under `deploy/**`, `apps/**` or the
+loop moved and nothing renders — `prefab` is data no code reads until CHRP-001 lands. Five of this packet's
+own acceptance numbers had gone stale while it sat queued (schema files 5→7, unit baseline 584→803,
+integration 24 tests/4 files→39/6, content 7 files and 1 warning→10 files and 13, app chunk 797.75 kB→822.60
+kB); each is reconciled against the row that moved it in `docs/packets/CHAR-002.md` rather than quietly
+re-worded here.
+
 
 
 Skips are recorded with reasons in `artifacts/gate-skips.json` (08 line 453);

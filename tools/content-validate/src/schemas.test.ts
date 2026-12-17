@@ -381,6 +381,361 @@ describe("char.schema.json — the character kind (CHAR-001)", () => {
   });
 });
 
+describe("char.schema.json — the `prefab` block (CHAR-002)", () => {
+  const shipped = loadContentSchemas(repoDefaultSchemaDir());
+
+  /** The CHAR-001 shape a `prefab` rides on: eleven required fields, nothing visual. */
+  const characterRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "char.fat_freddy",
+    displayName: "Fat Freddy",
+    debugLabel: "FAT_FREDDY",
+    species: "orangutan",
+    role: "Redbulls member, interactable stash/food NPC",
+    playerCharacter: false,
+    authority: false,
+    modelStage: "placeholder",
+    stance: { capsuleRadiusMetres: 0.35, capsuleHalfHeightMetres: 0.6, massKg: 1.8 },
+    movementSet: ["walk", "run", "ragdoll_stunt"],
+    animationClips: { idle: { states: ["idle"], loop: true } },
+    ...over,
+  });
+
+  /** All fourteen proportion keys at one legal value each; `over` is how a case breaks one of them. */
+  const proportions = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    heightMetres: 1.8,
+    shoulderWidthMetres: 0.4,
+    hipWidthMetres: 0.3,
+    torsoHeightMetres: 0.6,
+    torsoDepthMetres: 0.25,
+    headRadiusMetres: 0.2,
+    armUpperMetres: 0.3,
+    armLowerMetres: 0.3,
+    armRadiusMetres: 0.08,
+    legUpperMetres: 0.4,
+    legLowerMetres: 0.4,
+    legRadiusMetres: 0.08,
+    footLengthMetres: 0.25,
+    bellyMetres: 0,
+    ...over,
+  });
+
+  /** Neutral grey on purpose: what the slots are coloured is CHAR-003's opinion, not this schema's. */
+  const slot = (name: string, color = "#808080"): Record<string, unknown> => ({ name, color });
+
+  const attachment = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    piece: "cap",
+    part: "head",
+    socket: "top",
+    slot: "cap",
+    visible: true,
+    ...over,
+  });
+
+  const variation = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    heightScaleRange: [0.85, 1.15],
+    girthRange: [0, 0.15],
+    varySlots: ["jumpsuit", "shoe"],
+    attachSets: [["hair"], ["cap"]],
+    maxVariants: 6,
+    ...over,
+  });
+
+  /** A named-tier prefab with every optional block present (docs/ws2/05's worked example, trimmed). */
+  const namedPrefab = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    version: 1,
+    tier: "named",
+    rig: "biped_v1",
+    proportions: proportions(),
+    slots: [slot("skin"), slot("jersey"), slot("cap")],
+    morphs: { squash: 0, stretch: 0, blink: 0, mouth_open: 0 },
+    attachments: [attachment()],
+    outfits: [{ name: "default_school", wornWhen: "default", pieces: ["cap"] }],
+    ...over,
+  });
+
+  /** A generic-tier prefab: the shared base, a hidden catalogue, and the menu — no wardrobe. */
+  const genericPrefab = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    version: 1,
+    tier: "generic",
+    rig: "biped_v1",
+    proportions: proportions(),
+    slots: [slot("skin"), slot("jumpsuit"), slot("shoe"), slot("cap")],
+    attachments: [attachment({ visible: false })],
+    variation: variation(),
+    ...over,
+  });
+
+  /** Both verdicts at once: the shape-check plus the field paths the report would print. */
+  function check(record: Record<string, unknown>): { ok: boolean; details: string[] } {
+    const validate = schemaForContentId(shipped, "char.fat_freddy")?.validate;
+    if (validate === undefined) throw new Error("char.schema.json is not registered for prefix char.");
+    const ok = validate(record);
+    return { ok, details: formatSchemaErrors(validate.errors) };
+  }
+
+  const withPrefab = (prefab: unknown): Record<string, unknown> => characterRecord({ prefab });
+
+  it("accepts a record carrying no prefab, which is every record shipped before this packet", () => {
+    // The block is optional and stays optional (docs/ws2/05 rule 4). roger.json gains one here; the
+    // records 07:269-276 still owes must keep validating without it, or the schema would force a
+    // visual opinion into a character whose art is not decided yet.
+    expect(check(characterRecord()).ok).toBe(true);
+    expect(check(withPrefab(namedPrefab())).ok).toBe(true);
+    expect(check(withPrefab(genericPrefab())).ok).toBe(true);
+  });
+
+  it("refuses a prefab that is not an object", () => {
+    // Every rule below reads a property of the block, so the type is pinned first: a hand-typed
+    // `"prefab": "biped_v1"` would otherwise sail through the tier matrix by matching nothing.
+    expect(check(withPrefab("biped_v1")).ok).toBe(false);
+    expect(check(withPrefab([])).ok).toBe(false);
+    expect(check(withPrefab(1)).ok).toBe(false);
+  });
+
+  it("refuses an unknown key inside the block", () => {
+    // `additionalProperties: false` on the block itself. A mistyped `"attachment": [...]` (singular)
+    // would otherwise read as "declared no attachments" and charpipe would emit a naked body quietly.
+    const typo = check(withPrefab(namedPrefab({ attachment: [attachment()] })));
+    expect(typo.ok).toBe(false);
+    expect(typo.details.some((detail) => detail.startsWith("prefab"))).toBe(true);
+    expect(check(withPrefab(genericPrefab({ morphTargets: {} }))).ok).toBe(false);
+  });
+
+  it("pins version 1, rig biped_v1, and the two tiers", () => {
+    // version: a schema change is a numbered migration, so `2` is not this body (docs/ws2/05).
+    // rig: one part hierarchy for the whole game — a second rig is an architecture change, and
+    // CHRP-001 emits one .glb per rig, so a per-record rig name would multiply every asset.
+    expect(check(withPrefab(namedPrefab({ version: 2 }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ version: "1" }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ rig: "biped_v2" }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ rig: "quadruped_v1" }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ tier: "hero" }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ tier: "NAMED" }))).ok).toBe(false);
+  });
+
+  it("demands all fourteen proportions and refuses a limb of zero length", () => {
+    // A missing key is a number the converter would have to invent; a zero makes a degenerate box or a
+    // radius-less capsule, which is a wrong mesh and then a wrong silhouette (06:195). An unlisted key
+    // is refused too — `neckLengthMetres` is exactly the extra dimension no node of the 16-node rig
+    // consumes, and `torsoDepthMetres` is front-to-back only.
+    const missing = check(withPrefab(namedPrefab({ proportions: proportions({ heightMetres: undefined }) })));
+    expect(missing.ok).toBe(false);
+    expect(missing.details.some((detail) => detail.startsWith("prefab.proportions.heightMetres:"))).toBe(true);
+    expect(check(withPrefab(namedPrefab({ proportions: proportions({ legUpperMetres: 0 }) }))).ok).toBe(false);
+    expect(
+      check(withPrefab(namedPrefab({ proportions: proportions({ armRadiusMetres: -0.08 }) }))).ok,
+    ).toBe(false);
+    expect(
+      check(withPrefab(namedPrefab({ proportions: proportions({ neckLengthMetres: 0.1 }) }))).ok,
+    ).toBe(false);
+  });
+
+  it("lets bellyMetres be zero where every other measurement must be positive", () => {
+    // The one `minimum` among fourteen `exclusiveMinimum`s: 0 is a flat constitution, and 06:189's
+    // generic girth range is [0, 0.15] — so the bottom of the generic menu has to be legal data.
+    expect(check(withPrefab(namedPrefab({ proportions: proportions({ bellyMetres: 0 }) }))).ok).toBe(true);
+    expect(check(withPrefab(namedPrefab({ proportions: proportions({ bellyMetres: -0.01 }) }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ proportions: proportions({ headRadiusMetres: 0 }) }))).ok).toBe(false);
+  });
+
+  it("keeps slot names inside the closed nine-word vocabulary", () => {
+    // These strings become glTF material names that the designer, charpipe and the renderer all branch
+    // on (docs/ws2/05). A tenth name — a `tail`, a `hoodie` — is a change to three components, which is
+    // why it has to be a rejected keystroke rather than a value some later tool trips over.
+    const tail = check(withPrefab(namedPrefab({ slots: [slot("skin"), slot("tail")] })));
+    expect(tail.ok).toBe(false);
+    expect(tail.details.some((detail) => detail.startsWith("prefab.slots[1].name:"))).toBe(true);
+    expect(check(withPrefab(namedPrefab({ slots: [slot("skin"), slot("eye")] }))).ok).toBe(true);
+  });
+
+  it("requires a skin slot, refuses a copy-pasted duplicate, and leaves name clashes to the pack", () => {
+    // `skin` is the surface the variation menu may not recolour and the one a body needs to be
+    // readable as a body. Draft-07 cannot compare one array item's field with another's, so
+    // `uniqueItems` catches the exact duplicate here and two `jersey` slots with different colours is
+    // pack.test.ts's rule — together those two are this packet's "duplicate slot" criterion, and the
+    // gap is stated in the schema's own description rather than hidden.
+    expect(check(withPrefab(namedPrefab({ slots: [slot("jersey"), slot("cap")] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ slots: [] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ slots: [slot("skin"), slot("skin")] }))).ok).toBe(false);
+    expect(
+      check(
+        withPrefab(namedPrefab({ slots: [slot("skin"), slot("jersey", "#E64100"), slot("jersey", "#151515")] })),
+      ).ok,
+    ).toBe(true);
+    // The generic half of the same rule: 06:189's shared skeleton is still a body, and `skin` is the
+    // one slot its variation menu is not allowed to touch — a menu with no skin to preserve is a
+    // recolour of nothing.
+    expect(check(withPrefab(genericPrefab({ slots: [slot("jumpsuit"), slot("shoe")] }))).ok).toBe(false);
+  });
+
+  it("wants a six-digit hex colour and material numbers inside 0..1", () => {
+    // The pattern is the form `entity-visuals.ts` and glTF's baseColorFactor both consume with no
+    // conversion step; `#fff` and `orange` would each make a second colour format no reader handles.
+    // roughness/metalness default to ENTITY_MATERIAL_STYLE's 0.85/0, so they are optional — but a
+    // value outside 0..1 is not "the default, roughly", it is a material the renderer cannot build.
+    expect(check(withPrefab(namedPrefab({ slots: [slot("skin", "#fff")] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ slots: [slot("skin", "orange")] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ slots: [slot("skin", "#GGHHII")] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ slots: [slot("skin", "#8c5a33")] }))).ok).toBe(true);
+    expect(
+      check(withPrefab(namedPrefab({ slots: [{ name: "skin", color: "#808080", roughness: 1.2 }] }))).ok,
+    ).toBe(false);
+    expect(
+      check(withPrefab(namedPrefab({ slots: [{ name: "skin", color: "#808080", metalness: -0.1 }] }))).ok,
+    ).toBe(false);
+    expect(
+      check(
+        withPrefab(namedPrefab({ slots: [{ name: "skin", color: "#808080", roughness: 0.85, metalness: 0 }] })),
+      ).ok,
+    ).toBe(true);
+  });
+
+  it("refuses a fifth morph target or an out-of-range weight", () => {
+    // Four is a budget, not a preference: 06:375-400's budgets and RNDR-002's per-instance morph state
+    // both size to four, so a `grin` here is a request to widen the converter and the renderer. A
+    // weight is a 0..1 blend, so 1.5 is not "more grin", it is a value nothing can render.
+    expect(
+      check(withPrefab(namedPrefab({ morphs: { squash: 0, stretch: 0, blink: 0, mouth_open: 0, grin: 0.5 } })))
+        .ok,
+    ).toBe(false);
+    expect(check(withPrefab(namedPrefab({ morphs: { squash: 0, stretch: 0, blink: 1.5, mouth_open: 0 } }))).ok).toBe(
+      false,
+    );
+    expect(
+      check(withPrefab(namedPrefab({ morphs: { squash: -0.1, stretch: 0, blink: 0, mouth_open: 0 } }))).ok,
+    ).toBe(false);
+    expect(check(withPrefab(namedPrefab({ morphs: { squash: 0.4, stretch: 0, blink: 0, mouth_open: 1 } }))).ok).toBe(
+      true,
+    );
+  });
+
+  it("demands all four morph keys on a named record, by name", () => {
+    // A named record's morphs are its defaults, so a half-set would leave one target's weight to
+    // whatever charpipe happens to write. The error has to name the missing key: `blink` is easy to
+    // drop and hard to notice in a mesh.
+    const partial = check(withPrefab(namedPrefab({ morphs: { squash: 0, stretch: 0, mouth_open: 0 } })));
+    expect(partial.ok).toBe(false);
+    expect(partial.details.some((detail) => detail.startsWith("prefab.morphs.blink:"))).toBe(true);
+    const omitted = check(
+      withPrefab({
+        version: 1,
+        tier: "named",
+        rig: "biped_v1",
+        proportions: proportions(),
+        slots: [slot("skin")],
+        attachments: [attachment()],
+        outfits: [{ name: "default_school", wornWhen: "default", pieces: ["cap"] }],
+      }),
+    );
+    expect(omitted.ok).toBe(false);
+    expect(omitted.details.some((detail) => detail.startsWith("prefab.morphs:"))).toBe(true);
+  });
+
+  it("refuses a named record with nothing to wear, no outfit, or no default outfit", () => {
+    // The named row of the tier matrix (docs/ws2/05). `attachments: []` is the case worth a test of its
+    // own: an empty array is schema-clean under `items` alone, and it is the shape a deleted block
+    // leaves behind. The default outfit is what D-203 hinges on — the apron exists but is not worn, so
+    // some outfit has to say what IS worn when nothing else applies.
+    expect(check(withPrefab(namedPrefab({ attachments: [] }))).ok).toBe(false);
+    const noAttachments = { ...namedPrefab() } as Record<string, unknown>;
+    delete noAttachments.attachments;
+    expect(check(withPrefab(noAttachments)).ok).toBe(false);
+    const noOutfits = { ...namedPrefab() } as Record<string, unknown>;
+    delete noOutfits.outfits;
+    expect(check(withPrefab(noOutfits)).ok).toBe(false);
+    expect(
+      check(
+        withPrefab(
+          namedPrefab({ outfits: [{ name: "kitchen_apron", wornWhen: "kitchen", pieces: ["apron"] }] }),
+        ),
+      ).ok,
+    ).toBe(false);
+  });
+
+  it("refuses a variation menu on a named record", () => {
+    // A named character is one body at one set of proportions; 06:142-196 puts them on the other side
+    // of the line from the generic cast. Ajv reports a `not` violation generically, which is the same
+    // shape prop.schema.json's interaction-verb rule already prints, so the wording is expected here.
+    const withMenu = check(withPrefab(namedPrefab({ variation: variation() })));
+    expect(withMenu.ok).toBe(false);
+    expect(withMenu.details.some((detail) => detail.includes("must NOT be valid"))).toBe(true);
+  });
+
+  it("requires the menu on a generic record and forbids it an outfit list", () => {
+    // The generic row: the menu is the only difference between two generic records, so a generic
+    // record without one is a second copy of the same body. Outfits are forbidden because canon gives
+    // the generic cast no wardrobe (06:189) — and because an outfit name with no `default` allowed
+    // would be a hole in the tier split the converter would have to guess its way through.
+    const noMenu = { ...genericPrefab() } as Record<string, unknown>;
+    delete noMenu.variation;
+    expect(check(withPrefab(noMenu)).ok).toBe(false);
+    expect(check(withPrefab(genericPrefab({ outfits: [{ name: "default", wornWhen: "default", pieces: ["cap"] }] }))).ok).toBe(
+      false,
+    );
+  });
+
+  it("keeps every generic attachment hidden and every generic morph zero", () => {
+    // 06:189's generic cast is a shared skeleton: the pieces are a catalogue of what it COULD wear, so a
+    // `visible: true` would put a cap on every hall monitor at once. Morphs may be restated, but only as
+    // the four zeros the shared body carries — a non-zero default would differ per record while the
+    // .glb behind it is one file per rig, which is the contradiction the tier matrix exists to prevent.
+    expect(check(withPrefab(genericPrefab({ attachments: [attachment({ visible: true })] }))).ok).toBe(false);
+    expect(
+      check(withPrefab(genericPrefab({ attachments: [attachment({ visible: false }), attachment({ piece: "hair", slot: "hair", visible: false })] }))).ok,
+    ).toBe(true);
+    expect(
+      check(withPrefab(genericPrefab({ morphs: { squash: 0, stretch: 0, blink: 0.5, mouth_open: 0 } }))).ok,
+    ).toBe(false);
+    expect(
+      check(withPrefab(genericPrefab({ morphs: { squash: 0, stretch: 0, blink: 0, mouth_open: 0 } }))).ok,
+    ).toBe(true);
+  });
+
+  it("refuses an attachment outside the piece, part and socket vocabularies", () => {
+    // charpipe emits one node per attachment and the renderer toggles it by name, so all three lists
+    // are closed: a `sword` on a `hip` at a `left` socket is code three components do not have. A
+    // missing `visible` is the quieter mistake — the piece whose default nobody wrote down.
+    expect(check(withPrefab(namedPrefab({ attachments: [attachment({ piece: "sword" })] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ attachments: [attachment({ part: "hip" })] }))).ok).toBe(false);
+    expect(check(withPrefab(namedPrefab({ attachments: [attachment({ socket: "left" })] }))).ok).toBe(false);
+    expect(
+      check(withPrefab(namedPrefab({ slots: [slot("skin"), slot("hoodie")], attachments: [attachment()] }))).ok,
+    ).toBe(false);
+    const noVisibility = attachment() as Record<string, unknown>;
+    delete noVisibility.visible;
+    expect(check(withPrefab(namedPrefab({ attachments: [noVisibility] }))).ok).toBe(false);
+    // `hair` is the fourth piece, and 06:189's generic-only one — legal for either tier to declare.
+    expect(check(withPrefab(namedPrefab({ attachments: [attachment({ piece: "hair", slot: "hair" })] }))).ok).toBe(
+      true,
+    );
+  });
+
+  it("bounds the generic menu: scales, girth, varying slots, attach sets, variant count", () => {
+    // Every bound here is 05's, and each one exists because a downstream component sizes itself to it:
+    // the height window keeps one skeleton under a student and a principal, girth keeps 06:195's
+    // silhouette readable, `skin` is absent from varySlots because the shared base has one skin, and
+    // RNDR-002 reads maxVariants as its material-clone ceiling — hence 1..16, not "as many as you like".
+    expect(check(withPrefab(genericPrefab({ variation: variation({ maxVariants: 0 }) }))).ok).toBe(false);
+    expect(check(withPrefab(genericPrefab({ variation: variation({ maxVariants: 17 }) }))).ok).toBe(false);
+    expect(
+      check(withPrefab(genericPrefab({ variation: variation({ maxVariants: 6.5 }) }))).ok,
+    ).toBe(false);
+    expect(
+      check(withPrefab(genericPrefab({ variation: variation({ heightScaleRange: [0.5, 1.5] }) }))).ok,
+    ).toBe(false);
+    expect(
+      check(withPrefab(genericPrefab({ variation: variation({ heightScaleRange: [0.9] }) }))).ok,
+    ).toBe(false);
+    expect(check(withPrefab(genericPrefab({ variation: variation({ girthRange: [0, 0.9] }) }))).ok).toBe(false);
+    expect(check(withPrefab(genericPrefab({ variation: variation({ varySlots: ["skin"] }) }))).ok).toBe(false);
+    expect(check(withPrefab(genericPrefab({ variation: variation({ varySlots: [] }) }))).ok).toBe(false);
+    expect(check(withPrefab(genericPrefab({ variation: variation({ attachSets: [["sword"]] }) }))).ok).toBe(false);
+    expect(check(withPrefab(genericPrefab({ variation: variation({ attachSets: [[]] }) }))).ok).toBe(false);
+    const noMenu = check(withPrefab(genericPrefab({ variation: variation({ seed: 7 }) })));
+    expect(noMenu.ok).toBe(false);
+    expect(noMenu.details.some((detail) => detail.startsWith("prefab.variation"))).toBe(true);
+  });
+});
 describe("prank.schema.json — the prank kind (PRNK-001)", () => {
   const shipped = loadContentSchemas(repoDefaultSchemaDir());
 
