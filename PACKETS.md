@@ -5,42 +5,45 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CHAR-002` — **IN REVIEW** as `task/CHAR-002-prefab-parameter-schema` (`0312a78`; PR
-to be opened from the compare link, which prefills the body from the commit message). Wave 2's Batch A row
-(PACKETS.md W2-1), independent of everything else in flight: `definitions.prefab` and its six companion
-definitions now exist in `packages/content/schemas/char.schema.json`, `char.roger` carries a minimal
-canon-neutral prefab, and 19 new cases in `tools/content-validate` cover the block and the two cross-array
-rules JSON Schema cannot state. `prefab` is optional and stays optional, so every record authored before
-this packet still validates. Nothing renders — the block is data nothing loads until `CHRP-001` builds the
-converter. Measured gate row is in **Gate state on main** below; the write-up, including the five places this
-packet's own acceptance numbers had gone stale, is in
-[`docs/packets/CHAR-002.md`](docs/packets/CHAR-002.md).
+**Current packet:** `CHAR-003` — **IN REVIEW** as `task/CHAR-003-roger-named-tier-prefab` (branched from
+`main` at `b357b7b`; PR to be opened from the compare link, which prefills the body from the commit
+message). Wave 2's Batch B opened at the human's direction with W2-2: `char.roger`'s `prefab` is no longer
+CHAR-002's schema probe but a named-tier body — 14 measurements built against the one hard number the
+record owns (its stance capsule, 1.9 m tip-to-tip, 0.7 m across) and 7 named material slots, with every
+value traced in a table to the canon line that yields it or labelled a placeholder where `06` is silent. 7
+new cases in `pack.test.ts` assert the collider fit, the arm-to-leg ratios 02:62's "long orangutan arms"
+imply, the slot/attachment/outfit/`carriedItems` pairings, and the palette. Nothing renders and no `.glb`
+was written; `modelStage` still reads `placeholder`. Measured gate row is in **Gate state on main** below;
+the write-up, including the packet's own stale acceptance numbers and the `tools/**` no-touch
+contradiction, is in [`docs/packets/CHAR-003.md`](docs/packets/CHAR-003.md).
 
-**Also open from Wave 1:** `DEPLOY-001` — **IN REVIEW** as `task/DEPLOY-001-container-and-manifests`
-(`1d4cf87`; PR to be opened from the compare link). Wave
-1's last "not built" row per this file: `deploy/docker/Dockerfile`, `deploy/docker/nginx.conf`,
-`deploy/k8s/base` + `overlays/{prod,local}` and the `docker:build` gate all exist and pass here — the
-gate row is in **Gate state on main** below, and the image was watched serving the app to Chrome 159 with 0 CSP violations
-and a DOM byte-identical to `vite preview`. What it is *not* is deployed: no CD job was added (07:489), and
-three values only the operator can confirm — the registry the cluster can pull, the ingress class, the TLS
-issuer — are open at the top of [`deploy/README.md`](deploy/README.md). Findings, including the CSP rule
-that would have silently stripped the HUD's styling in production, are in
-[`docs/packets/DEPLOY-001.md`](docs/packets/DEPLOY-001.md).
+**Previously:** `CHAR-002` merged in PR #20 (`b357b7b`), which is what made W2-2–W2-4 and W2-6 claimable —
+`definitions.prefab` and its six companion definitions exist, `char.roger` carries a prefab, and the two
+cross-array rules JSON Schema cannot state live in `pack.test.ts`.
 
-**Previously:** `SMOKE-001` merged in PR #16 (`f9430bc`), which made
+**Merged since this file was last reconciled (read from `git log`, not asserted):** `DEPLOY-001` — PR #18
+(`9ffe79d`). Wave 1's last "not built" row is now built: `deploy/docker/Dockerfile`,
+`deploy/docker/nginx.conf`, `deploy/k8s/base` + `overlays/{prod,local}` and the `docker:build` gate all exist
+on `main`, and the image was watched serving the app to Chrome 159 with 0 CSP violations and a DOM
+byte-identical to `vite preview`. What it is *not* is deployed: no CD job was added (07:489), and three
+values only the operator can confirm — the registry the cluster can pull, the ingress class, the TLS issuer —
+remain open at the top of [`deploy/README.md`](deploy/README.md). Findings, including the CSP rule that would
+have silently stripped the HUD's styling in production, are in
+[`docs/packets/DEPLOY-001.md`](docs/packets/DEPLOY-001.md). Also merged: `SMOKE-001`'s close-out (PR #17) and
+the Wave 2 plan (`plan/WS2-character-pipeline`, PR #19), which is where the table below came from.
+
+**Merged since, written up in their own files:** `SMOKE-001` (PR #16, `f9430bc`) made
 08:446 ("Playwright smoke passes on WebGL2 fallback") a fact instead of a skip record: `pnpm test:e2e` now runs
 7 Playwright tests against `vite preview` over the built `apps/web/dist`, on the host's Chrome with ANGLE
 SwiftShader, one worker and no retries, and `e2e` / `test:e2e` are gone from `tools/ci/skip-gate.mjs` for good.
-Its measured gate row is in **Gate state on main** below. What the harness rationale, the two flag discoveries,
+What the harness rationale, the two flag discoveries,
 findings **F-1** (the shipped zone blockout carries no colliders, so the world holds exactly one body and Roger
 free-falls through the floor), **F-2** (the page had no icon; Chrome's `/favicon.ico` 404 read as a broken boot,
 fixed with an inline `data:,` link) and **F-3** (no score system exists, so the HUD score stays 0), and the
 deliberate coverage gaps — no walking Roger, no pulling a prank, because `packages/input` is a two-const stub and
 boot's loop registers only physics, heat and the cutscene gate — are all written up in
 [`docs/packets/SMOKE-001.md`](docs/packets/SMOKE-001.md) and annotated on the run itself rather than recorded as
-skips. Post-merge the gate was re-run on `main` and CI run #33 is green on the merge commit. `DEPLOY-001`
-was then claimed as Wave 1's last open row; re-sequencing after a merge belongs to the human (08:410), so
-nothing beyond it is claimed here.
+skips. Post-merge the gate was re-run on `main` and CI run #33 is green on the merge commit.
 
 **Recently merged, written up in their own files:** `CUT-001` (PR #15, `c3b9074`) — the manager, the pause
 gate and `cutscene.class_bored`, closing UI-001's unconnected `onSkipRequest`; `UI-001` (PR #14, `26dd31d`)
@@ -52,14 +55,19 @@ ids those records name and no record declares — 13 warnings that `pack.test.ts
 ledger. Those three packets never updated this file, so they have no gate rows: nobody measured them on a
 branch this tool could reach, and SMOKE-001 did not re-measure merged history to invent numbers for them.
 
-**Previous packets:** `SMOKE-001` — merged in PR #16 (`f9430bc`); `CUT-001` — merged in PR #15 (`c3b9074`); `UI-001` — merged in PR #14 (`26dd31d`); `PRNK-001` — merged in PR #13 (`0dac915`); `CHAR-001` — merged in PR #12 (`0aa29d8`); `CONTENT-002` — merged in PR #11 (`1e43a5c`); `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
+**Previous packets:** `CHAR-002` — merged in PR #20 (`b357b7b`); the Wave 2 plan — merged in PR #19;
+`DEPLOY-001` — merged in PR #18 (`9ffe79d`); SMOKE-001's close-out — merged in PR #17; `SMOKE-001` — merged
+in PR #16 (`f9430bc`); `CUT-001` — merged in PR #15 (`c3b9074`); `UI-001` — merged in PR #14 (`26dd31d`); `PRNK-001` — merged in PR #13 (`0dac915`); `CHAR-001` — merged in PR #12 (`0aa29d8`); `CONTENT-002` — merged in PR #11 (`1e43a5c`); `CONTENT-001` — merged in PR #10 (`31a3efd`); `CORE-002` — merged in PR #9 (`88895b1`); `RNDR-001b` — merged in PR #8 (`e2eaabd`); `RNDR-001a` — merged in PR #7
 (`7676f2a`); `CORE-001` — CORE-001b merged in PR #6 (`4319ce2`), CORE-001a merged in PR #5
 (`6ce13b1`); `GRND-001b` — merged in PR #4 (`d835c0f`); `GRND-001` — merged in PR #3
 (`4cc26a1`); `ARCH-002` — merged in PR #2 (`ac9ef90`); `ARCH-001` — merged in PR #1
-(`932a3c7`). The twelve merged `task/*` branches still sitting on origin were deleted at SMOKE-001's
+(`932a3c7`). The twelve merged `task/*` branches that were still sitting on origin were deleted at SMOKE-001's
 close-out (08:207), each one first confirmed an ancestor of `main` so nothing unmerged could go. The local
-copies were kept for archaeology, which is why `git branch --list 'task/*'` still lists twelve of them; drop
-them with `git branch -D` whenever the human wants the noise gone.
+copies were kept for archaeology, which is why `git branch --list 'task/*'` now lists sixteen of them; drop
+them with `git branch -D` whenever the human wants the noise gone. Three merged branches are back on origin
+and owed the same treatment — `task/CHAR-002-prefab-parameter-schema`,
+`task/DEPLOY-001-container-and-manifests` and `plan/WS2-character-pipeline` — plus this packet's own once its
+PR merges.
 
 
 ## How to tell what is happening right now
@@ -94,7 +102,7 @@ made by the human, not by the agent executing a packet.
 | 10 | PRNK-001 | Five-stage prank executor + prank.pull_my_finger + prank.fire_alarm stubs | CORE-001 | **MERGED** (PR #13, `0dac915`) |
 | 11 | UI-001 | Notebook/graffiti HUD shell: heat, score, prompt, pause, skip stub | ARCH-002 | **MERGED** (PR #14, `26dd31d`) |
 | 12 | CUT-001 | Custom lightweight cutscene manager + cutscene.class_bored stub | CORE-001 | **MERGED** (PR #15, `c3b9074`) |
-| 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | **IN REVIEW** (`task/DEPLOY-001-container-and-manifests`, `1d4cf87`; built and schema-validated locally, not applied to a cluster) |
+| 13 | DEPLOY-001 | Dockerfile + nginx + k8s base with ingress redbulls-rampage.dcaulton.dev | ARCH-001 | **MERGED** (PR #18, `9ffe79d`; built and schema-validated locally, never applied to a cluster) |
 | 14 | SMOKE-001 | Playwright smoke: boot in WebGL2, spawn, move, trigger a prank stub | GRND-001, RNDR-001, CORE-002, PRNK-001, UI-001 | **MERGED** (PR #16, `f9430bc`) |
 
 Statuses above were reconciled with `git log` by SMOKE-001 at the human's request, because nine rows had
@@ -107,17 +115,17 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 Proposed sequence for the character visual pipeline, planned in
 [`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
 `docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
-(08:410).** Each packet is claimed by opening its own PR (08:415), and **one is claimed now**: W2-1
-(`CHAR-002`) is IN REVIEW at the top of this file, taken at the human's direction as Batch A. Everything
-below it stays unclaimed, and re-sequencing stays the human's (08:410) — including whether the four Batch B
-packets (CHAR-003, CHAR-004, CHRP-001, DSGN-001), all of which depend on CHAR-002's shape, may start once it
-merges.
+(08:410).** Each packet is claimed by opening its own PR (08:415), and **one is claimed now**: W2-2
+(`CHAR-003`) is IN REVIEW at the top of this file, taken at the human's direction as Batch B's first row once
+W2-1 merged. Batch B's other three (CHAR-004, CHRP-001, DSGN-001) stay unclaimed — they share no files with
+CHAR-003 and could have started the same day, and choosing among them is the human's call (08:410), as is
+whether W2-0 (ARCH-003, still independent and still blocking nothing) goes in parallel.
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
 | W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
-| W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **IN REVIEW** (`task/CHAR-002-prefab-parameter-schema`, `0312a78`) |
-| W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **QUEUED** |
+| W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **MERGED** (PR #20, `b357b7b`) |
+| W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **IN REVIEW** (`task/CHAR-003-roger-named-tier-prefab`, branched from `b357b7b`) |
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **QUEUED** |
@@ -186,6 +194,7 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | SMOKE-001 | pass | pass | pass | pass | pass | **pass** | skip | skip | **pass** |
 | DEPLOY-001 | pass | pass | pass | pass | pass | pass | skip | **pass** (builds, never pushes) | pass |
 | CHAR-002 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
+| CHAR-003 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -313,6 +322,24 @@ own acceptance numbers had gone stale while it sat queued (schema files 5→7, u
 integration 24 tests/4 files→39/6, content 7 files and 1 warning→10 files and 13, app chunk 797.75 kB→822.60
 kB); each is reconciled against the row that moved it in `docs/packets/CHAR-002.md` rather than quietly
 re-worded here.
+
+The CHAR-003 row was measured on `task/CHAR-003-roger-named-tier-prefab`: 829 unit tests (39 files —
+`tools/content-validate` now contributes **120** across three suites, up 7 from this packet's `pack.test.ts`
+cases, which take that file to 54; `schemas.test.ts` 48 and `validate.test.ts` 18 untouched), 39 integration
+tests (6 files, untouched), `eslint .` clean, every typecheck project and `tsconfig.tests.json` clean, and
+`pnpm build` emitting the same `rapier-tMBXwmGl.js` (4,336.73 kB) and `index-BABwwBF5.js` (822.60 kB) as
+DEPLOY-001 and CHAR-002 — which is the point: this packet edits one record's numbers and adds assertions, so
+nothing entered the bundle. Two files in `git diff --name-only`, one of them a test (the packet's own `tools/**`
+no-touch line contradicts its acceptance criteria; finding F-2 resolves it in favour of the assertion). The
+content column is a sixth real pass: **10 files, 242 records, 0 errors and the same 13 ledgered warnings**, 7
+schemas. The record count is one below CHAR-002's 243 and that is this packet's doing — `recordsIn` counts
+nested objects, so each `prefab.slots[]` entry is a "record" in that summary line, and this packet removed the
+eighth, unused `hair` slot (finding F-4); `kindCounts` is still `char: 1` and the file list is unchanged. Two
+of this packet's acceptance numbers were stale when it was claimed (content 7 files and 1 warning → 10 files
+and 13, integration 24 tests/4 files → 39/6). `assets` keeps its loud skip (ART-001);
+`docker:build` and `e2e` stay skip-gated here because nothing under `deploy/**`, `apps/**` or the loop moved and
+Roger still renders as primitives — the prefab is data no code reads until CHRP-001 lands, and the silhouette
+test that would justify a browser run belongs to DSGN-001.
 
 
 
