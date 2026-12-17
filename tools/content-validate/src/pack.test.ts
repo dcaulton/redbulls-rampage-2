@@ -512,6 +512,8 @@ interface ShippedCharacter extends Labelled {
   stance: { capsuleRadiusMetres: number; capsuleHalfHeightMetres: number; massKg: number };
   movementSet: string[];
   outfits: { name: string; wornWhen: string }[];
+  /** 02:67 / 03:32 — read by CHAR-003 to cross-check the carried backpack against the prefab. */
+  carriedItems?: string[];
   animationClips: Record<string, { states: string[]; loop: boolean }>;
   /** Optional here because it is optional in the schema — CHAR-002 keeps every older record legal. */
   prefab?: ShippedPrefab;
@@ -603,6 +605,25 @@ const within = (inner: Aabb, outer: Aabb): boolean =>
 /** 03 D-502: one meaningful interactable per ~15 s of walking at a 1.2 m/s normal pace. */
 const WALK_SPEED_M_PER_S = 1.2;
 const D502_SECONDS_PER_INTERACTABLE = 15;
+
+/* Colour helpers for the shipped prefab's slot table. `prefab.slots[].color` is a six-digit sRGB hex
+ * (char.schema.json's `prefabSlot.color`), and 02:68 gives Roger exactly two colours to work with, so
+ * the character tests below ask which family each slot falls in rather than trusting a hex literal. */
+type Rgb = readonly [number, number, number];
+const rgbOf = (hex: string): Rgb => {
+  const digits = /^#([0-9A-Fa-f]{6})$/.exec(hex);
+  if (digits === null) throw new Error(`"${hex}" is not a six-digit sRGB hex`);
+  const packed = Number.parseInt(digits[1] ?? "", 16);
+  return [((packed >> 16) & 255) / 255, ((packed >> 8) & 255) / 255, (packed & 255) / 255];
+};
+/** The orange half of 02:68: red-dominant and far from neutral, so #E64100 in, #F2F0EA out. */
+const isOrange = ([r, g, b]: Rgb): boolean => r >= 0.55 && r - b >= 0.5 && g <= r * 0.55;
+/** The black half of 02:68: no channel above 0.16, so it reads as black rather than as a dark hue. */
+const isNearBlack = ([r, g, b]: Rgb): boolean => Math.max(r, g, b) <= 0.16;
+/** An orange that has been muted — the reading for a fur coat rather than for a painted garment. */
+const isWarmBrown = ([r, g, b]: Rgb): boolean => r > g && g > b && r >= 1.8 * b && r <= 0.8;
+/** Canvas/linen: near-white, used here only to name the apron as an exception. */
+const isNearWhite = ([r, g, b]: Rgb): boolean => Math.min(r, g, b) >= 0.85;
 
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
@@ -849,6 +870,218 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
         }
       }
     }
+  });
+
+  /* -------------------------------------------------------------------------- */
+  /* CHAR-003: the prefab carries a body, not a shape contract.                   */
+  /*                                                                              */
+  /* CHAR-002 shipped these keys at round numbers with every slot the same grey,  */
+  /* which is what a schema needs and what a character is not. Here the same       */
+  /* keys answer 06:150's priorities — "orangutan arms, sideways cap, orange      */
+  /* jersey block, loose limbs" — against the one hard anchor the record already  */
+  /* owns: `stance`, whose capsule is 1.9 m tip-to-tip and 0.7 m across. Every     */
+  /* threshold below is arithmetic, and docs/packets/CHAR-003.md maps each number */
+  /* to the canon line (or names it a labelled placeholder where 06 is silent).    */
+  /* -------------------------------------------------------------------------- */
+
+  const roger = (): ShippedCharacter =>
+    must(shippedCharacters.find((character) => character.id === "char.roger"), "char.roger");
+  const prefab = (): ShippedPrefab => must(roger().prefab, "char.roger `prefab`");
+  const proportion = (key: string): number => must(prefab().proportions[key], `proportions.${key}`);
+
+  it("keeps Roger's body inside the capsule his own physics runs on", () => {
+    // GRND-001 handed `stance` over as the sizing anchor, and `entity-visuals.ts:63-72` plus Rapier both
+    // read a capsule tip-to-tip: 2 * (0.6 + 0.35) = 1.9 m tall, 0.7 m across. The visual may be smaller
+    // than that and may not be larger — a mesh taller than its collider puts a head through a doorway
+    // the collider cleared, and one wider than 2r puts a shoulder through a wall the body can pass.
+    const stance = roger().stance;
+    const capsuleHeight = 2 * (stance.capsuleHalfHeightMetres + stance.capsuleRadiusMetres);
+    expect(capsuleHeight).toBeCloseTo(1.9, 5);
+    // 06:146 fixes Roger as a fourteen-year-old orangutan teen and no height with it, so the window is
+    // the packet's: a 1.7 m floor, and enough collider headroom left over for the sideways cap (06:147)
+    // that hangs off the top socket of the head node.
+    expect(proportion("heightMetres")).toBeGreaterThanOrEqual(1.7);
+    expect(proportion("heightMetres")).toBeLessThan(capsuleHeight);
+    // Limbs hanging at rest stay inside the collider: the outer edge of the shoulder line plus the
+    // arm's own girth, and the same pair for hips and legs.
+    expect(proportion("shoulderWidthMetres") / 2 + proportion("armRadiusMetres")).toBeLessThanOrEqual(
+      stance.capsuleRadiusMetres,
+    );
+    expect(proportion("hipWidthMetres") / 2 + proportion("legRadiusMetres")).toBeLessThanOrEqual(
+      stance.capsuleRadiusMetres,
+    );
+    // Feet run heel-to-toe along ±Z from the origin between them, so the radius bounds them too.
+    expect(proportion("footLengthMetres")).toBeLessThanOrEqual(stance.capsuleRadiusMetres);
+    // "Orange jersey block" (06:150) is a block: the shoulders are the widest mass and the hips are
+    // narrower than them. `bellyMetres` is 0 because the girth dial belongs elsewhere — 06:171 gives
+    // the heavy build to Fat Freddy and 06:189 makes girth a generic-tier range, neither of which is
+    // Roger, who is a fourteen-year-old with a loose-limbed silhouette (02:62).
+    expect(proportion("shoulderWidthMetres")).toBeGreaterThan(proportion("hipWidthMetres"));
+    expect(proportion("bellyMetres")).toBe(0);
+  });
+
+  it("keeps his height the sum of his parts — 05:27's window, satisfied before the converter asks", () => {
+    // char.schema.json's `prefabProportions` description names this rule and assigns it to CHRP-001.
+    // This is not that error branch re-raised here: it is the claim that the shipped record already
+    // sits inside the window, so CHRP-001 can build its failure path against fixtures rather than
+    // discovering a content bug on the way in. If it wants single ownership, it may drop this case.
+    const sum =
+      proportion("legUpperMetres") +
+      proportion("legLowerMetres") +
+      proportion("torsoHeightMetres") +
+      2 * proportion("headRadiusMetres");
+    expect(Math.abs(proportion("heightMetres") - sum) / sum).toBeLessThan(0.1);
+    // Inside the window is the rule; exact is the choice, so nothing in this record rides the tolerance.
+    expect(proportion("heightMetres")).toBeCloseTo(sum, 10);
+  });
+
+  it("gives Roger the long arms 06:150 lists first, in reach and in girth", () => {
+    const arms = proportion("armUpperMetres") + proportion("armLowerMetres");
+    const legs = proportion("legUpperMetres") + proportion("legLowerMetres");
+    // 02:62's "long orangutan arms" is a ratio, which is why the schema keeps `armLowerMetres` as its
+    // own key (char.schema.json:259). A human body lands near 1.0; 1.28 clears this packet's 1.25 floor.
+    expect(arms / legs).toBeGreaterThanOrEqual(1.25);
+    // The same priority read as mass rather than reach: an orangutan's arms are its heavy limbs and its
+    // legs are comparatively light, which is also what makes "loose limbs" readable during a chase.
+    expect(proportion("armRadiusMetres") / proportion("legRadiusMetres")).toBeGreaterThanOrEqual(1.6);
+    // What that buys standing still: hands hanging from the shoulder line reach down past the knee, so
+    // the ape shape is present before a single clip plays. A human's fingertips stop above the knee.
+    const shoulderLine = legs + proportion("torsoHeightMetres");
+    expect(shoulderLine - arms).toBeLessThanOrEqual(proportion("legLowerMetres") + 0.1);
+    // Thigh longer than shin (the knee sits high on an ape frame), and a head large enough to carry the
+    // cap as part of the silhouette rather than as a detail on top of it (06:150, 06:195).
+    expect(proportion("legUpperMetres")).toBeGreaterThan(proportion("legLowerMetres"));
+    expect(proportion("headRadiusMetres")).toBeGreaterThanOrEqual(0.2);
+  });
+
+  it("declares exactly the seven material slots Roger's canon wardrobe needs", () => {
+    const slots = prefab().slots;
+    expect(slots.map((slot) => slot.name).sort()).toEqual([
+      "apron",
+      "backpack",
+      "cap",
+      "jersey",
+      "jumpsuit",
+      "shoe",
+      "skin",
+    ]);
+    // No `hair`, even though the vocabulary allows it: the only headwear canon gives Roger is the
+    // sideways cap (06:147), and 06:189's hair menu belongs to the generic tier. A hair slot on this
+    // record would be a glTF material nothing can dress, which RNDR-002 would still pay to clone.
+    expect(slots.map((slot) => slot.name)).not.toContain("hair");
+    // `roughness` / `metalness` stay absent on purpose — the slot default is ENTITY_MATERIAL_STYLE's
+    // 0.85 / 0 (char.schema.json's `prefabSlot`), which is what today's primitives already draw with,
+    // and 06 specifies no surface finish for any character.
+    for (const slot of slots) {
+      expect(slot.color, `${slot.name} is a six-digit sRGB hex`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      expect(slot, `${slot.name} takes the renderer's material defaults`).not.toHaveProperty("roughness");
+      expect(slot).not.toHaveProperty("metalness");
+    }
+    // The three pieces are the three garments 06:147-149 and 03:32 name, on the sockets that put them
+    // where canon wears them: cap on top of the head, backpack on the back, apron on the front.
+    expect(prefab().attachments.map((entry) => `${entry.piece}@${entry.part}@${entry.socket}`).sort()).toEqual([
+      "apron@torso@front",
+      "backpack@torso@back",
+      "cap@head@top",
+    ]);
+    // Char-002's cross-array rule, now over a slot list that is no longer one grey: a piece pointing at
+    // an undeclared slot would reach the bake as a missing material.
+    const declared = slots.map((slot) => slot.name);
+    for (const attachment of prefab().attachments) {
+      expect(declared, `${attachment.piece} draws colour from declared slot ${attachment.slot}`).toContain(
+        attachment.slot,
+      );
+    }
+    // 02:67 / 03:32: the backpack is carried, which makes it both a `carriedItems` entry and a worn
+    // piece. Nothing else in the pack binds those two lists, so the pairing lives here.
+    expect(roger().carriedItems ?? [], "03:32 spawns Roger with the backpack").toContain("backpack");
+    expect(
+      prefab().attachments.find((entry) => entry.piece === "backpack")?.visible,
+      "a carried backpack is a worn one",
+    ).toBe(true);
+  });
+
+  it("keeps the palette inside 02:68's orange-and-black identity, with its exceptions named", () => {
+    const colours = new Map(prefab().slots.map((slot) => [slot.name, slot.color]));
+    // Pinned first, so a later "improvement" has to be a decision someone makes rather than an edit:
+    // these seven hexes are the packet table in docs/packets/CHAR-003.md, in slot order.
+    expect([...colours].map(([name, color]) => `${name}:${color}`).sort()).toEqual([
+      "apron:#F2F0EA",
+      "backpack:#2C4A7A",
+      "cap:#151515",
+      "jersey:#E64100",
+      "jumpsuit:#E64100",
+      "shoe:#202020",
+      "skin:#8C5A33",
+    ]);
+    const familyOf = (name: string): Rgb => rgbOf(must(colours.get(name), `slot ${name}`));
+    // The jersey is the block 06:150 asks for and the jumpsuit 06:147 puts underneath it is the same
+    // orange — one garment family, so one hex, because splitting them into two oranges is a choice no
+    // document has made. The cap is the black of 06:147; the shoes are the other black of 02:68.
+    for (const slot of ["jersey", "jumpsuit"]) {
+      expect(isOrange(familyOf(slot)), `${slot} is orange`).toBe(true);
+    }
+    for (const slot of ["cap", "shoe"]) {
+      expect(isNearBlack(familyOf(slot)), `${slot} is near-black`).toBe(true);
+    }
+    // The body is an orangutan's own coat (02:43), which is a muted orange, not the painted orange of a
+    // garment — and it has to stay the darker of the two or the jersey stops reading as a block.
+    expect(isWarmBrown(familyOf("skin")), "skin is a muted orange-brown, not a garment orange").toBe(true);
+    // Everything 06 is silent about stays inside the two-colour identity, so the only way to find a
+    // third colour in this record is to name it here first.
+    const outside = [...colours]
+      .filter(([name, color]) => name !== "skin" && !isOrange(rgbOf(color)) && !isNearBlack(rgbOf(color)))
+      .map(([name]) => name)
+      .sort();
+    expect(outside, "only the apron and the backpack sit outside orange-and-black").toEqual([
+      "apron",
+      "backpack",
+    ]);
+    // Both are deliberate and both are flagged for DSGN-001 in the packet notes: 06:148 gives the apron
+    // no colour and 02:67 gives the backpack none, and the values here are the ones docs/ws2/05:91-92
+    // already published as the planning example.
+    expect(isNearWhite(familyOf("apron")), "the kitchen apron is the one light mass in the record").toBe(true);
+    const backpack = familyOf("backpack");
+    expect(backpack[2], "the backpack is neither orange nor black — see the packet's CCR-1").toBeGreaterThan(
+      backpack[0],
+    );
+  });
+
+  it("starts him dressed the way 03:32 spawns him, apron reserved for the kitchen", () => {
+    const outfits = prefab().outfits ?? [];
+    const defaults = outfits.filter((outfit) => outfit.wornWhen === "default");
+    expect(defaults.map((outfit) => outfit.name)).toEqual(["default_school"]);
+    // 03:32: "Roger starts with backpack (carried) and default outfit". The `visible` flags are the
+    // spawn state and the default outfit is the same list read from the other end, so the two cannot
+    // disagree about what he is wearing at the north entrance — which is the pair RNDR-002 would
+    // otherwise have to pick a favourite of.
+    expect([...must(defaults[0], "default outfit").pieces].sort()).toEqual(
+      prefab()
+        .attachments.filter((entry) => entry.visible)
+        .map((entry) => entry.piece)
+        .sort(),
+    );
+    // D-203 is the other half of 02:66: the apron is modelled, bound and coloured, and still starts
+    // hidden (CHAR-002 pinned the flag; this pins that only the kitchen outfit ever shows it).
+    const kitchen = must(outfits.find((outfit) => outfit.wornWhen === "kitchen"), "kitchen outfit");
+    expect(kitchen.name).toBe("kitchen_apron");
+    expect(kitchen.pieces).toContain("apron");
+    expect(defaults[0]?.pieces ?? []).not.toContain("apron");
+    // The clip table has a beat for the switch, so the outfit is not a state nothing can animate to.
+    expect(roger().animationClips, "02:87-91's kitchen needs include putting the apron on").toHaveProperty("apron_on");
+  });
+
+  it("leaves the four morph defaults at rest and the clip table untouched", () => {
+    const morphs = must(prefab().morphs, "prefab.morphs");
+    expect(Object.keys(morphs).sort()).toEqual(["blink", "mouth_open", "squash", "stretch"]);
+    // Nothing animates a body that does not render yet, and 06:151's squash/stretch is an animation
+    // note, not a resting pose: a non-zero default would bake a permanent deformation into the .glb and
+    // every clip would then fight it. This is the value RNDR-002 reads as its morph defaults.
+    for (const [key, weight] of Object.entries(morphs)) {
+      expect(weight, `${key} starts at rest`).toBe(0);
+    }
+    // A prefab is a body, not a timeline: CHAR-003 adds no clip, renames none, and reorders none.
+    expect(Object.keys(roger().animationClips)).toHaveLength(33);
   });
 
   it("gives a prefab to no record the validator does not read", () => {
