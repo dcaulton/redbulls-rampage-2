@@ -1,0 +1,147 @@
+{
+  "$comment": "CHAR-004: the generic student crowd as data. 02:34 is the entire roster row this transcribes (\"Generic students / Human / Teen / Ambient crowd, reactions / No / Generic\") and D-211 (02:17) settles who it covers: \"Students are generic for now. Named students can be added later, possibly as quest characters.\" The file name is 07:276's. One record, because in this tier individuality is a runtime draw and not a file: `variation` is the menu (docs/ws2/05_parameter_schema.md's `prefabVariation`) and 06:193 asks for \"simple, shared skeletons\". Its `proportions`, `slots`, `attachments`, `stance`, `movementSet` and `animationClips` are byte-identical to the authorities in characters/generic_authorities.json — one body, one .glb for the whole tier, which is how 06:386's 24 animated skinned NPCs per zone stays affordable. `heightScaleRange` stops at 1.05 because 02:34 makes the crowd teens against 02:30-33's adults, and `maxVariants` 12 is the tier's largest menu because this is the only role that can approach that cap; `backpack` enters its `attachSets` because students, and only students, carry one. No reaction clip is declared: 06:193 wants \"low-cost reactions\" and names none, and 02:529 forbids inventing names — the beat is noted as an open item in docs/packets/CHAR-004.md rather than guessed at here.",
+  "characters": [
+    {
+      "id": "char.generic_student",
+      "displayName": "Generic Student",
+      "debugLabel": "GENERIC_STUDENT",
+      "species": "human",
+      "role": "Ambient crowd, reactions (generic cast)",
+      "playerCharacter": false,
+      "authority": false,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.68,
+          "shoulderWidthMetres": 0.42,
+          "hipWidthMetres": 0.32,
+          "torsoHeightMetres": 0.5,
+          "torsoDepthMetres": 0.24,
+          "headRadiusMetres": 0.16,
+          "armUpperMetres": 0.3,
+          "armLowerMetres": 0.28,
+          "armRadiusMetres": 0.065,
+          "legUpperMetres": 0.44,
+          "legLowerMetres": 0.42,
+          "legRadiusMetres": 0.045,
+          "footLengthMetres": 0.26,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.85,
+            1.05
+          ],
+          "girthRange": [
+            0,
+            0.1
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ],
+            [
+              "cap"
+            ],
+            [
+              "cap",
+              "backpack"
+            ]
+          ],
+          "maxVariants": 12
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "student",
+        "crowd"
+      ]
+    }
+  ]
+}
