@@ -409,7 +409,9 @@ describe("parseCharacterBinder", () => {
   it("lists every problem in one error, so one log line is enough to fix the sidecar", () => {
     let caught: unknown;
     try {
-      parseCharacterBinder("char.roger", binderWith({ schemaVersion: 0, attachments: "cap" }));
+      // Deliberately the wrong shapes: the reader reports what it found, it does not repair it.
+      const broken = { ...rogerBinder("char.roger"), schemaVersion: 0, attachments: "cap" };
+      parseCharacterBinder("char.roger", broken as unknown as CharacterBinder);
     } catch (error) {
       caught = error;
     }
@@ -743,8 +745,9 @@ describe("CharacterAssetLibrary instances", () => {
     expect(influencesOf(second, "head")).toEqual([0, 0.5]);
   });
 
-  it("hands an asset an instance cannot produce after the asset is gone", async () => {
-    const { library } = libraryFor(fakeSource({ "char.roger": null }));
+  it("hands an asset an instance cannot produce after the asset is gone", () => {
+    const { source } = fakeSource({ "char.roger": null });
+    const { library } = libraryFor(source);
     expect(library.createInstance("char.roger")).toBeNull();
   });
 
@@ -764,7 +767,7 @@ describe("CharacterAssetLibrary instances", () => {
 
   it("refuses to free an asset while an instance is still in the scene graph", async () => {
     const { library, ledger, warnings } = await resident();
-    const asset = await library.load("char.roger");
+    await library.load("char.roger");
     const instance = instanceOf(library, "char.roger");
 
     expect(library.release("char.roger")).toBe(false);
@@ -832,15 +835,15 @@ describe("ThreeRenderer character entities", () => {
     expect(placeholder.name).toBe("entity:entity.npc_roger_a");
     expect(placeholder.geometry.type).toBe("BoxGeometry");
     expect(placeholder.userData.entityId).toBeUndefined();
-    expect(renderer.stats().characterInstances).toBe(0);
+    expect(renderer.stats.characterInstances).toBe(0);
 
     renderer.update({ tick: 1, alpha: 0, camera: DEFAULT_CAMERA_STATE });
-    await until(() => renderer.stats().characterInstances === 2, "both entities to upgrade");
+    await until(() => renderer.stats.characterInstances === 2, "both entities to upgrade");
 
     expect(requested).toEqual(["char.roger"]);
-    expect(renderer.stats().characterAssets).toBe(1);
+    expect(renderer.stats.characterAssets).toBe(1);
     // Two entities, one asset, eight draws: five nodes each minus the apron the binder hides.
-    expect(renderer.stats().characterDrawCalls).toBe(8);
+    expect(renderer.stats.characterDrawCalls).toBe(8);
 
     const first = visualOf(renderer, "entity.npc_roger_a");
     const second = visualOf(renderer, "entity.npc_roger_b");
@@ -865,8 +868,8 @@ describe("ThreeRenderer character entities", () => {
     });
 
     expect(loaderStub.constructions).toBe(0);
-    expect(renderer.stats().characterAssets).toBe(0);
-    expect(renderer.stats().characterInstances).toBe(0);
+    expect(renderer.stats.characterAssets).toBe(0);
+    expect(renderer.stats.characterInstances).toBe(0);
     expect(visualOf(renderer, "entity.crate")).toBeInstanceOf(Mesh);
   });
 
@@ -883,8 +886,8 @@ describe("ThreeRenderer character entities", () => {
     expect(warnings[0]).toMatch(/^character asset char\.roger is not available .*no committed model\/sidecar.*; drawing placeholder boxes$/);
     expect(visualOf(renderer, "entity.npc_roger_a")).toBeInstanceOf(Mesh);
     expect(visualOf(renderer, "entity.npc_roger_b")).toBeInstanceOf(Mesh);
-    expect(renderer.stats().characterInstances).toBe(0);
-    expect(renderer.stats().sceneRenderables).toBeGreaterThan(0);
+    expect(renderer.stats.characterInstances).toBe(0);
+    expect(renderer.stats.sceneRenderables).toBeGreaterThan(0);
   });
 
   it("falls back with one warning when no character source is configured at all", async () => {
@@ -899,7 +902,7 @@ describe("ThreeRenderer character entities", () => {
       "character asset char.roger is not available (no character asset source is configured); drawing placeholder boxes",
     ]);
     expect(loaderStub.constructions).toBe(0);
-    expect(renderer.stats().characterAssets).toBe(0);
+    expect(renderer.stats.characterAssets).toBe(0);
   });
 
   it("reports a crowd over the WebGL2 cap without culling anyone", async () => {
@@ -909,11 +912,11 @@ describe("ThreeRenderer character entities", () => {
       renderer.createOrUpdateEntity(characterEntity(`entity.npc_${index}`, "char.roger"));
     }
 
-    await until(() => renderer.stats().characterInstances === 17, "all seventeen instances");
+    await until(() => renderer.stats.characterInstances === 17, "all seventeen instances");
     expect(warnings.filter((line) => line.includes("character instances exceed"))).toEqual([
       "17 character instances exceed the webgl2 cap of 16 (06:394); nothing culled",
     ]);
-    expect(renderer.stats().characterDrawCalls).toBe(68);
+    expect(renderer.stats.characterDrawCalls).toBe(68);
     renderer.dispose();
   });
 
@@ -922,22 +925,22 @@ describe("ThreeRenderer character entities", () => {
     const { renderer, warnings } = characterRig(source);
     renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger"));
     renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_b", "char.roger"));
-    await until(() => renderer.stats().characterInstances === 2, "both instances");
+    await until(() => renderer.stats.characterInstances === 2, "both instances");
 
     renderer.removeEntity("entity.npc_roger_a");
-    expect(renderer.stats().entities).toBe(1);
-    expect(renderer.stats().characterInstances).toBe(1);
-    expect(renderer.stats().characterAssets).toBe(1);
+    expect(renderer.stats.entities).toBe(1);
+    expect(renderer.stats.characterInstances).toBe(1);
+    expect(renderer.stats.characterAssets).toBe(1);
     expect(visualOf(renderer, "entity.npc_roger_b").name).toBe("char.roger:instance");
 
     expect(renderer.disposeCharacterAsset("char.roger")).toBe(false);
     expect(warnings).toEqual(["not unloading char.roger: 1 instance(s) still in the scene graph"]);
 
     renderer.removeEntity("entity.npc_roger_b");
-    expect(renderer.stats().characterInstances).toBe(0);
-    expect(renderer.stats().characterAssets).toBe(1);
+    expect(renderer.stats.characterInstances).toBe(0);
+    expect(renderer.stats.characterAssets).toBe(1);
     expect(renderer.disposeCharacterAsset("char.roger")).toBe(true);
-    expect(renderer.stats().characterAssets).toBe(0);
+    expect(renderer.stats.characterAssets).toBe(0);
     renderer.dispose();
   });
 
@@ -945,7 +948,7 @@ describe("ThreeRenderer character entities", () => {
     const { source } = fakeSource({ "char.roger": bundleFor() });
     const { renderer } = characterRig(source);
     renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger"));
-    await until(() => renderer.stats().characterInstances === 1, "the instance");
+    await until(() => renderer.stats.characterInstances === 1, "the instance");
 
     let disposals = 0;
     const shared = meshNamed(visualOf(renderer, "entity.npc_roger_a"), "torso").geometry;

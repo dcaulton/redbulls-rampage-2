@@ -76,7 +76,6 @@ import {
   applyTransform,
   createEntityVisual,
   swapVisualObject,
-  type DescriptorKeys,
   type EntityVisual,
   VisualResources,
 } from "./entity-visuals";
