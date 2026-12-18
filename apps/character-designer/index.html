@@ -1,0 +1,93 @@
+<!doctype html>
+<!--
+  Character designer v1a (DSGN-001) — a dev tool, not the game.
+
+  It is a separate Vite app on purpose: `pnpm build` is `pnpm --filter @rbr2/web build`, so nothing
+  here is bundled into or deployed with the game, and nothing in `apps/web` can import it. Three.js
+  is never imported in this app (07:25) — v1a's preview is the 2D SVG silhouette, and the 3D preview
+  (DSGN-002) goes through `@rbr2/render-three` rather than a second loader.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- A page with no rel="icon" makes the browser request /favicon.ico and the server answer 404
+         (SMOKE-001 learned this in apps/web/index.html). A data: URL ends the lookup cheaply. -->
+    <link rel="icon" href="data:," />
+    <title>RBR2 Character Designer — v1a (dev tool)</title>
+    <style>
+      /* 06:104 ("all UI is paper + marker + spray") binds the game's HUD, not this tool: the packet
+         says a designer may be vanilla DOM with no styling obligation. This much CSS is the minimum
+         that makes the silhouette readable next to the controls. */
+      :root {
+        color-scheme: light;
+        --ink: #1b1b1b;
+        --rule: #c9c4b8;
+        --paper: #f5f2ea;
+        --warn: #b00020;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      .designer { display: grid; grid-template-rows: auto 1fr auto; height: 100vh; }
+      .topbar {
+        display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+        padding: 8px 12px; border-bottom: 1px solid var(--rule);
+      }
+      .topbar h1 { font-size: 13px; margin: 0 12px 0 0; text-transform: uppercase; letter-spacing: 0.08em; }
+      .columns { display: grid; grid-template-columns: 240px minmax(280px, 1fr) minmax(360px, 460px); gap: 0; min-height: 0; }
+      .col { overflow: auto; padding: 10px 12px; border-right: 1px solid var(--rule); }
+      .col:last-child { border-right: 0; }
+      .silhouette { background: #fff; border: 1px solid var(--rule); padding: 6px; }
+      .silhouette svg { display: block; width: 100%; height: auto; max-height: 60vh; }
+      fieldset { border: 1px solid var(--rule); margin: 0 0 10px; padding: 6px 8px 8px; }
+      legend { font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.06em; padding: 0 4px; }
+      label { display: block; }
+      .row { display: grid; grid-template-columns: 1fr 96px 72px; gap: 6px; align-items: center; margin: 2px 0; }
+      .row output { text-align: right; font-variant-numeric: tabular-nums; }
+      .note { color: var(--warn); font-size: 11px; margin: 0 0 4px; }
+      .errors { list-style: none; margin: 0; padding: 0; }
+      .errors li { color: var(--warn); font-size: 11px; border-bottom: 1px dotted var(--rule); padding: 2px 0; }
+      .statusbar {
+        display: flex; gap: 16px; align-items: center; padding: 6px 12px;
+        border-top: 1px solid var(--rule); font-size: 12px;
+      }
+      .statusbar .ok { color: #1c6b2f; }
+      .statusbar .bad { color: var(--warn); }
+      button, select, input[type="number"] { font: inherit; }
+      button[disabled] { opacity: 0.45; }
+      table { border-collapse: collapse; width: 100%; }
+      th, td { border-bottom: 1px dotted var(--rule); text-align: left; padding: 2px 4px; font-weight: 400; }
+      /* --- what main.ts builds: the form, the chips, the readouts, and the flagging --- */
+      h2 { font-size: 12px; margin: 12px 0 6px; text-transform: uppercase; letter-spacing: 0.06em; }
+      .pick { display: flex; align-items: center; gap: 6px; margin: 3px 0; }
+      .hint { color: #6d675c; font-size: 11px; }
+      .none { color: #6d675c; font-size: 12px; font-style: italic; }
+      .chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 3px 0 6px; }
+      .chips button { border: 1px solid var(--rule); background: #fff; padding: 1px 7px; border-radius: 9px; }
+      .chips button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+      .readouts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 2px 12px; margin: 8px 0; }
+      .ro { display: flex; justify-content: space-between; gap: 8px; border-bottom: 1px dotted var(--rule); font-size: 12px; }
+      .ok { color: #1c6b2f; }
+      .bad { color: var(--warn); }
+      .identity { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; margin: 0 0 8px; font-size: 12px; }
+      .identity dt { color: #6d675c; }
+      .identity dd { margin: 0; overflow-wrap: anywhere; }
+      /* Whatever the validator or the reducer just complained about. The reason is a line away in a
+         list; this is the only way to find which control caused it. */
+      .flagged { outline: 2px solid var(--warn); outline-offset: 1px; }
+      input[type="text"], input[type="url"] { font: inherit; padding: 1px 4px; min-width: 0; }
+      .pick input[type="text"] { flex: 1; }
+    </style>
+  </head>
+  <body>
+    <div id="designer-root" class="designer">
+      <p>Loading character designer…</p>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
