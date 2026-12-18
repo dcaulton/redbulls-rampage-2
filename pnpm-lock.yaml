@@ -246,6 +246,9 @@ importers:
 
   apps/character-designer:
     dependencies:
+      '@rbr2/render-three':
+        specifier: workspace:*
+        version: link:../../packages/render-three
       '@rbr2/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -253,6 +256,9 @@ importers:
         specifier: ^8.17.1
         version: 8.20.0
     devDependencies:
+      '@rbr2/charpipe':
+        specifier: workspace:*
+        version: link:../../tools/charpipe
       vite:
         specifier: ^6.0.0
         version: 6.4.6(@types/node@24.19.5)

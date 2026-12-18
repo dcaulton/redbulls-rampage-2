@@ -4,8 +4,9 @@
 
   It is a separate Vite app on purpose: `pnpm build` is `pnpm --filter @rbr2/web build`, so nothing
   here is bundled into or deployed with the game, and nothing in `apps/web` can import it. Three.js
-  is never imported in this app (07:25) — v1a's preview is the 2D SVG silhouette, and the 3D preview
-  (DSGN-002) goes through `@rbr2/render-three` rather than a second loader.
+  arrives only through `@rbr2/render-three` (07:25) — never a second loader: the 2D silhouette below
+  is drawn by `main.ts` from the proportions alone (DSGN-001), and the 3D turntable (DSGN-002) is
+  mounted into `div.preview3d` by `src/preview.ts`.
 -->
 <html lang="en">
   <head>
@@ -44,6 +45,32 @@
       .col:last-child { border-right: 0; }
       .silhouette { background: #fff; border: 1px solid var(--rule); padding: 6px; }
       .silhouette svg { display: block; width: 100%; height: auto; max-height: 60vh; }
+      /* --- DSGN-002: the 3D preview `mountCharacterPreview` builds inside `div.preview3d` --- */
+      .preview3d {
+        position: relative;
+        /* A box of its own, sized whether or not the canvas is showing: when the panel swaps the
+           canvas for a refusal it must not resize the column under the form being typed in. */
+        aspect-ratio: 3 / 4;
+        min-height: 200px;
+        max-height: 52vh;
+        background: #fff;
+        border: 1px solid var(--rule);
+        overflow: hidden;
+      }
+      /* `sizeTo()` copies clientWidth/Height into the drawing buffer, so the canvas has to be told
+         how big it is in CSS rather than left to its (zero) intrinsic size. */
+      .preview-canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+      .preview-canvas:active { cursor: grabbing; }
+      .preview-msg {
+        position: absolute; left: 6px; right: 6px; bottom: 6px; margin: 0; padding: 3px 6px;
+        background: rgba(255, 255, 255, 0.92); border: 1px solid var(--rule); font-size: 11px;
+      }
+      /* Both are hidden by attribute (`canvas.hidden`, `message.hidden`), not by class, and `.bad`
+         already carries the warn colour from the rule above. This is insurance for a future rule that
+         gives either of them a `display`. */
+      .preview3d > [hidden] { display: none; }
+      .preview3d > p { margin: 6px; font-size: 11px; }
+      .preview-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 2px 12px; margin: 8px 0; }
       fieldset { border: 1px solid var(--rule); margin: 0 0 10px; padding: 6px 8px 8px; }
       legend { font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.06em; padding: 0 4px; }
       label { display: block; }
