@@ -69,6 +69,12 @@ import {
   type Tier,
   type WornWhen,
 } from "./state";
+import {
+  mountCharacterPreview,
+  previewBuildFetcher,
+  type PreviewEdit,
+  type PreviewPanel,
+} from "./preview";
 
 // ---------------------------------------------------------------------------
 // What the app is holding
@@ -318,6 +324,9 @@ interface Shell {
   readonly formCol: HTMLElement;
   readonly identityBody: HTMLElement;
   readonly previewBox: HTMLElement;
+  /** Where the 3D preview puts its canvas (DSGN-002). */
+  readonly previewHost: HTMLElement;
+  readonly previewStats: HTMLElement;
   readonly readoutBox: HTMLElement;
   readonly problemList: HTMLUListElement;
   readonly noticeList: HTMLUListElement;
@@ -358,6 +367,9 @@ function buildShell(): Shell {
   const formCol = el("div", { className: "col" });
 
   const previewBox = el("div", { className: "silhouette" });
+  // DSGN-002: the third column's headline is the body as `render-three` will actually draw it.
+  const previewHost = el("div", { className: "preview3d" });
+  const previewStats = el("div", { className: "preview-stats" });
   const readoutBox = el("div", { className: "readouts" });
   const problemList = el("ul", { className: "errors" });
   const noticeList = el("ul", { className: "errors" });
@@ -371,6 +383,12 @@ function buildShell(): Shell {
 
   const previewCol = el("div", { className: "col" });
   previewCol.append(
+    el("h2", { text: "The body, in three dimensions" }),
+    note("Built by the same `charpipe` pipeline the game loads, drawn by the same renderer adapter `apps/web` uses. Drag on it to look around; it turns by itself when you do not. This is the shape the prefab produces, not a picture of it."),
+    previewHost,
+    previewStats,
+    el("h2", { text: "The body, as the game sees it" }),
+    note("The black silhouette. The reference is the 1.8 m frame the renderer draws a player at, so the drawing and the silhouette share one authority."),
     previewBox,
     readoutBox,
     panel("Refused edits", noticeList),
@@ -389,7 +407,7 @@ function buildShell(): Shell {
   frame.append(topbar, columns, statusbar);
   mount.append(frame);
 
-  return { root: mount, sourceSelect, recordSelect, diskInput, formCol, identityBody, previewBox, readoutBox, problemList, noticeList, issueList, statusText };
+  return { root: mount, sourceSelect, recordSelect, diskInput, formCol, identityBody, previewBox, previewHost, previewStats, readoutBox, problemList, noticeList, issueList, statusText };
 }
 
 const shell = buildShell();
@@ -627,6 +645,65 @@ function renderDerived(): void {
   shell.statusText.className = lastCheck.ok ? "ok" : "bad";
   shell.statusText.textContent = `${sourceTitle(model.source)} · ${model.state.tier} · ${model.dirty ? "unsaved" : "saved"} · schema ${lastCheck.ok ? "passes" : `fails (${String(lastCheck.issues.length)})`}`;
   renderPreview(drawing);
+  renderPreview3d();
+}
+
+// ---------------------------------------------------------------------------
+// The 3D preview (DSGN-002)
+// ---------------------------------------------------------------------------
+
+/**
+ * The preview panel, or null until the first derived render creates it.
+ *
+ * It is created lazily rather than beside `buildShell()` because mounting starts a renderer, and a
+ * renderer that cannot get a canvas context must not be able to take the form down with it: the
+ * failure is caught, reported in the third column, and the page keeps working.
+ */
+let preview: PreviewPanel | null = null;
+let previewFailure: string | null = null;
+
+/** What the panel should be showing right now: the document on screen, plus what the schema says. */
+function previewEdit(): PreviewEdit {
+  const id = recordToSave().record["id"];
+  return {
+    characterId: typeof id === "string" && id !== "" ? id : "uncharacter",
+    prefab: prefabToJson(model.state),
+    valid: lastCheck.ok,
+    problems: lastCheck.issues.map(
+      (issue) => `${issue.pointer === "" ? "(prefab)" : issue.pointer} — ${issue.message}`,
+    ),
+  };
+}
+
+/**
+ * Hand the settled document to the panel. A document the schema refuses is still handed over — the
+ * panel reads the refusal out under the canvas instead of building a model of a broken prefab,
+ * which is the honest half of "keep showing the last good model, and say so".
+ */
+function renderPreview3d(): void {
+  if (preview === null && previewFailure === null) {
+    try {
+      preview = mountCharacterPreview({ host: shell.previewHost, build: previewBuildFetcher() });
+    } catch (cause) {
+      previewFailure = message(cause);
+      shell.previewHost.replaceChildren(
+        el("p", { className: "bad", text: `The 3D preview could not start: ${previewFailure}` }),
+      );
+      return;
+    }
+  }
+  if (preview === null) return;
+  preview.show(previewEdit());
+  const stats = preview.stats();
+  shell.previewStats.replaceChildren(
+    readout("Backend", stats.backend),
+    readout("Model", stats.displayedAssetId ?? "none yet"),
+    // The count the leak guard is judged by: however fast the form is typed in, one character
+    // asset is resident at most. Two would mean the previous one was never released.
+    readout("Resident assets", String(stats.residentAssets), stats.residentAssets <= 1 ? "ok" : "bad"),
+    readout("Draw items", String(stats.instances)),
+    readout("Builds / loads", `${String(stats.builds)} / ${String(stats.loads)}`),
+  );
 }
 
 function readout(label: string, value: string, tone: "ok" | "bad" = "ok"): HTMLDivElement {

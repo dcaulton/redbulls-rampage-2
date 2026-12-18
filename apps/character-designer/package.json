@@ -3,7 +3,7 @@
   "version": "0.0.1",
   "private": true,
   "type": "module",
-  "description": "Dev-only character designer v1a (DSGN-001): edit a char record's `prefab`, read its black silhouette, save JSON. Never imported by apps/web, never in the deploy image, and no Three.js here (07:25).",
+  "description": "Dev-only character designer (DSGN-001, DSGN-002): edit a char record's `prefab`, read its black silhouette, watch the real renderer build it in 3D, save JSON. Never imported by apps/web and never in the deploy image (07:25).",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
@@ -11,10 +11,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@rbr2/render-three": "workspace:*",
     "@rbr2/shared": "workspace:*",
     "ajv": "^8.17.1"
   },
   "devDependencies": {
+    "@rbr2/charpipe": "workspace:*",
     "vite": "^6.0.0"
   }
 }
