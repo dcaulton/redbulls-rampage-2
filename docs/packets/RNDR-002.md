@@ -61,14 +61,17 @@ Make `{ kind: "mesh", meshId: "char.roger" }` draw a committed glb instead of `M
 - **Manual/smoke.** Screenshot of Roger (placeholder glb) drawn through the adapter with cap and backpack visible, apron hidden.
 
 ## Definition of done checklist
-- [ ] Lint passes
-- [ ] Typecheck passes
-- [ ] Unit tests added and passing
-- [ ] Integration tests added and passing
-- [ ] Content validation passes (unchanged)
-- [ ] Build passes — chunk sizes recorded, loader cost explained
+- [x] Lint passes — `eslint .` clean on this branch
+- [x] Typecheck passes — every package plus `tsconfig.tests.json` clean
+- [x] Unit tests added and passing — 46 files / 1050 tests, 44 of them in `gltf-character.test.ts`
+- [ ] Integration tests added and passing — the six pre-existing specs (39 tests) still pass; this
+      packet's own integration case (two glb entities in a stub zone, no WebGL resource growth,
+      `characterDrawCalls` = 2 x the binder's node count) is **not written yet**
+- [x] Content validation passes (unchanged) — the two warnings it prints are in content files this
+      branch does not touch
+- [x] Build passes — chunk sizes recorded, loader cost explained (delivery note at the bottom)
 - [ ] Container build passes — n/a unless `deploy/**` changes
-- [ ] Playwright smoke passes (unchanged, no boot change)
+- [x] Playwright smoke passes (unchanged, no boot change) — 7/7 in `e2e/smoke.spec.ts`, no spec edits
 - [ ] Debug labels preserved on glb entities
 - [ ] Docs updated (packet + tracker; CCR-1 and XWR-1/XWR-3 in the body)
 - [ ] Smoke screenshot/video attached to the PR
@@ -85,3 +88,46 @@ Make `{ kind: "mesh", meshId: "char.roger" }` draw a committed glb instead of `M
 - **XWR-3** — export the loader for DSGN-002; confirm the `GLTFLoader` bundle cost against the 797.75 kB app chunk baseline before merge.
 - Reachable debug stubs stay: an unknown `meshId` must still draw something visible, never an invisible entity.
 - Do not open the door to a second glTF loader implementation: this module is the only importer in the repo, exactly as `charpipe` is the only exporter.
+
+## Delivery note — unit tests as filed (branch `task/RNDR-002-renderer-gltf-character-path`)
+
+`packages/render-three/src/gltf-character.test.ts` carries the **Unit** column of the acceptance tests
+above in three places:
+
+- **`parseGltfScene` + `CharacterAssetLibrary`** (module-owned): byte-for-byte hand-off to the loader,
+  cache identity, in-flight join, one entry per asset id, sidecar rejected before the model is parsed,
+  clones sharing geometry/materials, per-instance binder state, refcounted `releaseInstance`, `release`
+  refusing while instances are live, `releaseIdle` trimming only idle entries, `dispose()` freeing under
+  outstanding instances, and `disposeCharacterAsset` as the XWR-3 surface DSGN-002 calls.
+- **`httpCharacterAssetSource`**: exactly two GETs per asset and nothing else, 404 → `null` (the box
+  fallback), a non-404 status → throw (a broken deployment is not a missing asset).
+- **`ThreeRenderer character entities`** (adapter-owned — this packet owns `render-three.ts`, and the
+  box-first, swap-when-ready flow is adapter code): placeholder box then async glb swap, no loader
+  constructed for a scene with no characters, box plus one warn per unavailable asset, box when no
+  source is configured at all, the 06:394 cap warning with nothing culled, an asset staying resident
+  until the last entity that wanted it is removed, and teardown freeing through the ledger.
+
+`./gltf-loader` is stubbed with `vi.mock`. A real `GLTFLoader.parse` needs a browser-grade environment
+and the unit gate runs under `node` (`vitest.config.ts`), so what these tests hold still is this
+module's half of the seam: the tight-copied buffer it hands the loader, the name it gives the template,
+and how it treats the scene the loader hands back.
+
+**Gates run on this branch (node v24.22.1, pnpm 12.29.0):** `pnpm lint` clean; `pnpm typecheck` clean
+(every package plus `tsconfig.tests.json`); `pnpm test` — 46 files / 1050 tests, 44 of them here;
+`pnpm test:integration` — 6 files / 39 tests; `pnpm test:e2e` — 7/7 with no spec edits; `pnpm
+content:validate` and `pnpm assets:validate` clean; `pnpm build` clean, 78 modules in 1.77 s. Two
+mistakes in this file were caught by those gates rather than by reading the source: `renderer.stats` is a
+getter, not a method, and `CharacterBinder["attachments"]` has to be cast to feed the parser a
+deliberately wrong-typed value.
+
+**Loader cost (XWR-3).** `parseGltfScene` reaches the loader through `await import("./gltf-loader")`, so
+the bundler cuts `GLTFLoader` into its own lazy chunk: `dist/assets/gltf-loader-*.js` is 47.05 kB raw /
+14.02 kB gzip, and a scene with no `char.*` entity never fetches it at all. The boot chunk is
+`dist/assets/index-*.js` at 831.84 kB raw / 219.99 kB gzip. Against the 797.75 kB baseline this packet was
+handed that reads as +34.09 kB, but that delta is not the loader — it is in the lazy chunk — so it is
+this branch's adapter and character modules plus anything else that has landed since the baseline was
+taken. Re-measure the baseline on `main` before attributing the number to RNDR-002.
+
+**Still open:** this packet's own integration case (two glb entities in a stub zone, no WebGL resource
+growth, `characterDrawCalls` at 2 × the binder's node count) — `test/` holds only the six pre-existing
+specs; the debug-label-on-glb check; and the smoke screenshot for the PR.

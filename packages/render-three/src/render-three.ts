@@ -4,8 +4,10 @@
  * What this class owns, and what it deliberately does not:
  *
  *   Owns: the Three.js scene graph (zone roots, entity meshes, VFX markers, the two
- *   scene lights, the chase camera), render-side interpolation of entity transforms,
- *   the quality-tier pixel-ratio cap, budget measurement, and GPU-resource disposal.
+ *   scene lights, the chase camera), the committed-character asset cache a `char.*`
+ *   descriptor resolves to (RNDR-002, `gltf-character.ts`), render-side interpolation of
+ *   entity transforms, the quality-tier pixel-ratio cap, budget measurement, and
+ *   GPU-resource disposal.
  *
  *   Does not own: backend selection. 07 "Renderer abstraction" and
  *   `apps/web/src/capability.ts` decide WebGPU → WebGL2 → error screen, so the adapter
@@ -32,7 +34,7 @@ import {
   MeshBasicMaterial,
   Scene,
   SphereGeometry,
-  type Mesh,
+  type Object3D,
   type PerspectiveCamera,
 } from "three";
 import type {
@@ -70,17 +72,30 @@ import {
   DEFAULT_CAMERA_STATE,
 } from "./camera-rig";
 import {
-  applyEntityDescriptor,
+  applyEntityVisual,
   applyTransform,
-  createEntityMesh,
-  keysOf,
-  type DescriptorKeys,
+  createEntityVisual,
+  swapVisualObject,
+  type EntityVisual,
   VisualResources,
 } from "./entity-visuals";
 import { buildHallwayMainStub, isHallwayMainZone } from "./hallway-stub";
+import {
+  CHARACTER_INSTANCE_CEILING,
+  CharacterAssetLibrary,
+  CharacterAssetLoadError,
+  type CharacterAsset,
+  type CharacterAssetLibraryStats,
+  type CharacterAssetSource,
+} from "./gltf-character";
 import { PoseBuffer } from "./pose-buffer";
 import { cappedDevicePixelRatio } from "./quality";
-import { countLights, countRenderables, disposeSubtree, ResourceLedger } from "./resources";
+import {
+  countLights,
+  countVisibleRenderables,
+  disposeSubtree,
+  ResourceLedger,
+} from "./resources";
 import { DEFAULT_BACKEND_LOADERS } from "./three-backends";
 import { createPooledMarker, VfxLedger } from "./vfx-ledger";
 import { ZoneRoots, type ZoneStubBuilder } from "./zone-roots";
@@ -115,11 +130,14 @@ export interface ThreeRendererOptions {
   readonly zoneStubFor?: ZoneStubBuilder;
   /** Where warnings go. Defaults to `console.warn` (the lint config allows warn/error). */
   readonly warn?: (message: string) => void;
-}
-
-interface EntityEntry {
-  readonly mesh: Mesh;
-  keys: DescriptorKeys;
+  /**
+   * Where committed character assets come from (RNDR-002). Left unset, the adapter never
+   * loads a glb: every `char.*` entity keeps the placeholder box and warns once, which is
+   * the 07:190 degradation and what `apps/web` does today, because nothing has decided
+   * where `assets/characters/**` is served from. `httpCharacterAssetSource()` is the
+   * browser implementation; a designer preview can supply bytes with no network at all.
+   */
+  readonly characterSource?: CharacterAssetSource;
 }
 
 export interface RendererStats {
@@ -133,6 +151,16 @@ export interface RendererStats {
   readonly vfxDropped: number;
   /** Renderables the adapter built — the number the draw-call budget is checked against. */
   readonly sceneRenderables: number;
+  /** Committed character assets resident in the adapter's cache (RNDR-002). */
+  readonly characterAssets: number;
+  /**
+   * Character instances in the scene graph. Watch this against 06:394's per-zone caps —
+   * 24 animated NPCs on WebGPU, 16 on WebGL2 — which it is allowed to exceed: the adapter
+   * reports, it does not cull.
+   */
+  readonly characterInstances: number;
+  /** Draw calls the character instances submit; a hidden attachment is not one of them. */
+  readonly characterDrawCalls: number;
   readonly dynamicLights: number;
   /** Counters the backend reported for the last frame, when it reports any. */
   readonly backendStats: BackendRenderStats;
@@ -170,11 +198,19 @@ export class ThreeRenderer implements IRenderer {
   private readonly ledger = new ResourceLedger();
   private readonly visuals = new VisualResources(this.ledger);
   private readonly poses = new PoseBuffer();
-  private readonly entities = new Map<EntityId, EntityEntry>();
+  private readonly entities = new Map<EntityId, EntityVisual>();
   private readonly labels = new Map<EntityId, string>();
   private readonly zones: ZoneRoots;
   private readonly vfx: VfxLedger;
   private readonly budgetMonitor: BudgetMonitor;
+  /** `null` when no `characterSource` was configured — the box-only, no-glb mode. */
+  private readonly characters: CharacterAssetLibrary | null;
+  /** Asset ids with a load in flight, so twenty generics spawning at once cost one fetch. */
+  private readonly pendingAssets = new Set<string>();
+  /** Asset ids written off, with the reason: one warn per asset, never one per entity. */
+  private readonly failedAssets = new Map<string, string>();
+  private readonly warn: (message: string) => void;
+  private characterCeilingWarned = false;
 
   private backendRenderer: BackendRenderer | null = null;
   private deviceLostHandler: (() => void) | null = null;
@@ -194,6 +230,7 @@ export class ThreeRenderer implements IRenderer {
     this.qualityTier = qualityTier;
     this.backends = options.backends ?? DEFAULT_BACKEND_LOADERS;
     const warn = options.warn ?? ((message: string) => console.warn(`[render-three] ${message}`));
+    this.warn = warn;
 
     this.scene.name = "rbr2.scene";
     this.scene.background = new Color(SCENE_BACKGROUND_COLOR);
@@ -235,6 +272,13 @@ export class ThreeRenderer implements IRenderer {
       BACKEND_BUDGET_LIMITS[backend].vfxInstances,
       warn,
     );
+    // Character assets are opt-in per adapter: with no source every `char.*` entity keeps the
+    // placeholder box, which is what `apps/web` does until the static-path question is
+    // settled. The library shares this adapter's ledger, so the textures and buffers a glb
+    // uploads are already counted and `dispose()` reclaims them with everything else.
+    this.characters = options.characterSource
+      ? new CharacterAssetLibrary({ source: options.characterSource, ledger: this.ledger, warn })
+      : null;
     this.budgetMonitor = new BudgetMonitor(BACKEND_BUDGET_LIMITS[backend], warn);
   }
 
@@ -316,7 +360,9 @@ export class ThreeRenderer implements IRenderer {
 
     for (const [entityId, entry] of this.entities) {
       const sampled = this.poses.sample(entityId, frame.tick, frame.alpha);
-      if (sampled) applyTransform(entry.mesh, sampled);
+      // `entry.object` can be a character instance rather than a mesh; both are positioned
+      // the same way, which is the point of keeping the record as an `Object3D`.
+      if (sampled) applyTransform(entry.object, sampled);
     }
 
     this.vfx.age(frame.tick);
@@ -359,14 +405,20 @@ export class ThreeRenderer implements IRenderer {
 
     this.zones.dispose();
     this.vfx.clear();
-    for (const entry of this.entities.values()) this.entityRoot.remove(entry.mesh);
+    for (const entry of this.entities.values()) this.entityRoot.remove(entry.object);
     this.entities.clear();
     this.labels.clear();
     this.poses.clear();
+    this.pendingAssets.clear();
+    this.failedAssets.clear();
+    this.characterCeilingWarned = false;
     this.vfxRoot.clear();
     this.entityRoot.clear();
     disposeSubtree(this.zoneRoot, this.ledger);
 
+    // Instances are already detached, so the assets' geometry and materials now have no
+    // references left; the ledger then releases them alongside everything else it owns.
+    this.characters?.dispose();
     this.visuals.clear();
     this.ledger.release();
 
@@ -391,28 +443,40 @@ export class ThreeRenderer implements IRenderer {
 
     const existing = this.entities.get(entity.entityId);
     if (existing) {
-      existing.keys = applyEntityDescriptor(existing.mesh, entity, this.visuals, existing.keys);
-      this.placeMesh(entity.entityId, existing.mesh);
+      existing.keys = applyEntityVisual(entity, existing, this.visuals);
+      this.placeTransform(entity.entityId, existing.object);
     } else {
-      const mesh = createEntityMesh(entity, this.visuals);
-      this.entityRoot.add(mesh);
-      this.entities.set(entity.entityId, { mesh, keys: keysOf(entity) });
-      this.placeMesh(entity.entityId, mesh);
+      const visual = createEntityVisual(entity, this.visuals);
+      this.entityRoot.add(visual.object);
+      this.entities.set(entity.entityId, visual);
+      this.placeTransform(entity.entityId, visual.object);
+      // A `char.*` descriptor arrives before its glb can: the entity already draws as a
+      // box, and upgrading it is the asynchronous half of the same call.
+      if (visual.assetId) this.requestCharacterAsset(visual.assetId);
     }
 
     this.recordDebugLabel(entity);
   }
 
   /**
-   * Detaches an entity's mesh. Removing an unknown id is a no-op, so a shell that tears
-   * down an entity it never created cannot fault, and the shared geometry/material are
-   * left for whoever else is using them.
+   * Detaches an entity's node. Removing an unknown id is a no-op, so a shell that tears down
+   * an entity it never created cannot fault, and shared resources are left for whoever else
+   * is using them.
+   *
+   * For a character instance, "whoever else is using them" is every entity of the same
+   * character: the instance is detached, its count reported gone, and the asset stays
+   * resident for the next one. Freeing the asset is a separate call
+   * (`disposeCharacterAsset`) — despawning an NPC is not leaving the zone it lives in.
    */
   removeEntity(entityId: EntityId): void {
     this.assertUsable("removeEntity");
     const entry = this.entities.get(entityId);
     if (!entry) return;
-    this.entityRoot.remove(entry.mesh);
+    this.entityRoot.remove(entry.object);
+    if (entry.gltf && entry.assetId) {
+      this.characters?.releaseInstance(entry.assetId);
+      this.checkCharacterCeiling();
+    }
     this.entities.delete(entityId);
     this.poses.forget(entityId);
     this.labels.delete(entityId);
@@ -434,6 +498,54 @@ export class ThreeRenderer implements IRenderer {
     this.applyCamera(state);
   }
 
+  /**
+   * Loads one committed character asset and upgrades every entity waiting for it.
+   *
+   * This is the seam the DSGN-002 (XWR-3) designer preview will use: it resolves before the
+   * entity exists, so a designer sees a load failure as an error rather than as a box, and an
+   * asset that has already been written off is retried here instead of staying failed.
+   * Rejects with `CharacterAssetLoadError` or `CharacterBinderError`.
+   */
+  async loadCharacterAsset(assetId: string): Promise<CharacterAsset> {
+    this.assertUsable("loadCharacterAsset");
+    if (!this.characters) {
+      throw new CharacterAssetLoadError(assetId, "the adapter has no character asset source");
+    }
+    this.failedAssets.delete(assetId);
+    const asset = await this.characters.load(assetId);
+    this.installCharacterInstances(assetId);
+    this.checkBudgets();
+    return asset;
+  }
+
+  /**
+   * Frees one character asset's GPU resources while the adapter keeps running.
+   *
+   * Refuses — warns and returns `false` — while any entity is still drawing an instance of
+   * it. Disposing a geometry out from under a live mesh leaves it drawing nothing with no way
+   * back short of a reload, so an in-use asset has to be released by removing its entities
+   * first. Entities still waiting for the asset are dropped and keep their placeholder box.
+   */
+  disposeCharacterAsset(assetId: string): boolean {
+    this.assertUsable("disposeCharacterAsset");
+    this.pendingAssets.delete(assetId);
+    this.failedAssets.delete(assetId);
+    if (!this.characters) return false;
+    const freed = this.characters.release(assetId);
+    if (freed) this.checkBudgets();
+    return freed;
+  }
+
+  /**
+   * Cache counters: assets resident, source round-trips, cache hits, failures, and live
+   * instances per asset. Zeroes for an adapter with no character source.
+   */
+  characterAssetStats(): CharacterAssetLibraryStats {
+    return (
+      this.characters?.stats ?? { assets: 0, loads: 0, cacheHits: 0, failures: 0, instances: {} }
+    );
+  }
+
   /** Counters for the debug overlay and tests. Nothing here changes rendering. */
   get stats(): RendererStats {
     return {
@@ -446,6 +558,9 @@ export class ThreeRenderer implements IRenderer {
       vfxActive: this.vfx.activeCount(),
       vfxDropped: this.vfx.droppedCount(),
       sceneRenderables: this.sceneRenderables(),
+      characterAssets: this.characters?.stats.assets ?? 0,
+      characterInstances: this.characterInstances(),
+      characterDrawCalls: this.characterDrawCalls(),
       dynamicLights: countLights(this.scene),
       backendStats: this.backendStats,
       budgetViolations: this.budgetViolations,
@@ -466,16 +581,31 @@ export class ThreeRenderer implements IRenderer {
   debugLabels(): DebugLabel[] {
     const out: DebugLabel[] = [];
     for (const [entityId, label] of this.labels) {
-      const mesh = this.entities.get(entityId)?.mesh;
-      if (!mesh) continue;
-      out.push({ entityId, label, position: { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z } });
+      const object = this.entities.get(entityId)?.object;
+      if (!object) continue;
+      out.push({
+        entityId,
+        label,
+        position: { x: object.position.x, y: object.position.y, z: object.position.z },
+      });
     }
     return out;
   }
 
-  /** Scene renderables the adapter built — the draw-call proxy the budget is checked on. */
+  /**
+   * Scene renderables the adapter built — the draw-call proxy the budget is checked on.
+   *
+   * Only *visible* nodes are counted, because a node three skips costs no draw call. That is
+   * what keeps 06:877 affordable — "a character is 15 draw calls, not 300, because we only
+   * render what is enabled" — since a body glb carries fourteen attachment meshes that the
+   * binder switches off rather than deletes.
+   */
   sceneRenderables(): number {
-    return countRenderables(this.zoneRoot) + countRenderables(this.entityRoot) + countRenderables(this.vfxRoot);
+    return (
+      countVisibleRenderables(this.zoneRoot) +
+      countVisibleRenderables(this.entityRoot) +
+      countVisibleRenderables(this.vfxRoot)
+    );
   }
 
   /** The camera currently framed, for tests and the overlay. */
@@ -493,9 +623,115 @@ export class ThreeRenderer implements IRenderer {
     applyCameraState(this.camera, state);
   }
 
-  private placeMesh(entityId: EntityId, mesh: Mesh): void {
+  /** Puts a node where its entity's sampled pose says it belongs. */
+  private placeTransform(entityId: EntityId, object: Object3D): void {
     const sampled = this.sampledTransform(entityId);
-    if (sampled) applyTransform(mesh, sampled);
+    if (sampled) applyTransform(object, sampled);
+  }
+
+  /**
+   * Asks for the asset an entity's descriptor names.
+   *
+   * Three outcomes, all of which still draw something. The asset resolves and every entity
+   * waiting for it gets an instance; it is already resident and this entity is upgraded
+   * immediately; or it is missing or unreadable and the entities that asked keep the
+   * placeholder box, with exactly one warning per asset id however many asked (07:190's
+   * degradation is visual only, and Q6's one-shared-generic-body rule means twenty NPCs
+   * naming `char.generic_hall_monitor` must produce one message, not twenty).
+   */
+  private requestCharacterAsset(assetId: string): void {
+    if (!this.characters) {
+      this.noteCharacterFailure(assetId, "no character asset source is configured");
+      return;
+    }
+    if (this.failedAssets.has(assetId) || this.pendingAssets.has(assetId)) return;
+    if (this.characters.isLoaded(assetId)) {
+      this.installCharacterInstances(assetId);
+      return;
+    }
+    this.pendingAssets.add(assetId);
+    this.characters.load(assetId).then(
+      () => {
+        this.pendingAssets.delete(assetId);
+        this.installCharacterInstances(assetId);
+        this.checkBudgets();
+      },
+      (error: unknown) => {
+        this.pendingAssets.delete(assetId);
+        this.noteCharacterFailure(assetId, error instanceof Error ? error.message : String(error));
+      },
+    );
+  }
+
+  /**
+   * Replaces the placeholder box of every entity that names `assetId` with its own clone.
+   *
+   * Idempotent, and safe to call for an entity created after the asset landed: an upgrade is
+   * only ever applied to a visual that is not one yet. Position, orientation, visibility and
+   * the debug label carry across the swap (`swapVisualObject`), so nothing that reads the
+   * graph by entity id — the overlay, an inspector, a test — notices the change of node.
+   */
+  private installCharacterInstances(assetId: string): void {
+    if (!this.characters) return;
+    let upgraded = 0;
+    for (const [entityId, visual] of this.entities) {
+      if (visual.assetId !== assetId || visual.gltf) continue;
+      const instance = this.characters.createInstance(assetId);
+      // `null` means the asset stopped being resident while this entity waited for it. The
+      // box it is holding is the right answer for that case too, so there is nothing to undo.
+      if (!instance) break;
+      // The instance is named for its asset (`char.roger:instance`), which is what an
+      // inspector wants when telling a glb from a placeholder box; the entity mapping goes in
+      // `userData`, alongside the debug label `swapVisualObject` carries across.
+      instance.userData.entityId = entityId;
+      swapVisualObject(this.entityRoot, visual.object, instance);
+      visual.object = instance;
+      visual.gltf = true;
+      upgraded += 1;
+    }
+    if (upgraded > 0) this.checkCharacterCeiling();
+  }
+
+  private noteCharacterFailure(assetId: string, reason: string): void {
+    if (this.failedAssets.has(assetId)) return;
+    this.failedAssets.set(assetId, reason);
+    this.warn(`character asset ${assetId} is not available (${reason}); drawing placeholder boxes`);
+  }
+
+  /**
+   * 06:394 allows 24 animated NPCs per zone on WebGPU and 16 on WebGL2. Crossing that line is
+   * reported, never culled: 06:209 makes frame-rate the authority and CHRP-004's LOD tier
+   * table owns the answer, so deciding here would be the renderer overstepping its packet.
+   * One warning per crossing, so a crowd cannot spam the log.
+   */
+  private checkCharacterCeiling(): void {
+    const ceiling = CHARACTER_INSTANCE_CEILING[this.backend];
+    const live = this.characterInstances();
+    if (live <= ceiling) {
+      this.characterCeilingWarned = false;
+      return;
+    }
+    if (this.characterCeilingWarned) return;
+    this.characterCeilingWarned = true;
+    this.warn(
+      `${live} character instances exceed the ${this.backend} cap of ${ceiling} (06:394); nothing culled`,
+    );
+  }
+
+  /** Character instances currently in the scene graph, counted from the records that own them. */
+  private characterInstances(): number {
+    let total = 0;
+    for (const visual of this.entities.values()) if (visual.gltf) total += 1;
+    return total;
+  }
+
+  /** Draw calls the character instances submit — a hidden attachment is not one of them. */
+  private characterDrawCalls(): number {
+    let total = 0;
+    for (const visual of this.entities.values()) {
+      if (visual.gltf) total += countVisibleRenderables(visual.object);
+    }
+    return total;
   }
 
   private sampledTransform(entityId: EntityId): Transform | undefined {
@@ -503,15 +739,15 @@ export class ThreeRenderer implements IRenderer {
   }
 
   private recordDebugLabel(entity: RenderEntity): void {
-    const mesh = this.entities.get(entity.entityId)?.mesh;
-    if (!mesh) return;
+    const object = this.entities.get(entity.entityId)?.object;
+    if (!object) return;
     if (entity.debugLabel === undefined) {
       this.labels.delete(entity.entityId);
-      delete mesh.userData.debugLabel;
+      delete object.userData.debugLabel;
       return;
     }
     this.labels.set(entity.entityId, entity.debugLabel);
-    mesh.userData.debugLabel = entity.debugLabel;
+    object.userData.debugLabel = entity.debugLabel;
   }
 
   private budgetUsage(): BudgetUsage {
@@ -541,7 +777,3 @@ export function createThreeRenderer(
 ): ThreeRenderer {
   return new ThreeRenderer(capability.backend, capability.qualityTier, options);
 }
-
-
-
-

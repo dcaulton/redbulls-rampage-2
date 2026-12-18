@@ -31,6 +31,7 @@ import {
 } from "three";
 import type { RenderEntity, RenderPrimitive, Transform } from "@rbr2/shared";
 
+import { CHARACTER_ASSET_ID_PREFIX } from "./gltf-character";
 import type { ResourceLedger } from "./resources";
 
 /** Neutral grey for entities that omit `color` — visible, unbranded, no art implied. */
@@ -90,13 +91,28 @@ export function primitiveKeyOf(primitive: RenderPrimitive): string {
 }
 
 /**
- * A `{ kind: "mesh", meshId }` descriptor renders as a unit box until an asset loader
- * exists. Nothing in Wave 1 emits one — the content packages only produce
- * box/sphere/capsule — so this is a forward-compatible branch, not a stub of delivered
- * scope. Real glTF loading is an asset-pipeline (Art/Content) deliverable.
+ * What a `{ kind: "mesh", meshId }` descriptor renders as when no character asset backs
+ * it: a unit box. Since RNDR-002 a `char.*` id normally resolves to the committed glb, so
+ * this is now the *fallback* rather than the whole story — but it stays reachable on
+ * purpose. 07:190 ("degradation is visual only") and the packet's "an unknown `meshId`
+ * must still draw something visible" both mean an absent, unreadable or unconfigured
+ * asset must produce this box, never an invisible entity and never a broken frame.
  */
 export const MESH_STUB_NOTE =
   "mesh primitives render as a placeholder box until a glTF loader lands";
+
+/**
+ * Which committed character asset a descriptor names, or `null` when it does not name one.
+ *
+ * The `char.` namespace is the entire test, because `RenderPrimitive` carries no asset flag
+ * and `packages/shared/**` is XWR-1's to change, not this packet's. Anything else arriving
+ * as `kind: "mesh"` — `prop.locker`, a mistyped id — keeps the placeholder box permanently,
+ * which is the honest visible answer until a prop pipeline exists.
+ */
+export function characterAssetIdOf(primitive: RenderPrimitive): string | null {
+  if (primitive.kind !== "mesh") return null;
+  return primitive.meshId.startsWith(CHARACTER_ASSET_ID_PREFIX) ? primitive.meshId : null;
+}
 
 export class VisualResources {
   private readonly geometries = new Map<string, BufferGeometry>();
@@ -213,6 +229,89 @@ export function applyEntityDescriptor(
   applyPrimitiveScale(mesh, entity.primitive);
   mesh.visible = entity.visible ?? true;
   return next;
+}
+
+/**
+ * What the adapter keeps per entity: the node in `entityRoot`, what it was built from, and
+ * whether a committed character asset has taken it over yet.
+ *
+ * `object` is not always a `Mesh`, which is the whole reason RNDR-002 needed a record of
+ * its own: a character is a hierarchy of meshes under a node, and the adapter's per-frame
+ * work (`applyTransform`, debug labels, budget counting) is all `Object3D` work.
+ */
+export interface EntityVisual {
+  /** The node in the graph: the placeholder box until the asset's instance replaces it. */
+  object: Object3D;
+  keys: DescriptorKeys;
+  /** The character asset the descriptor names, or `null` for a primitive descriptor. */
+  assetId: string | null;
+  /** True when `object` is a character instance rather than a shared-cache mesh. */
+  gltf: boolean;
+}
+
+/**
+ * The `mesh` branch of entity construction: a `char.*` descriptor starts life as a
+ * placeholder box and is upgraded by the adapter when its asset resolves.
+ *
+ * Starting with the box rather than waiting for the load is deliberate. The first frame an
+ * entity exists must draw something (07:190), the load is asynchronous, and if the asset
+ * never arrives the box is already the right answer.
+ */
+export function createEntityVisual(entity: RenderEntity, resources: VisualResources): EntityVisual {
+  return {
+    object: createEntityMesh(entity, resources),
+    keys: keysOf(entity),
+    assetId: characterAssetIdOf(entity.primitive),
+    gltf: false,
+  };
+}
+
+/**
+ * Restyles an existing visual, and leaves a character instance's surfaces alone.
+ *
+ * **Documented behaviour change (RNDR-002):** `RenderEntity.color` is ignored for glb
+ * entities. An instance's materials are the asset's, shared by every entity that uses it,
+ * and tinting one entity would mean cloning a material set per entity — precisely the cost
+ * WS2 Q6's one-shared-generic-body rule exists to avoid. Slot colour waits for XWR-1's
+ * `RenderEntity.visualState` (`slots`), which is the field that can name *which* part of a
+ * character to tint.
+ *
+ * Nor is an upgraded visual ever downgraded: changing `meshId` after the asset arrived would
+ * need one asset's instance swapped for another's. `RenderEntity` describes one entity and an
+ * NPC does not change species mid-frame; were it ever to happen, the honest failure is the
+ * character already on screen rather than a blank node.
+ */
+export function applyEntityVisual(
+  entity: RenderEntity,
+  visual: EntityVisual,
+  resources: VisualResources,
+): DescriptorKeys {
+  if (visual.gltf) {
+    visual.object.visible = entity.visible ?? true;
+    return visual.keys;
+  }
+  // A visual that is not a character instance is always the `Mesh` `createEntityMesh` built.
+  return applyEntityDescriptor(visual.object as Mesh, entity, resources, visual.keys);
+}
+
+/**
+ * Puts a character instance where its entity's placeholder box stood, then drops the box.
+ *
+ * Position, orientation, visibility and the debug label carry over so the swap is invisible
+ * to everything that reads the graph by entity id — the debug-label requirement in the
+ * packet's definition of done is satisfied here rather than by re-running the label pass.
+ * `scale` deliberately does **not** carry over: the box's scale comes from the descriptor's
+ * size, and a character's size comes from the file. Scaling a rig to a box's dimensions is
+ * how a 1.75 m Roger ends up 1 m tall or 12 m tall depending on what `RenderEntity` said.
+ */
+export function swapVisualObject(parent: Object3D, previous: Object3D, next: Object3D): void {
+  next.position.copy(previous.position);
+  next.quaternion.copy(previous.quaternion);
+  next.visible = previous.visible;
+  const label = previous.userData.debugLabel;
+  if (label !== undefined) next.userData.debugLabel = label;
+  parent.remove(previous);
+  parent.add(next);
 }
 
 function applyPrimitiveScale(mesh: Mesh, primitive: RenderPrimitive): void {
