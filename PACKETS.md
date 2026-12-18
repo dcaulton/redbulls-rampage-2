@@ -5,26 +5,32 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CHAR-004` — **IN REVIEW** as `task/CHAR-004-generic-tier-shared-base` (branched from
-`main` at `ddae2b5`, CHRP-002's merge; worktree
-`/home/dcaulton/repos/rbr2-worktrees/char004-generic-tier`). Four generic records — teacher, hall monitor,
-principal (with vice-principal folded in as a variant), student — on **one** shared body: identical `rig`,
-14 proportions and 6 grey slots, and the role carried by the `variation` menu instead. The shared body is
-anchored on the stance capsule the tier reuses (1.70 m tip-to-tip, 0.70 m across) and every number the corpus
-is silent about is labelled a placeholder in the packet's table. `pack.test.ts` gained 5 cases and had 5
-existing shipped-pack cases widened to read the tier at all; its `sharedBaseKey()` is deliberately stricter
-than `charpipe`'s own `genericBaseKey` because the latter omits `attachments` (finding F-4). Measured rather
-than assumed: `rbr2-charpipe` compiles these five records into **two** assets, the three extra generics
-reported `shared` into `char.generic_hall_monitor`. Nothing renders, no `.glb` was written, and `modelStage`
-still reads `placeholder`. Measured gate row is in **Gate state on main** below; the write-up, including the
-five-row-vs-four-record fold and this packet's own stale acceptance numbers, is in
-[`docs/packets/CHAR-004.md`](docs/packets/CHAR-004.md).
+**Current packet:** `ARCH-003` — **IN REVIEW** as `task/ARCH-003-render-entity-visual-state` (branched from
+trunk at `b9bd011`, RNDR-002's merge; **PR #27** open, awaiting human approval — this packet must not be
+self-merged). `RenderEntity.visualState` — the
+Wave 2 shared contract CHAR-002,
+CHAR-004 and RNDR-002 each filed as **XWR-1** — lands as one optional, presentation-only field on
+`RenderEntity`, the three closed vocabularies it keys on (`CHARACTER_SLOT_NAMES` 9, `CHARACTER_ATTACHMENT_PIECES`
+4, `CHARACTER_MORPH_TARGETS` 4), two helpers, and a new `renderer.test.ts` (17 cases). Nothing consumes it yet
+and no renderer behaviour moved, so the acceptance proof here is a **byte-identical build**: the same four chunk
+hashes as RNDR-002's row, which is what "shared stayed types-only" looks like. Two findings bear on sequencing —
+its own acceptance numbers had gone stale in the queue (F-1), and it landed *after* the consumer it was sequenced
+ahead of (F-2) — and F-3 records that the slot/morph vocabularies now exist in three places with nothing in CI
+comparing them. `packages/shared/**` was opened on the human's approval: this packet *is* the D-811 grant, and its
+PR is the one in Wave 2 that must not be self-merged. Numbers in **Gate state on main** below; the write-up is in
+[`docs/packets/ARCH-003.md`](docs/packets/ARCH-003.md).
 
-**Previously:** `CHAR-003` merged in PR #21 (`8f94818`), `CHRP-001` in PR #22 (`fd3148f`) and `CHRP-002` in
-PR #23 (`ddae2b5`) — `ddae2b5` is `main` and the base of the branch above. Before them, `CHAR-002` merged in
-PR #20 (`b357b7b`), which is what made W2-2–W2-4 and W2-6 claimable — `definitions.prefab` and its six
-companion definitions exist, `char.roger` carries a named-tier prefab, and the two cross-array rules JSON
-Schema cannot state live in `pack.test.ts`.
+**Reconciled by ARCH-003 from `git log` (not asserted):** `CHAR-004` — PR #24
+(`8f428d9`); `CHRP-003` — PR #25 (`862dd07`); `RNDR-002` — PR #26 (`b9bd011`, trunk). The paragraph this replaces
+had CHAR-004 still reading IN REVIEW two merges after it landed; its own row and gate numbers are unchanged and
+still correct, and `docs/packets/RNDR-002.md` carries its delivery note (it recorded `46 files / 1050 tests`,
+`6/39` integration, `7/7` e2e, `gltf-loader` 47.05 kB, app chunk 831.84 kB — the baseline ARCH-003 is measured
+against).
+
+Batch B and C are complete and Batch D/E have run: `CHAR-003` PR #21 (`8f94818`), `CHRP-001` PR #22 (`fd3148f`),
+`CHRP-002` PR #23 (`ddae2b5`). `CHAR-002` (PR #20, `b357b7b`) is what made W2-2–W2-4 and W2-6 claimable —
+`definitions.prefab` and its six companion definitions exist, `char.roger` carries a named-tier prefab, and the two
+cross-array rules JSON Schema cannot state live in `pack.test.ts`.
 
 **Merged since this file was last reconciled (read from `git log`, not asserted):** `DEPLOY-001` — PR #18
 (`9ffe79d`). Wave 1's last "not built" row is now built: `deploy/docker/Dockerfile`,
@@ -120,16 +126,19 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 Proposed sequence for the character visual pipeline, planned in
 [`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
 `docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
-(08:410).** Each packet is claimed by opening its own PR (08:415). Batch B has run: W2-2 (`CHAR-003`, PR #21),
-W2-4 (`CHRP-001`, PR #22), W2-5 (`CHRP-002`, PR #23) and W2-3 (`CHAR-004`, PR #24, `8f428d9`) are merged. What
-is left unclaimed in Wave 2 is W2-6 (`DSGN-001`, the last Batch B row) and W2-0 (`ARCH-003`, still independent
-and still blocking nothing). W2-8 (`CHRP-003`) is IN REVIEW at the top of this file — five records now compile
-to two committed assets, and `assets:validate` is checked rather than skipping — which unblocks W2-9
-(`RNDR-002`) and, behind it, Batch D onward. Choosing among them stays the human's call (08:410).
+(08:410).** Each packet is claimed by opening its own PR (08:415). Batches B, C, D and E have run: W2-2
+(`CHAR-003`, PR #21), W2-4 (`CHRP-001`, PR #22), W2-5 (`CHRP-002`, PR #23), W2-3 (`CHAR-004`, PR #24), W2-8
+(`CHRP-003`, PR #25 — committed `.glb`s, `assets:validate` checked rather than skipping) and W2-9 (`RNDR-002`,
+PR #26 — the renderer's glb path, with `GLTFLoader` cut into its own lazy chunk) are merged. W2-0 (`ARCH-003`) is
+IN REVIEW at the top of this file: it was sequenced *ahead* of `RNDR-002` and landed after it, which is legal here
+only because the field is optional — `docs/packets/ARCH-003.md` F-2 records what that ordering left for the
+Renderer workstream to tidy up. What is left unclaimed in Wave 2 is W2-6 (`DSGN-001`, the last Batch B row), W2-7
+(`DSGN-002`, needs the XWR-3 loader signature), and W2-10 (`CHRP-004`, post-v0.1 by design). Choosing among them
+stays the human's call (08:410).
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
-| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
+| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **IN REVIEW** (`task/ARCH-003-render-entity-visual-state`, branched from `b9bd011`; **PR #27** awaiting human approval. Sequenced ahead of RNDR-002, landed after it — see above) |
 | W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **MERGED** (PR #20, `b357b7b`) |
 | W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **MERGED** (PR #21, `8f94818`) |
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **MERGED** (PR #24, `8f428d9`) |
@@ -137,9 +146,9 @@ to two committed assets, and `assets:validate` is checked rather than skipping �
 | W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **MERGED** (PR #23, `ddae2b5`; `char:build`/`char:check` still awaiting XWR-5) |
 | W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **QUEUED** |
-| W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **IN REVIEW** (`task/CHRP-003-committed-assets-manifest`, branched from `8f428d9`; 2 assets committed, `assets:validate` now checked) |
-| W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **QUEUED** |
-| W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **QUEUED** (post-v0.1) |
+| W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **MERGED** (PR #25, `862dd07`; 2 assets committed, `assets:validate` now checked rather than a loud skip) |
+| W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **MERGED** (PR #26, `b9bd011`; delivery note in `docs/packets/RNDR-002.md`, gate row below) |
+| W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **QUEUED** (post-v0.1; dependency merged with PR #26) |
 
 **Parallel batches.** A0 (independent, no shared files, start any time): ARCH-003 ∥ CHAR-002. B (four agents, no shared
 files): CHAR-003, CHAR-004, CHRP-001, DSGN-001. C: CHRP-002. D: CHRP-003 ∥ DSGN-002. E: RNDR-002. F: CHRP-004.
@@ -203,6 +212,8 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | CHAR-003 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CHAR-004 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CHRP-003 | pass | pass | pass | pass | pass | **pass** | **pass** (checked — 1 manifest, 2 entries) | skip | skip |
+| RNDR-002 | pass | pass | **pass** (46 files / 1050 tests) | pass | pass (78 modules; `gltf-loader` 47.05 kB split out, app 831.84 kB) | **pass** | **pass** (1 manifest, 2 entries) | skip | **pass** (7/7) |
+| ARCH-003 | pass | pass | **pass** (47 files / 1067 tests) | pass (6 files / 39 tests) | pass (chunks byte-identical to RNDR-002's row) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries) | skip | **pass** (7/7) |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -382,6 +393,27 @@ the root `char:build` / `char:check` scripts (**XWR-5**), which is why the conve
 naming rather than the packet's — `assets/characters/<assetId minus char.>/<…>_body_base.glb` plus
 `<…>_binder.json`, one directory per asset — because a shared base cannot be named after four records at once;
 see `docs/packets/CHRP-003.md` F-1/F-2/F-5, filed as CCR-3 and CCR-4.
+
+The RNDR-002 row is **transcribed from that packet's own delivery note** (`docs/packets/RNDR-002.md`, "Gates run on
+this branch"), not re-measured by ARCH-003 — it is in this table because the row was missing while its merge was
+already trunk, and because ARCH-003's build is the check on it: ARCH-003 re-ran `pnpm build` on top of `b9bd011` and
+got the identical four chunk names, sizes and module count that note records. 46 files / 1050 tests is therefore the
+first honest unit baseline for the renderer's glb path, and its e2e column is a real 7/7 rather than the skip every
+Wave 2 content row above it carries.
+
+The ARCH-003 row was measured on `task/ARCH-003-render-entity-visual-state` from `b9bd011`: 1067 unit tests (47
+files — the 17 new ones are the whole of `packages/shared/src/renderer.test.ts`), 39 integration (6 files,
+untouched), `eslint .` clean, every typecheck project and `tsconfig.tests.json` clean, and `pnpm build` emitting
+`rapier-tMBXwmGl.js` 4,336.73 kB, `index-BYwpi_4x.js` 831.84 kB, `gltf-loader-BDh1kgPu.js` 47.05 kB and
+`index-DsvRwXOX.css` 1.21 kB from 78 modules — byte-for-byte the RNDR-002 row. That is the acceptance test this
+packet needed: `@rbr2/shared` sits in every import graph, so a runtime change here would move `index-*.js`, and the
+identical hashes say the new vocabulary tuples and two helpers tree-shook away. `content` (12 files, 316 records, 0
+errors, the same ledgered 13 warnings) and `assets` (1 manifest, 2 entries) are unchanged, and **`e2e` was run rather
+than skipped** — 7/7 twice, 7.8 s then 8.2 s after these final edits — because a contract the renderer is about to
+start consuming deserves proof that boot
+survives it. `git status --short` at the end is two paths, both `packages/shared/src/`; `packages/render-three/**`,
+`apps/**`, `packages/content/**`, `tools/**` and `assets/**` are untouched, so RNDR-002's duplicate slot lists stay
+duplicate here (that collapse is now a Renderer/Characters follow-up, `docs/packets/ARCH-003.md` F-2/F-3).
 
 
 
