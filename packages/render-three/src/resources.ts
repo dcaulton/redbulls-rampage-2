@@ -41,6 +41,24 @@ export class ResourceLedger {
     }
     this.owned.clear();
   }
+
+  /**
+   * Free one adopted resource now, rather than at adapter `dispose()`.
+   *
+   * RNDR-002 needs this: a character asset is cached per adapter, and
+   * `disposeCharacterAsset()` promises to give the bytes back while the adapter keeps
+   * running (a designer preview rebuilding the same asset ten times cannot wait for
+   * teardown). Un-adoption is part of the job — a released resource left in the ledger
+   * would be `dispose()`d a second time at teardown.
+   *
+   * Returns `false` when the ledger never owned it, which means the resource belongs to
+   * someone else (a zone stub, another cache) and must not be freed from here.
+   */
+  releaseResource(resource: SharedResource): boolean {
+    if (!this.owned.delete(resource)) return false;
+    resource.dispose();
+    return true;
+  }
 }
 
 function disposeMaterial(material: Material | Material[], ledger: ResourceLedger): void {
@@ -68,6 +86,11 @@ export function disposeSubtree(root: Object3D, ledger: ResourceLedger): void {
   root.clear();
 }
 
+/** What three will submit a draw call for. A `Group`/`Object3D` node is structure, not geometry. */
+function isRenderable(object: Object3D): boolean {
+  return object instanceof Mesh || object instanceof Points || object instanceof Line || object instanceof Sprite;
+}
+
 /**
  * Renderable instances in a subtree — the draw-call proxy.
  *
@@ -78,10 +101,35 @@ export function disposeSubtree(root: Object3D, ledger: ResourceLedger): void {
 export function countRenderables(root: Object3D): number {
   let count = 0;
   root.traverse((object) => {
-    if (object instanceof Mesh || object instanceof Points || object instanceof Line || object instanceof Sprite) {
-      count += 1;
-    }
+    if (isRenderable(object)) count += 1;
   });
+  return count;
+}
+
+/**
+ * Renderables a subtree would actually submit: hidden nodes, and everything under a
+ * hidden node, are skipped.
+ *
+ * `countRenderables` deliberately over-counts, which is the safe direction for a ceiling
+ * check. This is the other half of the pair, and RNDR-002 needs it because a character
+ * instance is a hierarchy whose attachment pieces the binder switches off — an apron that
+ * is not visible is not a draw call, and counting it would make a crowd of generics look
+ * twice as expensive as the GPU sees them (06:877: "15 draw calls, not 300").
+ *
+ * The root is counted when it is itself a renderable, so a lone `Mesh` scores 1 here and 1
+ * with `countRenderables`; the two functions only ever differ about hidden nodes.
+ */
+export function countVisibleRenderables(root: Object3D): number {
+  if (!root.visible) return 0;
+  let count = isRenderable(root) ? 1 : 0;
+  const visit = (object: Object3D): void => {
+    for (const child of object.children) {
+      if (!child.visible) continue;
+      if (isRenderable(child)) count += 1;
+      visit(child);
+    }
+  };
+  visit(root);
   return count;
 }
 

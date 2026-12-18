@@ -85,3 +85,33 @@ Make `{ kind: "mesh", meshId: "char.roger" }` draw a committed glb instead of `M
 - **XWR-3** — export the loader for DSGN-002; confirm the `GLTFLoader` bundle cost against the 797.75 kB app chunk baseline before merge.
 - Reachable debug stubs stay: an unknown `meshId` must still draw something visible, never an invisible entity.
 - Do not open the door to a second glTF loader implementation: this module is the only importer in the repo, exactly as `charpipe` is the only exporter.
+
+## Delivery note — unit tests as filed (branch `task/RNDR-002-renderer-gltf-character-path`)
+
+`packages/render-three/src/gltf-character.test.ts` carries the **Unit** column of the acceptance tests
+above in three places:
+
+- **`parseGltfScene` + `CharacterAssetLibrary`** (module-owned): byte-for-byte hand-off to the loader,
+  cache identity, in-flight join, one entry per asset id, sidecar rejected before the model is parsed,
+  clones sharing geometry/materials, per-instance binder state, refcounted `releaseInstance`, `release`
+  refusing while instances are live, `releaseIdle` trimming only idle entries, `dispose()` freeing under
+  outstanding instances, and `disposeCharacterAsset` as the XWR-3 surface DSGN-002 calls.
+- **`httpCharacterAssetSource`**: exactly two GETs per asset and nothing else, 404 → `null` (the box
+  fallback), a non-404 status → throw (a broken deployment is not a missing asset).
+- **`ThreeRenderer character entities`** (adapter-owned — this packet owns `render-three.ts`, and the
+  box-first, swap-when-ready flow is adapter code): placeholder box then async glb swap, no loader
+  constructed for a scene with no characters, box plus one warn per unavailable asset, box when no
+  source is configured at all, the 06:394 cap warning with nothing culled, an asset staying resident
+  until the last entity that wanted it is removed, and teardown freeing through the ledger.
+
+`./gltf-loader` is stubbed with `vi.mock`. A real `GLTFLoader.parse` needs a browser-grade environment
+and the unit gate runs under `node` (`vitest.config.ts`), so what these tests hold still is this
+module's half of the seam: the tight-copied buffer it hands the loader, the name it gives the template,
+and how it treats the scene the loader hands back.
+
+**Gates not yet run:** `pnpm --filter @rbr2/render-three typecheck`, `pnpm test`, `pnpm lint`,
+`pnpm build`. The shell these tests were written in has no `node`/`pnpm` binary, so no Definition-of-done
+box is checked here and no claim is made that they pass. They are static-checked only: balanced
+delimiters, no unused imports or locals against `noUnusedLocals`, and every assertion traced back to the
+production line it pins (placeholder name `entity:<id>`, `userData.entityId`, `<assetId>:instance`,
+`characterAssets`/`characterInstances`/`characterDrawCalls`, and the three warn strings).

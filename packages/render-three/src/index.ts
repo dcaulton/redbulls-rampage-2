@@ -63,18 +63,47 @@ export { clamp01, frameTick, lerpTransform, PoseBuffer, slerpQuaternion } from "
 
 export {
   applyEntityDescriptor,
+  applyEntityVisual,
   applyTransform,
   capsuleMiddleLength,
+  characterAssetIdOf,
   createEntityMesh,
+  createEntityVisual,
   DEFAULT_ENTITY_COLOR,
   ENTITY_MATERIAL_STYLE,
   keysOf,
   MESH_STUB_NOTE,
   primitiveKeyOf,
   primitiveScaleOf,
+  swapVisualObject,
   VisualResources,
   type DescriptorKeys,
+  type EntityVisual,
 } from "./entity-visuals";
+
+export {
+  CHARACTER_ASSET_ID_PREFIX,
+  CHARACTER_BINDER_SCHEMA_VERSION,
+  CHARACTER_INSTANCE_CEILING,
+  CharacterAssetLibrary,
+  CharacterAssetLoadError,
+  CharacterBinderError,
+  characterAssetPaths,
+  httpCharacterAssetSource,
+  parseCharacterBinder,
+  type CharacterAsset,
+  type CharacterAssetBundle,
+  type CharacterAssetLibraryOptions,
+  type CharacterAssetLibraryStats,
+  type CharacterAssetPaths,
+  type CharacterAssetSource,
+  type CharacterBinder,
+  type CharacterBinderAttachment,
+  type CharacterBinderMorph,
+  type CharacterBinderNode,
+  type CharacterBinderSlot,
+  type HttpCharacterAssetSourceOptions,
+} from "./gltf-character";
 
 export {
   buildHallwayMainStub,
@@ -104,7 +133,13 @@ export {
   type VfxRecord,
 } from "./vfx-ledger";
 
-export { countLights, countRenderables, disposeSubtree, ResourceLedger } from "./resources";
+export {
+  countLights,
+  countRenderables,
+  countVisibleRenderables,
+  disposeSubtree,
+  ResourceLedger,
+} from "./resources";
 
 export {
   createThreeRenderer,
