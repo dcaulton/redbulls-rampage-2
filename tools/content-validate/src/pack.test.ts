@@ -517,6 +517,19 @@ interface ShippedCharacter extends Labelled {
   animationClips: Record<string, { states: string[]; loop: boolean }>;
   /** Optional here because it is optional in the schema — CHAR-002 keeps every older record legal. */
   prefab?: ShippedPrefab;
+  /**
+   * CHAR-004 reads these too. Optional because the CHAR-001/003 assertions never touched them and
+   * `readPack` casts rather than validates: `role`/`species`/`tags` are what the generic block checks
+   * against 02's roster columns, and `ageYears`/`silhouette`/`colorIdentity` are checked for *absence* —
+   * 02's age column says TODO for every generic row and 06:195 makes the silhouette test named-only.
+   */
+  displayName?: string;
+  role?: string;
+  species?: string;
+  tags?: string[];
+  ageYears?: number;
+  silhouette?: unknown;
+  colorIdentity?: unknown;
 }
 /** `definitions.prefab` as the pack writes it (docs/ws2/05_parameter_schema.md). */
 interface ShippedPrefab {
@@ -566,7 +579,28 @@ const entranceProps = readPack<{ props: ShippedProp[] }>("props/north_entrance.j
 const hallwayZones = readPack<{ zones: ShippedZone[] }>("zones/hallway_north_1.json").zones;
 const hallwayProps = readPack<{ props: ShippedProp[] }>("props/hallway_north_1.json").props;
 const shippedFlags = readPack<{ flags: Labelled[] }>("world_flags/morning_arrival.json").flags;
-const shippedCharacters = readPack<{ characters: ShippedCharacter[] }>("characters/roger.json").characters;
+/** CHAR-004's generic tier: 06:191-193's cast, in the two files 07:275-276 names. */
+const genericAuthorities = readPack<{ characters: ShippedCharacter[] }>(
+  "characters/generic_authorities.json",
+).characters;
+const genericStudents = readPack<{ characters: ShippedCharacter[] }>(
+  "characters/generic_students.json",
+).characters;
+const genericCharacters = [...genericAuthorities, ...genericStudents];
+
+/**
+ * The whole shipped cast, in the order `readdirSync` sorts the character files to.
+ *
+ * CHAR-001 wrote this as `readPack("characters/roger.json")` because Roger was the cast. CHAR-004 adds
+ * the two generic files, and widening the one list rather than adding a second is what makes the rules
+ * below read as they are meant to: the one-player rule sees every record that could claim the crown, and
+ * the cross-array prefab loop at the end of the CHAR-002 block — whose own comment says it exists so
+ * "CHAR-004's four generic records are checked the moment they land" — actually sees them.
+ */
+const shippedCharacters = [
+  ...genericCharacters,
+  ...readPack<{ characters: ShippedCharacter[] }>("characters/roger.json").characters,
+];
 const shippedPranks = [
   ...readPack<{ pranks: ShippedPrank[] }>("pranks/pull_my_finger.json").pranks,
   ...readPack<{ pranks: ShippedPrank[] }>("pranks/fire_alarm.json").pranks,
@@ -628,9 +662,13 @@ const isNearWhite = ([r, g, b]: Rgb): boolean => Math.min(r, g, b) >= 0.85;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the nine shipped files", () => {
+  it("is found and covers exactly the twelve shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
+      // CHAR-004's two generic files join the list (07:275-276 names both), which is also why the count
+      // in the title moved: it is the whole pack's file count, not one packet's.
+      "characters/generic_authorities.json",
+      "characters/generic_students.json",
       "characters/roger.json",
       "cutscenes/class_bored.json",
       "manifest.json",
@@ -709,7 +747,8 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // cutscene.schema.json mirrors packages/cutscene/src/timeline.ts.
     expect(report.uncoveredPrefixes).toEqual([]);
     expect(report.kindCounts).toEqual({
-      "char.": 1,
+      // 1 → 5 in CHAR-004: `char.` counts records, not files, so the two new files add four.
+      "char.": 5,
       "cutscene.": 1,
       "flag.": 1,
       "prank.": 2,
@@ -762,7 +801,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
 
   it("gives every record a unique SCREAMING_SNAKE debug label (05:359)", () => {
     const labels = [...allZones, ...allProps, ...shippedFlags, ...shippedCharacters].map((r) => r.debugLabel);
-    expect(labels).toHaveLength(30); // 2 zones + 26 props + 1 flag + 1 character
+    // 30 → 34 in CHAR-004: the four generic records join Roger, and the count is the packet's own
+    // arithmetic ("Debug labels ... uniqueness grows to 34"), so a fifth generic would trip it.
+    expect(labels).toHaveLength(34); // 2 zones + 26 props + 1 flag + 5 characters
     for (const label of labels) expect(label).toMatch(/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/);
     expect(new Set(labels).size).toBe(labels.length);
   });
@@ -775,13 +816,27 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     expect(claims).toEqual(["zone.north_entrance"]);
   });
 
-  it("ships exactly one character record, and it is the player (02 D-201)", () => {
+  it("ships exactly one character record as the player, and no named record as an authority (02 D-201)", () => {
     // CHAR-001 is where 02 D-201 stops being a sentence in a document and becomes a property of the
     // pack. validate.ts enforces the one-claim rule pack-wide; restating it against the shipped cast is
     // what makes a second `playerCharacter: true` a red test rather than only a red CLI run.
     const players = shippedCharacters.filter((c) => c.playerCharacter).map((c) => c.id);
     expect(players).toEqual(["char.roger"]);
-    expect(shippedCharacters.filter((c) => c.authority)).toEqual([]); // 02: Roger is not an authority
+    // The second half was, in CHAR-001, `filter(c => c.authority)` on a one-record cast: `[]`, because
+    // Roger is not an authority. CHAR-004 ships four generics and three of them are authorities — that is
+    // 02:30-33's Role column read straight, and D-201 constrains the *player*, never authority. So the
+    // rule is restated on the boundary it actually sits on: authority belongs to the generic tier alone
+    // until a named packet (CHAR-005's Beulah, CHAR-006's Mrs. Fortuna) claims one.
+    expect(
+      shippedCharacters
+        .filter((c) => c.authority)
+        .map((c) => c.id)
+        .sort(),
+    ).toEqual(["char.generic_hall_monitor", "char.generic_principal", "char.generic_teacher"]);
+    expect(
+      genericCharacters.filter((c) => c.id === "char.generic_student").map((c) => c.authority),
+      "02:34: the student crowd carries no authority",
+    ).toEqual([false]);
   });
 
   it("ships Roger as an explicit placeholder: capsule, movement vocabulary, named clips", () => {
@@ -1084,6 +1139,230 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     expect(Object.keys(roger().animationClips)).toHaveLength(33);
   });
 
+  /* -------------------------------------------------------------------------- */
+  /* CHAR-004: the generic tier is one body wearing four variation menus.         */
+  /*                                                                              */
+  /* 06:191-193 is everything canon says about this cast: "Generic teachers, hall  */
+  /* monitors, VP/principal, students. Must be visually distinguishable by role at */
+  /* a glance. Student crowd can be simple, shared skeletons, low-cost            */
+  /* reactions." So the four records below — 02:30-33's four Generic-priority      */
+  /* roster rows plus 02:34's crowd row — share one body, and charpipe turns that  */
+  /* body into exactly one .glb for the tier (tools/charpipe/src/builder.ts keys   */
+  /* the shared base on rig + proportions + slots). docs/packets/CHAR-004.md maps  */
+  /* every number here to the canon line it answers, or names it a labelled        */
+  /* placeholder where 06 is silent — which, for this cast, is nearly everywhere.  */
+  /* -------------------------------------------------------------------------- */
+
+  const genericPrefab = (character: ShippedCharacter): ShippedPrefab =>
+    must(character.prefab, `${character.id} \`prefab\``);
+  /** `proportions[key]`, through the same guard CHAR-003's `proportion()` uses. */
+  const genericProportion = (character: ShippedCharacter, key: string): number =>
+    must(genericPrefab(character).proportions[key], `${character.id}.proportions.${key}`);
+  /** The three inputs charpipe hashes into `genericBaseKey`, plus the one it leaves out. */
+  const sharedBaseKey = (character: ShippedCharacter): string => {
+    const block = genericPrefab(character);
+    return JSON.stringify([
+      block.version,
+      block.tier,
+      block.rig,
+      block.proportions,
+      block.slots,
+      block.attachments,
+    ]);
+  };
+
+  it("ships 06:191's four generic roles in the two files 07:275-276 names", () => {
+    expect(genericCharacters.map((character) => character.id)).toEqual([
+      "char.generic_teacher",
+      "char.generic_hall_monitor",
+      "char.generic_principal",
+      "char.generic_student",
+    ]);
+    // Four roles, not five: 06:191 files the vice principal and the principal as one line, 02:32 and
+    // 02:33 give them an identical Role column, and in a tier where a role is a record and an individual
+    // is a variant, two offices are two variants of one record.
+    expect(genericAuthorities, "07:275's file carries the three authority rows").toHaveLength(3);
+    expect(genericStudents.map((character) => character.id)).toEqual(["char.generic_student"]);
+    expect(genericCharacters.map((character) => character.debugLabel)).toEqual([
+      "GENERIC_TEACHER",
+      "GENERIC_HALL_MONITOR",
+      "GENERIC_PRINCIPAL",
+      "GENERIC_STUDENT",
+    ]);
+    for (const character of genericCharacters) {
+      const block = genericPrefab(character);
+      expect(block.tier, `${character.id} is a generic record`).toBe("generic");
+      expect(block.rig, "one rig for the tier — 06:193's shared skeleton").toBe("biped_v1");
+      expect(block.version, "one version, bumped only with a migration").toBe(1);
+      expect(character.playerCharacter, "D-201: the crown is Roger's alone").toBe(false);
+      expect(character.modelStage, "02:523: a placeholder model is all this packet owes").toBe("placeholder");
+      expect(character.species, "02:35's assumption covers every unlisted human").toBe("human");
+      // And the five fields this tier must NOT carry, each failing for its own reason.
+      expect(character.ageYears, "canon's age column is TODO for every generic row").toBeUndefined();
+      expect(character.silhouette, "06:195 makes the silhouette test named-only").toBeUndefined();
+      expect(character.colorIdentity, "06 gives this cast no palette; variant colour is runtime").toBeUndefined();
+      expect(block.morphs, "no morph opinions beyond the shared defaults").toBeUndefined();
+      expect(
+        (character as { outfits?: unknown }).outfits,
+        "06 gives this cast no wardrobe to name — `variation.attachSets` is the whole closet",
+      ).toBeUndefined();
+    }
+  });
+
+  it("keeps one byte-identical body across the tier — the record behind charpipe's single .glb", () => {
+    // The contract this packet creates. builder.ts's `genericBaseKey` hashes `rig + proportions + slots`,
+    // and every record landing on one key shares the .glb the lowest-sorted record owns (today
+    // `char.generic_hall_monitor`), so the data — not the tool — is what guarantees 06:193's "shared
+    // skeletons" and keeps 06:386's 24 animated NPCs per zone affordable. Deep-equal rather than "close":
+    // one renamed slot would split the tier into two .glbs and silently double the spend.
+    //
+    // `attachments` is in the key below even though charpipe leaves it out. The attachment nodes are baked
+    // into that one shared file (20 nodes, three of them wardrobe), so two generics with different
+    // attachments would share a .glb that only fits one of them — the tool cannot see that disagreement
+    // and neither can the tier's budget. This line can.
+    expect(
+      [...new Set(genericCharacters.map(sharedBaseKey))],
+      "version, tier, rig, proportions, slots and attachments match across all four records",
+    ).toHaveLength(1);
+    const first = must(genericCharacters[0], "the first generic record");
+    expect(
+      genericCharacters.map((character) => JSON.stringify(character.stance)),
+      "one capsule and one mass, because one body stands in all four",
+    ).toEqual(genericCharacters.map(() => JSON.stringify(first.stance)));
+    expect(
+      [...new Set(genericCharacters.map((character) => JSON.stringify(character.animationClips)))],
+      "one clip table for the tier",
+    ).toHaveLength(1);
+    // Six greys — skin/hair/jersey/cap/shoe/backpack, no chroma anywhere, because 06 gives this cast no
+    // appearance. A saturated hex showing up here is an identity nobody authorised.
+    const slots = must(genericPrefab(first).slots, "the shared slot table");
+    expect(slots.map((slot) => slot.name)).toEqual(["skin", "hair", "jersey", "cap", "shoe", "backpack"]);
+    for (const slot of slots) {
+      const [r, g, b] = rgbOf(slot.color);
+      expect(Math.max(r, g, b) - Math.min(r, g, b), `${slot.name} is a grey, not a look`).toBeLessThan(0.02);
+    }
+  });
+
+  it("splits the four roles by variation menu, not by body (06:192)", () => {
+    // "Distinguishable by role at a glance" has to be bought from `variation` and `tags`, since the body
+    // is shared by construction. docs/ws2/05's `variation` block publishes the shape and the three
+    // attachment sets the pack allows; the numeric bounds below are this packet's Deliverable section.
+    // CHAR-002's loop already checks varySlots ⊆ slots − skin and attachSets ⊆ declared pieces.
+    const allowedAttachSets = ["hair", "cap", "backpack,cap"];
+    const student = must(
+      genericCharacters.find((character) => character.id === "char.generic_student"),
+      "char.generic_student",
+    );
+    for (const character of genericCharacters) {
+      const menu = must(genericPrefab(character).variation, `${character.id} \`variation\``);
+      expect(menu.heightScaleRange[0], `${character.id}: height menu bottom`).toBeGreaterThanOrEqual(0.85);
+      expect(menu.heightScaleRange[1], `${character.id}: height menu top`).toBeLessThanOrEqual(1.15);
+      expect(menu.girthRange[0], `${character.id}: girth starts from the shared body`).toBe(0);
+      expect(menu.girthRange[1], `${character.id}: girth menu stays inside 0.15`).toBeLessThanOrEqual(0.15);
+      expect(menu.maxVariants, `${character.id}: maxVariants is RNDR-002's material-clone cap`).toBeLessThanOrEqual(16);
+      expect(menu.maxVariants, `${character.id}: a menu with no variants is not a menu`).toBeGreaterThanOrEqual(1);
+      const sets = menu.attachSets.map((set) => [...set].sort().join(","));
+      expect(new Set(sets).size, `${character.id}: no attachment set offered twice`).toBe(sets.length);
+      for (const set of sets) {
+        expect(allowedAttachSets, `${character.id}: ${set} is one of docs/ws2/05's published sets`).toContain(set);
+      }
+      if (character.id === student.id) {
+        expect(sets, "students, and only students, carry a backpack").toContain("backpack,cap");
+        expect(menu.heightScaleRange[1], "02:34's crowd is teens, so it stops short of the adults").toBeLessThanOrEqual(1.05);
+      } else {
+        expect(sets, "no authority in this tier carries a backpack").not.toContain("backpack,cap");
+        expect(menu.heightScaleRange[0], "02:30-33 are adults, so none shrinks to a teen's floor").toBeGreaterThanOrEqual(0.95);
+      }
+    }
+    expect(
+      must(genericPrefab(student).variation, "crowd menu").maxVariants,
+      "the crowd is the only role that can approach 06:386's per-zone cap, so it has the widest menu",
+    ).toBe(Math.max(...genericCharacters.map((c) => must(genericPrefab(c).variation, "menu").maxVariants)));
+  });
+
+  it("keeps the shared body inside its own capsule, and its height the sum of its parts", () => {
+    // The same three arithmetic promises CHAR-003 wrote for Roger, applied to the body the whole tier
+    // shares. charpipe re-checks its own versions of these at build time (builder.ts's PROPORTION_RULES),
+    // so the point of stating them here is the failure message: "char.generic_teacher's head is bigger
+    // than its leg" at the record, rather than a converter complaint three steps later.
+    for (const character of genericCharacters) {
+      const height = genericProportion(character, "heightMetres");
+      const parts =
+        genericProportion(character, "legUpperMetres") +
+        genericProportion(character, "legLowerMetres") +
+        genericProportion(character, "torsoHeightMetres") +
+        2 * genericProportion(character, "headRadiusMetres");
+      expect(
+        Math.abs(parts - height) / parts,
+        `${character.id}: 05:27's window — declared height is the stack of its parts, as Roger's is`,
+      ).toBeLessThan(0.05);
+      expect(
+        genericProportion(character, "headRadiusMetres"),
+        `${character.id}: 05:28 — the head is smaller than the limb that carries it`,
+      ).toBeLessThan(genericProportion(character, "legLowerMetres"));
+      expect(
+        genericProportion(character, "bellyMetres"),
+        `${character.id}: no girth is baked into the shared body; the menu's 0.15 is where girth lives`,
+      ).toBe(0);
+      const { capsuleRadiusMetres, capsuleHalfHeightMetres } = character.stance;
+      expect(
+        2 * (capsuleHalfHeightMetres + capsuleRadiusMetres),
+        `${character.id}: the collision capsule covers the body standing in it`,
+      ).toBeGreaterThanOrEqual(height);
+      const widest = Math.max(
+        genericProportion(character, "shoulderWidthMetres") / 2 + genericProportion(character, "armRadiusMetres"),
+        genericProportion(character, "hipWidthMetres") / 2 + genericProportion(character, "legRadiusMetres"),
+      );
+      expect(
+        widest,
+        `${character.id}: shoulders and hips stay inside the capsule the physics body sweeps`,
+      ).toBeLessThanOrEqual(capsuleRadiusMetres + 1e-9);
+    }
+  });
+
+  it("gives the tier three shared clips, and no name 06 does not give it", () => {
+    // CHAR-003 called idle/walk/run "the core every biped NPC needs"; for this tier that core IS the whole
+    // shared set. 06:193 asks the crowd for "low-cost reactions" and names none of them, and 02:529
+    // forbids inventing one — so the reaction beat 02:524 wants is an open item in
+    // docs/packets/CHAR-004.md rather than a plausible-looking key invented here.
+    for (const character of genericCharacters) {
+      expect(Object.keys(character.animationClips).sort(), `${character.id}: the tier's shared set`).toEqual([
+        "idle",
+        "run",
+        "walk",
+      ]);
+      expect(
+        character.movementSet,
+        `${character.id}: walk and run are the two things 02:30-34's roles are described doing`,
+      ).toEqual(["walk", "run"]);
+      for (const tag of character.tags ?? []) {
+        expect(tag, `${character.id} tag ${tag} is snake_case (char.schema.json \`tags\`)`).toMatch(
+          /^[a-z][a-z0-9_]*$/,
+        );
+      }
+    }
+    // `role` is 02's roster column, not prose this packet wrote (packet DoD: "no new canon invented").
+    const canonRoles: Record<string, string> = {
+      "char.generic_teacher": "Hallway/classroom authority",
+      "char.generic_hall_monitor": "Hallway patrol authority under Mrs. Fortuna",
+      "char.generic_principal": "Main-office authority",
+      "char.generic_student": "Ambient crowd, reactions",
+    };
+    for (const [id, column] of Object.entries(canonRoles)) {
+      const character = must(genericCharacters.find((c) => c.id === id), id);
+      expect(character.role ?? "", `${id}'s role restates 02:30-34's Role column`).toContain(column);
+    }
+    // And nothing depends on them yet: 07 puts generic spawn placement in later zone/gameplay packets, so
+    // the pack must not carry a hidden edge into these four ids.
+    const referrers = report.files
+      .filter((file) => !file.startsWith("characters/"))
+      .filter(
+        (file) =>
+          JSON.stringify(JSON.parse(readFileSync(join(PACK_ROOT, file), "utf8"))).includes("char.generic_"),
+      );
+    expect(referrers, "no zone, prop, flag, prank, cutscene or the manifest spawns a generic").toEqual([]);
+  });
+
   it("gives a prefab to no record the validator does not read", () => {
     // The two ways this block rots silently: a `prefab` on a kind that has no use for one — a prop with
     // body proportions nothing loads — and a `prefab` in a file the loader never opens, which reads
@@ -1102,7 +1381,16 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
         .characters.filter((character) => character.prefab !== undefined)
         .map((character) => character.id),
     );
-    expect(carrying).toEqual(["char.roger"]);
+    // CHAR-003's line was `["char.roger"]`, and its own comment said "CHAR-004 moves it on purpose with
+    // four generic records" — this is that move. The order is file order (`generic_authorities`,
+    // `generic_students`, `roger`) then record order within each file.
+    expect(carrying).toEqual([
+      "char.generic_teacher",
+      "char.generic_hall_monitor",
+      "char.generic_principal",
+      "char.generic_student",
+      "char.roger",
+    ]);
     for (const file of characterFiles) {
       expect(report.files, `validator opens characters/${file}`).toContain(`characters/${file}`);
     }

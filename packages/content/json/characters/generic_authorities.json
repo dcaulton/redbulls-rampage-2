@@ -1,0 +1,412 @@
+{
+  "$comment": "CHAR-004: the generic authority tier as data. 06:191-192 is the whole of what canon says about them — \"Generic teachers, hall monitors, VP/principal, students. Must be visually distinguishable by role at a glance.\" The file name is 07:275's; the four roles are 02:30-33's four Generic-priority roster rows, whose Role column is copied verbatim below; D-210 (02:16) is why the hall monitors stay generic while Mrs. Fortuna is named. The vice principal and the principal are one record, because 06:191 files them as one line (\"VP/principal\"), 02:32 and 02:33 give them the identical role (\"Main-office authority\"), and this tier's whole rule is that a role is a record and an individual is a variant — so the two offices are that record's two variants (`maxVariants` 2) rather than two records with one body each. Four records, one body: `proportions`, `slots`, `attachments`, `stance`, `movementSet` and `animationClips` are byte-identical here and in characters/generic_students.json, because 06:193's \"shared skeletons\" means charpipe compiles the generic tier to ONE .glb — tools/charpipe/src/builder.ts keys the shared base on rig + proportions + slots, and the lowest-sorted record owns the file (today char.generic_hall_monitor). Two consequences the records, not the tool, have to honour: genericBaseKey ignores `attachments` even though the attachment nodes are baked into that one .glb, so the wardrobe has to be identical too or a role silently loses a piece; and renaming an id can rename the shared asset. The role split therefore lives in each record's `variation` menu and its tags, not in its body: 06:192's \"distinguishable by role at a glance\" is what `attachSets` and `maxVariants` buy from one material set. And because 06 gives this cast no appearance, all six slot colours are greys, `modelStage` is \"placeholder\" (02:523), there is no `silhouette` (06:195 makes the silhouette test named-only), no `ageYears` (canon's age column says TODO for every row here), no `colorIdentity`, and the provenance of every number is the table in docs/packets/CHAR-004.md.",
+  "characters": [
+    {
+      "id": "char.generic_teacher",
+      "displayName": "Generic Teacher",
+      "debugLabel": "GENERIC_TEACHER",
+      "species": "human",
+      "role": "Hallway/classroom authority (generic cast)",
+      "playerCharacter": false,
+      "authority": true,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.68,
+          "shoulderWidthMetres": 0.42,
+          "hipWidthMetres": 0.32,
+          "torsoHeightMetres": 0.5,
+          "torsoDepthMetres": 0.24,
+          "headRadiusMetres": 0.16,
+          "armUpperMetres": 0.3,
+          "armLowerMetres": 0.28,
+          "armRadiusMetres": 0.065,
+          "legUpperMetres": 0.44,
+          "legLowerMetres": 0.42,
+          "legRadiusMetres": 0.045,
+          "footLengthMetres": 0.26,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.95,
+            1.1
+          ],
+          "girthRange": [
+            0,
+            0.15
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ]
+          ],
+          "maxVariants": 6
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "staff"
+      ]
+    },
+    {
+      "id": "char.generic_hall_monitor",
+      "displayName": "Generic Hall Monitor",
+      "debugLabel": "GENERIC_HALL_MONITOR",
+      "species": "human",
+      "role": "Hallway patrol authority under Mrs. Fortuna (generic cast)",
+      "playerCharacter": false,
+      "authority": true,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.68,
+          "shoulderWidthMetres": 0.42,
+          "hipWidthMetres": 0.32,
+          "torsoHeightMetres": 0.5,
+          "torsoDepthMetres": 0.24,
+          "headRadiusMetres": 0.16,
+          "armUpperMetres": 0.3,
+          "armLowerMetres": 0.28,
+          "armRadiusMetres": 0.065,
+          "legUpperMetres": 0.44,
+          "legLowerMetres": 0.42,
+          "legRadiusMetres": 0.045,
+          "footLengthMetres": 0.26,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.95,
+            1.1
+          ],
+          "girthRange": [
+            0,
+            0.15
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ],
+            [
+              "cap"
+            ]
+          ],
+          "maxVariants": 6
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "staff",
+        "hall_monitor"
+      ]
+    },
+    {
+      "id": "char.generic_principal",
+      "displayName": "Generic Principal",
+      "debugLabel": "GENERIC_PRINCIPAL",
+      "species": "human",
+      "role": "Main-office authority (generic cast — vice principal and principal share this record)",
+      "playerCharacter": false,
+      "authority": true,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.68,
+          "shoulderWidthMetres": 0.42,
+          "hipWidthMetres": 0.32,
+          "torsoHeightMetres": 0.5,
+          "torsoDepthMetres": 0.24,
+          "headRadiusMetres": 0.16,
+          "armUpperMetres": 0.3,
+          "armLowerMetres": 0.28,
+          "armRadiusMetres": 0.065,
+          "legUpperMetres": 0.44,
+          "legLowerMetres": 0.42,
+          "legRadiusMetres": 0.045,
+          "footLengthMetres": 0.26,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.95,
+            1.1
+          ],
+          "girthRange": [
+            0,
+            0.15
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ]
+          ],
+          "maxVariants": 2
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "staff",
+        "main_office"
+      ]
+    }
+  ]
+}

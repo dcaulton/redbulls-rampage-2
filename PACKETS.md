@@ -5,21 +5,26 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `CHAR-003` — **IN REVIEW** as `task/CHAR-003-roger-named-tier-prefab` (branched from
-`main` at `b357b7b`; PR to be opened from the compare link, which prefills the body from the commit
-message). Wave 2's Batch B opened at the human's direction with W2-2: `char.roger`'s `prefab` is no longer
-CHAR-002's schema probe but a named-tier body — 14 measurements built against the one hard number the
-record owns (its stance capsule, 1.9 m tip-to-tip, 0.7 m across) and 7 named material slots, with every
-value traced in a table to the canon line that yields it or labelled a placeholder where `06` is silent. 7
-new cases in `pack.test.ts` assert the collider fit, the arm-to-leg ratios 02:62's "long orangutan arms"
-imply, the slot/attachment/outfit/`carriedItems` pairings, and the palette. Nothing renders and no `.glb`
-was written; `modelStage` still reads `placeholder`. Measured gate row is in **Gate state on main** below;
-the write-up, including the packet's own stale acceptance numbers and the `tools/**` no-touch
-contradiction, is in [`docs/packets/CHAR-003.md`](docs/packets/CHAR-003.md).
+**Current packet:** `CHAR-004` — **IN REVIEW** as `task/CHAR-004-generic-tier-shared-base` (branched from
+`main` at `ddae2b5`, CHRP-002's merge; worktree
+`/home/dcaulton/repos/rbr2-worktrees/char004-generic-tier`). Four generic records — teacher, hall monitor,
+principal (with vice-principal folded in as a variant), student — on **one** shared body: identical `rig`,
+14 proportions and 6 grey slots, and the role carried by the `variation` menu instead. The shared body is
+anchored on the stance capsule the tier reuses (1.70 m tip-to-tip, 0.70 m across) and every number the corpus
+is silent about is labelled a placeholder in the packet's table. `pack.test.ts` gained 5 cases and had 5
+existing shipped-pack cases widened to read the tier at all; its `sharedBaseKey()` is deliberately stricter
+than `charpipe`'s own `genericBaseKey` because the latter omits `attachments` (finding F-4). Measured rather
+than assumed: `rbr2-charpipe` compiles these five records into **two** assets, the three extra generics
+reported `shared` into `char.generic_hall_monitor`. Nothing renders, no `.glb` was written, and `modelStage`
+still reads `placeholder`. Measured gate row is in **Gate state on main** below; the write-up, including the
+five-row-vs-four-record fold and this packet's own stale acceptance numbers, is in
+[`docs/packets/CHAR-004.md`](docs/packets/CHAR-004.md).
 
-**Previously:** `CHAR-002` merged in PR #20 (`b357b7b`), which is what made W2-2–W2-4 and W2-6 claimable —
-`definitions.prefab` and its six companion definitions exist, `char.roger` carries a prefab, and the two
-cross-array rules JSON Schema cannot state live in `pack.test.ts`.
+**Previously:** `CHAR-003` merged in PR #21 (`8f94818`), `CHRP-001` in PR #22 (`fd3148f`) and `CHRP-002` in
+PR #23 (`ddae2b5`) — `ddae2b5` is `main` and the base of the branch above. Before them, `CHAR-002` merged in
+PR #20 (`b357b7b`), which is what made W2-2–W2-4 and W2-6 claimable — `definitions.prefab` and its six
+companion definitions exist, `char.roger` carries a named-tier prefab, and the two cross-array rules JSON
+Schema cannot state live in `pack.test.ts`.
 
 **Merged since this file was last reconciled (read from `git log`, not asserted):** `DEPLOY-001` — PR #18
 (`9ffe79d`). Wave 1's last "not built" row is now built: `deploy/docker/Dockerfile`,
@@ -115,20 +120,21 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 Proposed sequence for the character visual pipeline, planned in
 [`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
 `docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
-(08:410).** Each packet is claimed by opening its own PR (08:415), and **one is claimed now**: W2-2
-(`CHAR-003`) is IN REVIEW at the top of this file, taken at the human's direction as Batch B's first row once
-W2-1 merged. Batch B's other three (CHAR-004, CHRP-001, DSGN-001) stay unclaimed — they share no files with
-CHAR-003 and could have started the same day, and choosing among them is the human's call (08:410), as is
-whether W2-0 (ARCH-003, still independent and still blocking nothing) goes in parallel.
+(08:410).** Each packet is claimed by opening its own PR (08:415). Batch B has since run: W2-2 (`CHAR-003`,
+PR #21), W2-4 (`CHRP-001`, PR #22) and W2-5 (`CHRP-002`, PR #23) are merged, and W2-3 (`CHAR-004`) is IN
+REVIEW at the top of this file. What is left unclaimed in Wave 2 is W2-6 (`DSGN-001`, the last Batch B row),
+W2-8 (`CHRP-003`, unblocked by `CHRP-002` — five records now compile to two assets), W2-0 (`ARCH-003`, still
+independent and still blocking nothing), and then Batch D onward. Choosing among them stays the human's call
+(08:410).
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
 | W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
 | W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **MERGED** (PR #20, `b357b7b`) |
-| W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **IN REVIEW** (`task/CHAR-003-roger-named-tier-prefab`, branched from `b357b7b`) |
-| W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **QUEUED** |
-| W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **QUEUED** |
-| W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **QUEUED** |
+| W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **MERGED** (PR #21, `8f94818`) |
+| W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **IN REVIEW** (`task/CHAR-004-generic-tier-shared-base`, branched from `ddae2b5`) |
+| W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **MERGED** (PR #22, `fd3148f`) |
+| W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **MERGED** (PR #23, `ddae2b5`; `char:build`/`char:check` still awaiting XWR-5) |
 | W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **QUEUED** |
 | W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **QUEUED** |
@@ -195,6 +201,7 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | DEPLOY-001 | pass | pass | pass | pass | pass | pass | skip | **pass** (builds, never pushes) | pass |
 | CHAR-002 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CHAR-003 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
+| CHAR-004 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -340,6 +347,25 @@ and 13, integration 24 tests/4 files → 39/6). `assets` keeps its loud skip (AR
 `docker:build` and `e2e` stay skip-gated here because nothing under `deploy/**`, `apps/**` or the loop moved and
 Roger still renders as primitives — the prefab is data no code reads until CHRP-001 lands, and the silhouette
 test that would justify a browser run belongs to DSGN-001.
+
+The CHAR-004 column was measured on `task/CHAR-004-generic-tier-shared-base` with `main` at `ddae2b5` in the
+same worktree — **this branch adds the four generic records; CHAR-003's Roger record is untouched.** Twelve
+files in the shipped pack (10 on `main` plus these two), 316 counted nested records (`main`: 242), 0 errors, 13
+warnings; the warning count is unchanged from the CHAR-003 row, which is what "this packet authored no dangling
+reference" means here, and `kindCounts` reports `char: 5` (`main`: 1). Unit tests: 996 (45 files), the
+load-bearing line being `tools/content-validate/src/pack.test.ts` at 59 — 54 on `main`, and the five-test delta
+is exactly this packet's five new cases; five more shipped-pack cases were widened so the tier is read at all
+(file list, `kindCounts`, the one-player/authority rule, the debug-label count 30 → 34, the prefab-coverage
+loop). Integration 39/6 and both typecheck passes
+unchanged; `pnpm build` emits the same two chunks under the same names. The record count is 242 → 316 and that
+arithmetic is this packet's: `recordsIn` counts nested objects, and each generic prefab contributes 18 of them
+(finding F-5). The
+converter ran for measurement, not for committing: `rbr2-charpipe --pack packages/content/json --out /tmp/charout
+--json` compiles 5 records into **2** assets (40 nodes, 968 triangles, 64,844 bytes), reporting the
+teacher, student and principal each `shared` into `char.generic_hall_monitor`, the lowest generic id; that is
+CHRP-001's one-body rule doing the work, now guarded from the pack side too. `assets` keeps its loud skip
+(ART-001, and committing `.glb`s is CHRP-003's job), `char:build` / `char:check` still await XWR-5, and nothing
+under `apps/**` moved — CHRP-001's landed, but no runtime code reads a `prefab` yet.
 
 
 
