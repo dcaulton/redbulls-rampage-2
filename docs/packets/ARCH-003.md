@@ -144,15 +144,19 @@ Measured on `task/ARCH-003-render-entity-visual-state`, branched from `main` at
 
 ### Landing state
 
-Work is the single commit at the tip of `task/ARCH-003-render-entity-visual-state` (base `b9bd011`), **pushed to
-`origin`**. The PR is **not open yet**: the credential stored on this machine (`credential.helper=store`, a
-fine-grained PAT) can read the repo and push the branch, but `POST /pulls` returns 403 *"Resource not accessible by
-personal access token"* — it has no *Pull requests: write* permission, and `gh` is not installed here. So the PR must
-be opened from the web UI
-(`https://github.com/dcaulton/redbulls-rampage-2/pull/new/task/ARCH-003-render-entity-visual-state`, base `main`) or
-by a token with that scope. Until it exists, this file and `PACKETS.md` name the branch rather than a PR
-number — no invented identifier. Human approval is required before merge (D-811); the packet must not be self-merged.
+Work sits on `task/ARCH-003-render-entity-visual-state` (base `b9bd011`), **pushed to `origin`**, and is open
+against `main` as **PR #27** — <https://github.com/dcaulton/redbulls-rampage-2/pull/27>. The code diff is the two
+`packages/shared/src/` paths listed above; the rest of the branch is this file and `PACKETS.md`.
 
+The first attempt to open it returned 403 *Resource not accessible by personal access token*: the credential stored
+on this machine (`credential.helper=store`, a fine-grained PAT) could read the repo and push branches, but had no
+*Pull requests: write* permission. Granting that scope resolved it, and `gh` is not installed here, so the PR was
+created against the REST API directly.
+
+The GitHub API reports **no check runs** for this branch's head — the repo runs no CI on task branches, so the gate
+rows above are the evidence trail, not a green tick on the PR.
+
+**Do not self-merge.** Human approval is required (D-811); the DoD box above stays open until the PR is approved.
 
 ## Scope budget
 1 h: three tuples, four types, one field, two helpers, one test file. If the tests start wanting to exercise renderer behaviour, stop — that is RNDR-002's job and this packet only pins the shape.

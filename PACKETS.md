@@ -6,8 +6,8 @@ Working index for the Wave 1 packet sequence in
 this file is the mutable execution state that lives outside them.
 
 **Current packet:** `ARCH-003` — **IN REVIEW** as `task/ARCH-003-render-entity-visual-state` (branched from
-trunk at `b9bd011`, RNDR-002's merge; branch pushed to `origin`, **PR not yet opened** — this machine's stored
-GitHub token cannot `POST /pulls`, see *Landing state* in the packet file). `RenderEntity.visualState` — the
+trunk at `b9bd011`, RNDR-002's merge; **PR #27** open, awaiting human approval — this packet must not be
+self-merged). `RenderEntity.visualState` — the
 Wave 2 shared contract CHAR-002,
 CHAR-004 and RNDR-002 each filed as **XWR-1** — lands as one optional, presentation-only field on
 `RenderEntity`, the three closed vocabularies it keys on (`CHARACTER_SLOT_NAMES` 9, `CHARACTER_ATTACHMENT_PIECES`
@@ -138,7 +138,7 @@ stays the human's call (08:410).
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
-| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **IN REVIEW** (`task/ARCH-003-render-entity-visual-state`, branched from `b9bd011`, pushed; PR pending. Sequenced ahead of RNDR-002, landed after it — see above) |
+| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **IN REVIEW** (`task/ARCH-003-render-entity-visual-state`, branched from `b9bd011`; **PR #27** awaiting human approval. Sequenced ahead of RNDR-002, landed after it — see above) |
 | W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **MERGED** (PR #20, `b357b7b`) |
 | W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **MERGED** (PR #21, `8f94818`) |
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **MERGED** (PR #24, `8f428d9`) |
