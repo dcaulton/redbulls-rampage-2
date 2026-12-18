@@ -1,0 +1,9 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // node types for `vite.config.ts` only — the same shape apps/web/tsconfig.json uses.
+    // No src/ module may reach for node: the app runs in a browser (docs/ws2/06:5).
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts", "presets/*.json", "vite.config.ts"]
+}

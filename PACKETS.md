@@ -132,8 +132,9 @@ Proposed sequence for the character visual pipeline, planned in
 PR #26 — the renderer's glb path, with `GLTFLoader` cut into its own lazy chunk) are merged. W2-0 (`ARCH-003`) is
 IN REVIEW at the top of this file: it was sequenced *ahead* of `RNDR-002` and landed after it, which is legal here
 only because the field is optional — `docs/packets/ARCH-003.md` F-2 records what that ordering left for the
-Renderer workstream to tidy up. What is left unclaimed in Wave 2 is W2-6 (`DSGN-001`, the last Batch B row), W2-7
-(`DSGN-002`, needs the XWR-3 loader signature), and W2-10 (`CHRP-004`, post-v0.1 by design). Choosing among them
+Renderer workstream to tidy up. W2-6 (`DSGN-001`, the designer app and the last Batch B row) is claimed and
+**IN REVIEW** — its row is at the bottom of the table below. What is left unclaimed in Wave 2 is W2-7
+(`DSGN-002`, needs the XWR-3 loader signature) and W2-10 (`CHRP-004`, post-v0.1 by design). Choosing between them
 stays the human's call (08:410).
 
 | # | Packet | Title | Workstream | Depends on | Status |
@@ -144,7 +145,7 @@ stays the human's call (08:410).
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **MERGED** (PR #24, `8f428d9`) |
 | W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **MERGED** (PR #22, `fd3148f`) |
 | W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **MERGED** (PR #23, `ddae2b5`; `char:build`/`char:check` still awaiting XWR-5) |
-| W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **QUEUED** |
+| W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **IN REVIEW** (`task/DSGN-001-character-designer-v1a`, branched from `60475d3`; the PR still has to be opened from a box with `gh` — write-up, three findings and gate row in `docs/packets/DSGN-001.md`) |
 | W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **QUEUED** |
 | W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **MERGED** (PR #25, `862dd07`; 2 assets committed, `assets:validate` now checked rather than a loud skip) |
 | W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **MERGED** (PR #26, `b9bd011`; delivery note in `docs/packets/RNDR-002.md`, gate row below) |
@@ -214,6 +215,7 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | CHRP-003 | pass | pass | pass | pass | pass | **pass** | **pass** (checked — 1 manifest, 2 entries) | skip | skip |
 | RNDR-002 | pass | pass | **pass** (46 files / 1050 tests) | pass | pass (78 modules; `gltf-loader` 47.05 kB split out, app 831.84 kB) | **pass** | **pass** (1 manifest, 2 entries) | skip | **pass** (7/7) |
 | ARCH-003 | pass | pass | **pass** (47 files / 1067 tests) | pass (6 files / 39 tests) | pass (chunks byte-identical to RNDR-002's row) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries) | skip | **pass** (7/7) |
+| DSGN-001 | pass | pass (16 projects + `tsconfig.tests.json`) | **pass** (50 files / 1093 tests; the designer 3 files / 26 tests) | pass (6 files / 39 tests) | pass (`apps/web` byte-identical to ARCH-003's row; the designer's own build is 156 modules / 181.52 kB) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries) | skip (no docker daemon on this box) | **pass** (7/7) |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -414,6 +416,22 @@ start consuming deserves proof that boot
 survives it. `git status --short` at the end is two paths, both `packages/shared/src/`; `packages/render-three/**`,
 `apps/**`, `packages/content/**`, `tools/**` and `assets/**` are untouched, so RNDR-002's duplicate slot lists stay
 duplicate here (that collapse is now a Renderer/Characters follow-up, `docs/packets/ARCH-003.md` F-2/F-3).
+
+The DSGN-001 row was measured on `task/DSGN-001-character-designer-v1a` from `60475d3`: 1093 unit tests (50 files — the
+26 new ones are `apps/character-designer/src/{state,io,silhouette}.test.ts`), 39 integration (6 files, untouched),
+`eslint .` clean, all 16 typecheck projects plus `tsconfig.tests.json` clean, and `pnpm build` emitting
+`rapier-tMBXwmGl.js` 4,336.73 kB, `index-BYwpi_4x.js` 831.84 kB, `gltf-loader-BDh1kgPu.js` 47.05 kB and
+`index-DsvRwXOX.css` 1.21 kB — byte-for-byte the ARCH-003 and RNDR-002 rows again, which is the point: root `pnpm build`
+is `--filter @rbr2/web`, so a new workspace package that `apps/web` does not import must not move a byte of it, and it
+did not. `content` (12 files, 316 records, 0 errors, the same ledgered 13 warnings) and `assets` (1 manifest, 2 entries)
+are untouched because the pack and `assets/**` are no-touch for this packet — the designer reads
+`packages/content/json/characters/` through three GET-only dev-server routes and writes only through a download.
+**`e2e` was run rather than skipped** (7/7) even though `apps/web/**` is untouched, because this packet changes what
+`pnpm install --frozen-lockfile` resolves; that install is CI's first step and the container's, and it passes.
+`docker:build` stays a genuine skip: no docker daemon on this box, and no `deploy/**`, `Dockerfile` or `.dockerignore`
+change. `git status --short` at the end is two paths — `apps/character-designer/` and the 13-line
+`apps/character-designer` importer block in `pnpm-lock.yaml`. Nothing under `packages/**`, `tools/**`, `e2e/**`,
+`docs/context/**` or `deploy/**` moved; `pnpm-workspace.yaml` needed no entry, since it already globs `apps/*`.
 
 
 

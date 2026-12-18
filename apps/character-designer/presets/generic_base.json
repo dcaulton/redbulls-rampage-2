@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "tier": "generic",
+  "rig": "biped_v1",
+  "proportions": {
+    "heightMetres": 1.68,
+    "shoulderWidthMetres": 0.42,
+    "hipWidthMetres": 0.32,
+    "torsoHeightMetres": 0.5,
+    "torsoDepthMetres": 0.24,
+    "headRadiusMetres": 0.16,
+    "armUpperMetres": 0.3,
+    "armLowerMetres": 0.28,
+    "armRadiusMetres": 0.065,
+    "legUpperMetres": 0.44,
+    "legLowerMetres": 0.42,
+    "legRadiusMetres": 0.045,
+    "footLengthMetres": 0.26,
+    "bellyMetres": 0
+  },
+  "slots": [
+    { "name": "skin", "color": "#9A9A9A" },
+    { "name": "hair", "color": "#4F4F4F" },
+    { "name": "jersey", "color": "#7C7C7C" },
+    { "name": "cap", "color": "#3C3C3C" },
+    { "name": "shoe", "color": "#2B2B2B" },
+    { "name": "backpack", "color": "#5E5E5E" }
+  ],
+  "attachments": [
+    { "piece": "hair", "part": "head", "socket": "top", "slot": "hair", "visible": false },
+    { "piece": "cap", "part": "head", "socket": "top", "slot": "cap", "visible": false },
+    { "piece": "backpack", "part": "torso", "socket": "back", "slot": "backpack", "visible": false }
+  ],
+  "variation": {
+    "heightScaleRange": [0.85, 1.05],
+    "girthRange": [0, 0.1],
+    "varySlots": ["hair", "jersey", "shoe"],
+    "attachSets": [["hair"], ["cap"], ["cap", "backpack"]],
+    "maxVariants": 12
+  }
+}

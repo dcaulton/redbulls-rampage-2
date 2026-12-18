@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "tier": "named",
+  "rig": "biped_v1",
+  "proportions": {
+    "heightMetres": 1.7,
+    "shoulderWidthMetres": 0.44,
+    "hipWidthMetres": 0.34,
+    "torsoHeightMetres": 0.56,
+    "torsoDepthMetres": 0.26,
+    "headRadiusMetres": 0.21,
+    "armUpperMetres": 0.34,
+    "armLowerMetres": 0.3,
+    "armRadiusMetres": 0.07,
+    "legUpperMetres": 0.42,
+    "legLowerMetres": 0.3,
+    "legRadiusMetres": 0.07,
+    "footLengthMetres": 0.24,
+    "bellyMetres": 0
+  },
+  "slots": [
+    { "name": "skin", "color": "#9C6B45" },
+    { "name": "hair", "color": "#4F4F4F" },
+    { "name": "jersey", "color": "#E64100" },
+    { "name": "cap", "color": "#151515" },
+    { "name": "shoe", "color": "#202020" },
+    { "name": "backpack", "color": "#2C4A7A" },
+    { "name": "apron", "color": "#F2F0EA" }
+  ],
+  "morphs": { "squash": 0, "stretch": 0, "blink": 0, "mouth_open": 0 },
+  "attachments": [
+    { "piece": "hair", "part": "head", "socket": "top", "slot": "hair", "visible": true },
+    { "piece": "cap", "part": "head", "socket": "top", "slot": "cap", "visible": true },
+    { "piece": "backpack", "part": "torso", "socket": "back", "slot": "backpack", "visible": true },
+    { "piece": "apron", "part": "torso", "socket": "front", "slot": "apron", "visible": false }
+  ],
+  "outfits": [
+    { "name": "default_school", "wornWhen": "default", "pieces": ["hair", "cap", "backpack"] },
+    { "name": "kitchen_apron", "wornWhen": "kitchen", "pieces": ["hair", "cap", "backpack", "apron"] }
+  ]
+}

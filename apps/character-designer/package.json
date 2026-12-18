@@ -1,0 +1,20 @@
+{
+  "name": "@rbr2/character-designer",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Dev-only character designer v1a (DSGN-001): edit a char record's `prefab`, read its black silhouette, save JSON. Never imported by apps/web, never in the deploy image, and no Three.js here (07:25).",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@rbr2/shared": "workspace:*",
+    "ajv": "^8.17.1"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}
