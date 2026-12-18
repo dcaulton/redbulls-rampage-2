@@ -31,7 +31,7 @@ pipeline starts lying. So:
 | Unit | `pnpm test` | `vitest.config.ts` | runs |
 | Integration | `pnpm test:integration` | `vitest.integration.config.ts` | runs |
 | Content validation | `pnpm content:validate` | `packages/content/json/**` | runs (since CONTENT-001) |
-| Asset manifest | `pnpm assets:validate` | `assets/manifest.json` | skip → ART-001 |
+| Asset manifest | `pnpm assets:validate` | `assets/characters/manifest.json` | runs (since CHRP-003; used to skip → ART-001) |
 | Build | `pnpm build` | `apps/web` | runs |
 | Container | `pnpm docker:build` | `deploy/docker/Dockerfile` + a container runtime | runs (since DEPLOY-001) |
 | Browser smoke | `pnpm test:e2e` | built `apps/web/dist` + Chrome/SwiftShader | runs (since SMOKE-001) |
@@ -73,9 +73,20 @@ this; it belongs on the backlog behind the slice.
 
 ### assets
 
-`assets/` does not exist — no art pipeline, no manifests. The validator CLI is
-real and unit-tested; it just has nothing to read yet. Owner: ART-001 (unowned
-art packet) plus CONTENT-001 for content-side id rules.
+Superseded by CHRP-003. `assets/` now exists — `assets/characters/manifest.json` plus `roger` and
+`generic_hall_monitor`, each a `_body_base.glb` and a `_binder.json`, 64,844 bytes and 968 triangles in
+total — and `pnpm assets:validate` runs the real validator against them (1 manifest, 2 entries, 0 errors).
+The root script calls `@rbr2/asset-manifest` directly, so the gate has not passed through this file since
+the assets landed; the `.glb` files themselves are produced by `tools/charpipe` and compared by its
+`--check` mode, which has no root script yet (XWR-5).
+
+What is still open here: `SKIP_REASONS.assets` in `skip-gate.mjs` is stale — it still claims
+"assets/ does not exist", and nothing invokes that key any more. Deleting the entry is a follow-up commit;
+leaving a skip reason that describes a state the repo no longer has is the kind of claim this file is
+supposed to keep honest. All five content character records do resolve to a committed body — `charpipe`
+dedupes identical prefabs, so `generic_principal`, `generic_student` and `generic_teacher` build *into*
+`char.generic_hall_monitor` — which means four of the five characters currently look identical. Distinct
+generics, VFX and audio media are still unowned (ART-001 plus CONTENT-001 for content-side id rules).
 
 ### docker:build
 

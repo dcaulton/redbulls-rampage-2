@@ -1,0 +1,52 @@
+# `e2e/` — the browser gate
+
+One spec, seven tests, one real Chromium-class browser pointed at the **built** game.
+[smoke.spec.ts](smoke.spec.ts) is SMOKE-001's gate for 08:446 ("Playwright smoke passes on WebGL2 fallback")
+and is currently the only test anywhere in the repo that runs the actual shipped artifact.
+
+```bash
+pnpm build && pnpm test:e2e     # → 7 passed (~4s)
+pnpm exec playwright test --grep "cutscene"   # one test
+pnpm exec playwright show-report artifacts/playwright-report
+```
+
+`pnpm test:e2e` starts its own server (`playwright.config.ts` `webServer`: `vite preview` over
+`apps/web/dist`, `--host 127.0.0.1 --strictPort`, port 4173 or `RBR2_E2E_PORT`), so **`pnpm build` must have
+run first** — `reuseExistingServer` is on locally, which means a stale `dist` can be what the gate tested.
+When in doubt, build again.
+
+## The seven assertions
+
+| Test | What it proves |
+| --- | --- |
+| boots to a WebGL2 frame backed by a real Rapier world | `?renderer=webgl2` honoured, first frame painted, physics alive, no console errors |
+| the fixed loop drives simulation ticks and render frames separately | tick rate ≠ frame rate (07:84-85) |
+| Roger is simulated by real Rapier: gravity integrates on the fixed step | the player capsule actually falls, in metres, on the fixed step |
+| the HUD is real DOM and mirrors simulation state off the bus | `packages/ui` mounted in the real page and reacting to bus events |
+| the debug overlay carries backend and quality identity when asked for | `?debug=0` overlay contents |
+| the debug overlay can be switched off, and is on without being asked | overlay default-on and the flag that disables it |
+| a cutscene freezes the simulation, and a real click on the HUD skip button resumes it | ticks stop during a cutscene and a real click reaches the HUD handler |
+
+## Two things that make this gate fragile — read before "fixing" a red run
+
+1. **The browser is the host's Chrome** (`channel: "chrome"`), not a Playwright download, because this
+   workspace never fetched Playwright's browsers and not every machine can reach the download host. Set
+   `RBR2_E2E_CHANNEL=` (empty) to use Playwright's own Chromium, which then requires
+   `pnpm exec playwright install chromium`.
+2. **WebGL2 comes from software rendering** — `--use-gl=angle --use-angle=swiftshader
+   --enable-unsafe-swiftshader --ignore-gpu-blocklist`. `?renderer=webgl2` is an *authoritative* request in
+   [dev-flags.ts](../apps/web/src/dev-flags.ts): boot refuses to substitute another backend and shows the
+   07:399 error screen instead. That is deliberate — a gate that quietly tested WebGPU would be measuring
+   nothing — but it means a Chrome update can turn this red with nothing in the repo having changed.
+   `--enable-unsafe-swiftshader` became mandatory in Chrome M137 for exactly this reason.
+
+One worker, no retries, video off (traces instead, `trace: "retain-on-failure"`): the tick and freeze
+assertions are timing assertions, and two browsers on one CPU make them lie. Full reasoning is in
+[playwright.config.ts](../playwright.config.ts) and [tools/ci/README.md](../tools/ci/README.md).
+
+## What this gate does **not** cover
+
+Roger cannot be walked, and no prank can be pulled, because boot's loop registers only physics and heat —
+there is no input adapter and no prank executor to drive. That is recorded as a **coverage gap** in
+[docs/packets/SMOKE-001.md](../docs/packets/SMOKE-001.md), not as a skipped test, and it closes when Wave 3
+wires input and pranks into the loop.
