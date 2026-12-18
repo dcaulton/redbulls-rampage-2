@@ -1,0 +1,12 @@
+{
+  "assets": [
+    {
+      "id": "char.generic_hall_monitor",
+      "path": "generic_hall_monitor/generic_hall_monitor_body_base.glb"
+    },
+    {
+      "id": "char.roger",
+      "path": "roger/roger_body_base.glb"
+    }
+  ]
+}

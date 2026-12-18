@@ -1,15 +1,17 @@
 /**
- * Asset/naming manifest gate tests (ARCH-001 scaffold).
+ * Asset/naming manifest gate tests (ARCH-001 scaffold, CHRP-003).
  *
- * `assets/` is owned by ART-001 and does not exist yet, so the behaviour that
- * matters most here is the skip path: the gate must announce that it checked
- * nothing rather than reporting a clean pass. The rest pins the interim schema
- * (namespaced snake_case ids, globally unique id and path, path must exist next
- * to its manifest) that content references until ART-001 lands the real schema.
+ * The behaviour that matters most here is the skip path: where an asset root has not landed,
+ * the gate must announce that it checked nothing rather than reporting a clean pass. Where it
+ * has landed — `assets/characters/` since CHRP-003 — the last block runs the gate over the
+ * tree that ships, so a committed binary cannot be undiscoverable and pass CI. The rest pins
+ * the interim schema (namespaced snake_case ids, globally unique id and path, path must exist
+ * next to its manifest) that content references until ART-001 lands the real schema.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { errorsOf, formatReport, validateManifestRoot } from "./manifest.ts";
 
@@ -163,6 +165,38 @@ describe("validateManifestRoot — cross-manifest uniqueness", () => {
   });
 });
 
+describe("validateManifestRoot — the char. namespace (CHRP-003)", () => {
+  /** One entry and the file beside it, so the only variable is the id's spelling. */
+  const errorsForCharId = (id: string): string[] =>
+    errorsIn(fixtureRoot({ "manifest.json": manifest([{ id, path: `${id}.glb` }]), [`${id}.glb`]: "glb" }));
+
+  const prefixComplaint = (id: string): string =>
+    `id "${id}" must be prefixed vfx./cue./bark./prop./item./char. and use snake_case`;
+
+  it("accepts char.roger", () => {
+    expect(errorsForCharId("char.roger")).toEqual([]);
+  });
+
+  it("accepts a multi-word character id", () => {
+    expect(errorsForCharId("char.generic_hall_monitor")).toEqual([]);
+  });
+
+  it("rejects char.Roger — the body stays snake_case", () => {
+    expect(errorsForCharId("char.Roger")).toEqual([prefixComplaint("char.Roger")]);
+  });
+
+  it("rejects character.roger — the namespace is the id prefix, not the file's contents", () => {
+    expect(errorsForCharId("character.roger")).toEqual([prefixComplaint("character.roger")]);
+  });
+
+  it("still demands the .glb on disk for a well-formed char id", () => {
+    const root = fixtureRoot({
+      "manifest.json": manifest([{ id: "char.roger", path: "roger/roger_body_base.glb" }]),
+    });
+    expect(errorsIn(root)).toContain('path "roger/roger_body_base.glb" does not exist next to manifest.json');
+  });
+});
+
 describe("formatReport", () => {
   it("summarises counts and lists issues with their id", () => {
     const root = fixtureRoot({ "manifest.json": manifest([{ id: "nope.bad", path: "gone.webp" }]) });
@@ -177,5 +211,88 @@ describe("formatReport", () => {
       "rubber_chick.webp": "placeholder",
     });
     expect(formatReport(validateManifestRoot(root))).toContain("(final manifest schema is owned by ART-001");
+  });
+});
+
+/* The shipped asset tree: assets/characters under the real gate.                */
+
+/**
+ * Repo-rooted, because a fixture cannot prove that what will be committed is discoverable.
+ * `char:check` proves the bytes match a rebuild; only this gate proves the bytes have an id.
+ */
+const CHAR_ASSET_ROOT = fileURLToPath(new URL("../../../assets/characters", import.meta.url));
+
+interface ShippedEntry {
+  readonly id: string;
+  readonly path: string;
+}
+
+/** The manifest as it is on disk, not as the gate reparses it — these tests check the file. */
+function shippedEntries(): ShippedEntry[] {
+  const body = JSON.parse(readFileSync(join(CHAR_ASSET_ROOT, "manifest.json"), "utf8")) as { assets: ShippedEntry[] };
+  return body.assets;
+}
+
+/** Every committed body in the tree, repo-relative, whatever directory it was built into. */
+function committedBodies(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...committedBodies(full));
+    else if (entry.name.endsWith("_body_base.glb")) out.push(relative(CHAR_ASSET_ROOT, full).split("\\").join("/"));
+  }
+  return out.sort();
+}
+
+/**
+ * The sidecar name is derived, not imported: eslint.config.js keeps every tools/<name>/src
+ * on @rbr2/shared alone, and tools/charpipe/src/cli.ts:67-68 owns the two suffixes.
+ */
+const binderPathOf = (glbPath: string): string => glbPath.replace(/_body_base\.glb$/, "_binder.json");
+
+describe("the shipped character manifest — assets/characters/manifest.json", () => {
+  const report = validateManifestRoot(CHAR_ASSET_ROOT);
+
+  it("is checked rather than skipped, with 2 entries and 0 issues", () => {
+    // The count is the CHRP-003 acceptance number. A third body is supposed to land here as a
+    // failing test that gets updated on purpose, not as a silent third entry.
+    expect(report.skipped, report.skipReason ?? "not skipped").toBe(false);
+    expect(report.manifests).toEqual(["manifest.json"]);
+    expect(report.entryCount).toBe(2);
+    expect(errorsOf(report)).toEqual([]);
+  });
+
+  it("lists exactly the bodies that are committed", () => {
+    expect(shippedEntries().map((entry) => entry.path).sort()).toEqual(committedBodies(CHAR_ASSET_ROOT));
+  });
+
+  it("does not list a binder as an asset", () => {
+    // The sidecar has no id of its own: a consumer reaches it through its glb. Listing it would
+    // hand the same geometry two names, and `charId → assetId` is the identity Q4 fixed.
+    expect(shippedEntries().filter((entry) => entry.path.endsWith("_binder.json"))).toEqual([]);
+  });
+
+  it("points every entry at a sidecar that claims the same asset id", () => {
+    for (const entry of shippedEntries()) {
+      const sidecar = join(CHAR_ASSET_ROOT, binderPathOf(entry.path));
+      expect(existsSync(sidecar), `no sidecar beside ${entry.path}`).toBe(true);
+      const binder = JSON.parse(readFileSync(sidecar, "utf8")) as { assetId: string; sourceRecords: string[] };
+      expect(binder.assetId, `${entry.path} describes ${binder.assetId}`).toBe(entry.id);
+      expect(binder.sourceRecords).toContain(entry.id);
+    }
+  });
+
+  it("keeps the generic crowd to one entry whose sidecar carries the sharing", () => {
+    const generic = shippedEntries().filter((entry) => entry.id.startsWith("char.generic"));
+    expect(generic).toHaveLength(1);
+    const binder = JSON.parse(readFileSync(join(CHAR_ASSET_ROOT, binderPathOf(generic[0]!.path)), "utf8")) as {
+      tier: string;
+      sourceRecords: string[];
+    };
+    // 06:193's shared skeletons (CHAR-004's generic tier; note tools/charpipe cites this rule as
+    // 06:81, which CHAR-004's findings record as a mis-citation): the manifest says "one asset",
+    // the sidecar says "four records".
+    expect(binder.tier).toBe("generic");
+    expect(binder.sourceRecords.length).toBeGreaterThan(1);
   });
 });

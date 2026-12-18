@@ -120,24 +120,24 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 Proposed sequence for the character visual pipeline, planned in
 [`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
 `docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
-(08:410).** Each packet is claimed by opening its own PR (08:415). Batch B has since run: W2-2 (`CHAR-003`,
-PR #21), W2-4 (`CHRP-001`, PR #22) and W2-5 (`CHRP-002`, PR #23) are merged, and W2-3 (`CHAR-004`) is IN
-REVIEW at the top of this file. What is left unclaimed in Wave 2 is W2-6 (`DSGN-001`, the last Batch B row),
-W2-8 (`CHRP-003`, unblocked by `CHRP-002` — five records now compile to two assets), W2-0 (`ARCH-003`, still
-independent and still blocking nothing), and then Batch D onward. Choosing among them stays the human's call
-(08:410).
+(08:410).** Each packet is claimed by opening its own PR (08:415). Batch B has run: W2-2 (`CHAR-003`, PR #21),
+W2-4 (`CHRP-001`, PR #22), W2-5 (`CHRP-002`, PR #23) and W2-3 (`CHAR-004`, PR #24, `8f428d9`) are merged. What
+is left unclaimed in Wave 2 is W2-6 (`DSGN-001`, the last Batch B row) and W2-0 (`ARCH-003`, still independent
+and still blocking nothing). W2-8 (`CHRP-003`) is IN REVIEW at the top of this file — five records now compile
+to two committed assets, and `assets:validate` is checked rather than skipping — which unblocks W2-9
+(`RNDR-002`) and, behind it, Batch D onward. Choosing among them stays the human's call (08:410).
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
 | W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **QUEUED** (independent) |
 | W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **MERGED** (PR #20, `b357b7b`) |
 | W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **MERGED** (PR #21, `8f94818`) |
-| W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **IN REVIEW** (`task/CHAR-004-generic-tier-shared-base`, branched from `ddae2b5`) |
+| W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **MERGED** (PR #24, `8f428d9`) |
 | W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **MERGED** (PR #22, `fd3148f`) |
 | W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **MERGED** (PR #23, `ddae2b5`; `char:build`/`char:check` still awaiting XWR-5) |
 | W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **QUEUED** |
 | W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **QUEUED** |
-| W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **QUEUED** |
+| W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **IN REVIEW** (`task/CHRP-003-committed-assets-manifest`, branched from `8f428d9`; 2 assets committed, `assets:validate` now checked) |
 | W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **QUEUED** |
 | W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **QUEUED** (post-v0.1) |
 
@@ -202,6 +202,7 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | CHAR-002 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CHAR-003 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
 | CHAR-004 | pass | pass | pass | pass | pass | **pass** | skip | skip | skip |
+| CHRP-003 | pass | pass | pass | pass | pass | **pass** | **pass** (checked — 1 manifest, 2 entries) | skip | skip |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -366,6 +367,21 @@ teacher, student and principal each `shared` into `char.generic_hall_monitor`, t
 CHRP-001's one-body rule doing the work, now guarded from the pack side too. `assets` keeps its loud skip
 (ART-001, and committing `.glb`s is CHRP-003's job), `char:build` / `char:check` still await XWR-5, and nothing
 under `apps/**` moved — CHRP-001's landed, but no runtime code reads a `prefab` yet.
+
+CHRP-003's row is the first with a **checked** `assets` column, and it supersedes that last sentence.
+`pnpm assets:validate` is not wrapped by `tools/ci/skip-gate.mjs` at all — the loud skip is the
+`@rbr2/asset-manifest` CLI's own line — so committing `assets/characters/` (2 `.glb`, 2 binders,
+`manifest.json`; 64,844 bytes) turned it from `SKIPPED (not a pass): assets/ does not exist yet … (owner:
+ART-001)` into `1 manifest(s), 2 entry(s), 0 error(s), 0 warning(s)` with no edit to CI or to the skip ledger.
+Unit tests 996 → 1006, all ten new ones in `tools/asset-manifest/src/manifest.test.ts` (5 for the `char.`
+namespace, 5 over the shipped tree). Integration 39/6, content 12/316/0/13 and the two build chunks are
+unchanged; nothing bundles the binaries. Two things stay open behind it: the now-false `assets` record at
+`tools/ci/skip-gate.mjs:41-45` and the CI step title that still promises a skip (**XWR-2**, the human's), and
+the root `char:build` / `char:check` scripts (**XWR-5**), which is why the converter was measured through
+`node --experimental-strip-types tools/charpipe/src/cli.ts` directly. The committed tree follows charpipe's
+naming rather than the packet's — `assets/characters/<assetId minus char.>/<…>_body_base.glb` plus
+`<…>_binder.json`, one directory per asset — because a shared base cannot be named after four records at once;
+see `docs/packets/CHRP-003.md` F-1/F-2/F-5, filed as CCR-3 and CCR-4.
 
 
 

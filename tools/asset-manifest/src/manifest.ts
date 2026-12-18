@@ -3,12 +3,13 @@
  *
  * 07_TECH_ARCHITECTURE.md gives this tool its job ("asset-manifest/ — CLI to check
  * asset/naming manifests") and 06 requires every VFX/SFX/bark hook to carry an ID
- * that resolves to a manifest entry. `assets/` does not exist yet (ART-001 owns it),
- * so the gate exists, runs, and skips with a reason rather than silently passing.
+ * that resolves to a manifest entry. `assets/characters/` landed with CHRP-003, so the
+ * gate checks a real tree now; where a root is still absent (ART-001's vfx/cue/bark half)
+ * it skips with a reason rather than silently passing.
  *
  * Interim contract — ART-001 + CONTENT-001 own the final manifest schema:
- *   assets/**\/manifest.json  { "assets": [ { "id": "vfx.slime_trail",
- *                                            "path": "vfx/slime_trail.webp" } ] }
+ *   assets/**\/manifest.json  { "assets": [ { "id": "char.roger",
+ *                                            "path": "roger/roger_body_base.glb" } ] }
  * `@rbr2/shared` is deliberately not imported here: this package declares no runtime
  * dependencies, and ID prefix rules stay in one place.
  */
@@ -35,7 +36,15 @@ export interface ManifestReport {
 export const errorsOf = (report: ManifestReport): ManifestIssue[] =>
   report.issues.filter((issue) => issue.severity === "error");
 
-const ID_PATTERN = /^(vfx|cue|bark|prop|item)\.[a-z0-9]+(_[a-z0-9]+)*$/;
+/**
+ * The namespaces a manifest entry may claim. `char.` was added by CHRP-003: the committed
+ * `.glb` files are assets like any other. One entry can stand for several `char.*` records,
+ * because CHAR-004's generic tier shares a single body (06:193's shared skeletons) —
+ * `tools/charpipe/src/validate.ts:192-204`
+ * names that asset after the lowest content id sharing it, and the sidecar's `sourceRecords`,
+ * not the manifest, is what lists the records.
+ */
+const ID_PATTERN = /^(vfx|cue|bark|prop|item|char)\.[a-z0-9]+(_[a-z0-9]+)*$/;
 
 function findManifests(root: string): string[] {
   const out: string[] = [];
@@ -112,7 +121,7 @@ export function validateManifestRoot(root: string): ManifestReport {
           file,
           entryId: entry.id,
           severity: "error",
-          message: `id "${entry.id}" must be prefixed vfx./cue./bark./prop./item. and use snake_case`,
+          message: `id "${entry.id}" must be prefixed vfx./cue./bark./prop./item./char. and use snake_case`,
         });
       }
       for (const [map, key, what] of [
