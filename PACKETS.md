@@ -5,20 +5,23 @@ Working index for the Wave 1 packet sequence in
 (lines 391-410). Context docs are read-only for agents (08 line 417), so
 this file is the mutable execution state that lives outside them.
 
-**Current packet:** `ARCH-003` — **IN REVIEW** as `task/ARCH-003-render-entity-visual-state` (branched from
-trunk at `b9bd011`, RNDR-002's merge; **PR #27** open, awaiting human approval — this packet must not be
-self-merged). `RenderEntity.visualState` — the
-Wave 2 shared contract CHAR-002,
-CHAR-004 and RNDR-002 each filed as **XWR-1** — lands as one optional, presentation-only field on
-`RenderEntity`, the three closed vocabularies it keys on (`CHARACTER_SLOT_NAMES` 9, `CHARACTER_ATTACHMENT_PIECES`
-4, `CHARACTER_MORPH_TARGETS` 4), two helpers, and a new `renderer.test.ts` (17 cases). Nothing consumes it yet
-and no renderer behaviour moved, so the acceptance proof here is a **byte-identical build**: the same four chunk
-hashes as RNDR-002's row, which is what "shared stayed types-only" looks like. Two findings bear on sequencing —
-its own acceptance numbers had gone stale in the queue (F-1), and it landed *after* the consumer it was sequenced
-ahead of (F-2) — and F-3 records that the slot/morph vocabularies now exist in three places with nothing in CI
-comparing them. `packages/shared/**` was opened on the human's approval: this packet *is* the D-811 grant, and its
-PR is the one in Wave 2 that must not be self-merged. Numbers in **Gate state on main** below; the write-up is in
-[`docs/packets/ARCH-003.md`](docs/packets/ARCH-003.md).
+**Current packet:** `CHRP-004` — **IN REVIEW** as `task/CHRP-004-mobile-readiness-constants` (branched from trunk at
+`066fea7`, DSGN-002's merge; the PR still has to be opened from a box with `gh` — write-up, five deviations, five
+findings and the Wave 2 close-out in [`docs/packets/CHRP-004.md`](docs/packets/CHRP-004.md)).
+`CHARACTER_TIER_BUDGET` is one row per quality tier (`high | medium | low`, the key `QUALITY_DPR_CAP` already owns)
+with the six fields the packet names: the two desktop rows cite 06:394's 24 / 16, and the mobile row is a **Q7
+proposal** that carries `proposal: true` so nobody mistakes it for canon. This is Wave 2's last unclaimed row, so
+with it **Wave 2 is complete at v0.1 scope**. Two things the row is *not*: mobile support (09:14 / D-908 — nothing
+here runs, and two guard tests exist to keep it that way), and a renderer policy — the caps are data for the
+workstream that spawns NPCs, because 07:190 does not let the renderer decide cast size. It borrows one Renderer path
+(08:82) and this PR is where that sign-off is asked for; `packages/render-three/src/index.ts` was deliberately left
+alone, which is what makes "not in the web bundle" structural rather than a tree-shaking hope.
+
+**Reconciled by CHRP-004 from `git log` (not asserted):** `ARCH-003` — PR #27 (`60475d3`, trunk); `DSGN-001` —
+PR #28 (`1b0a0b0`); `DSGN-002` — PR #29 (`066fea7`, trunk). The paragraph this replaces had all three still IN
+REVIEW two and three merges after they landed, and ARCH-003's "must not be self-merged" condition is discharged:
+a human merged it. Its findings F-1–F-3 stand as written — including F-3, the slot/morph vocabularies that now
+exist in three places with nothing in CI comparing them.
 
 **Reconciled by ARCH-003 from `git log` (not asserted):** `CHAR-004` — PR #24
 (`8f428d9`); `CHRP-003` — PR #25 (`862dd07`); `RNDR-002` — PR #26 (`b9bd011`, trunk). The paragraph this replaces
@@ -126,31 +129,32 @@ their PRs merged. Order and dependencies are untouched — that part stays the h
 Proposed sequence for the character visual pipeline, planned in
 [`docs/ws2/`](docs/ws2/README.md) and filed as packet skeletons in
 `docs/packets/`. **Added at the human's request as planning input; sequencing after that stays the human's
-(08:410).** Each packet is claimed by opening its own PR (08:415). Batches B, C, D and E have run: W2-2
-(`CHAR-003`, PR #21), W2-4 (`CHRP-001`, PR #22), W2-5 (`CHRP-002`, PR #23), W2-3 (`CHAR-004`, PR #24), W2-8
-(`CHRP-003`, PR #25 — committed `.glb`s, `assets:validate` checked rather than skipping) and W2-9 (`RNDR-002`,
-PR #26 — the renderer's glb path, with `GLTFLoader` cut into its own lazy chunk) are merged. W2-0 (`ARCH-003`) is
-IN REVIEW at the top of this file: it was sequenced *ahead* of `RNDR-002` and landed after it, which is legal here
-only because the field is optional — `docs/packets/ARCH-003.md` F-2 records what that ordering left for the
-Renderer workstream to tidy up. W2-6 (`DSGN-001`, the designer app and the last Batch B row) is claimed and
-**IN REVIEW** — its row is at the bottom of the table below. W2-7 (`DSGN-002`, the live preview over the
-XWR-3 loader) is claimed too and **IN REVIEW**, stacked on DSGN-001's branch rather than on `main` because
-the app it extends is not merged yet. What is left unclaimed in Wave 2 is W2-10 (`CHRP-004`, post-v0.1 by
-design); choosing what comes next stays the human's call (08:410).
+(08:410).** Each packet is claimed by opening its own PR (08:415). **Every row below has now run: Wave 2 is complete
+at v0.1 scope.** Batches A–F all landed — W2-1 (`CHAR-002`, PR #20), W2-2 (`CHAR-003`, PR #21), W2-4
+(`CHRP-001`, PR #22), W2-5 (`CHRP-002`, PR #23), W2-3 (`CHAR-004`, PR #24), W2-8 (`CHRP-003`, PR #25 — committed
+`.glb`s, `assets:validate` checked rather than skipping), W2-9 (`RNDR-002`, PR #26 — the renderer's glb path),
+W2-0 (`ARCH-003`, PR #27), W2-6 (`DSGN-001`, PR #28), W2-7 (`DSGN-002`, PR #29) and W2-10 (`CHRP-004`, the row now
+IN REVIEW at the bottom of this table). ARCH-003 was sequenced *ahead* of `RNDR-002` and landed after it, which is
+legal here only because the field is optional (`docs/packets/ARCH-003.md` F-2 records what that ordering left for
+the Renderer workstream); `DSGN-002` was stacked on `DSGN-001`'s branch while the app it extends was unmerged, and
+both are trunk now. What Wave 2 leaves behind is post-v0.1 behaviour, not v0.1 code: the mobile deck
+(`docs/ws2/mobile.md` M1–M8, all proposals), re-keying `CHARACTER_INSTANCE_CEILING` onto the new tier table
+(`docs/packets/CHRP-004.md` F-2), the permanent designer browser test both designer packets declined (root
+`playwright.config.ts` is outside either of their scopes), and XWR-4's unowned `packages/input`.
 
 | # | Packet | Title | Workstream | Depends on | Status |
 | --- | --- | --- | --- | --- | --- |
-| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **IN REVIEW** (`task/ARCH-003-render-entity-visual-state`, branched from `b9bd011`; **PR #27** awaiting human approval. Sequenced ahead of RNDR-002, landed after it — see above) |
+| W2-0 | ARCH-003 | `RenderEntity.visualState`: the shared channel for character look (closes XWR-1) | **Architecture / App Boot** | — | **MERGED** (PR #27, `60475d3`. Sequenced ahead of RNDR-002, landed after it — see above; its do-not-self-merge condition is discharged) |
 | W2-1 | CHAR-002 | `prefab` parameter schema v1 (`definitions.prefab`) + optional `prefab` on the char record | Characters / Models | — | **MERGED** (PR #20, `b357b7b`) |
 | W2-2 | CHAR-003 | Roger named-tier prefab, every number cited to a 06 line | Characters / Models | CHAR-002 | **MERGED** (PR #21, `8f94818`) |
 | W2-3 | CHAR-004 | Generic tier: shared base + closed variation menu (4 records, 2 files) | Characters / Models | CHAR-002 | **MERGED** (PR #24, `8f428d9`) |
 | W2-4 | CHRP-001 | `tools/charpipe` core: prefab → 16-node rigid mesh → `.glb` + binder sidecar | Characters / Models | CHAR-002 | **MERGED** (PR #22, `fd3148f`) |
 | W2-5 | CHRP-002 | Converter strictness, determinism, `char:build` / `char:check` | Characters / Models | CHRP-001 + CHAR-003/004 | **MERGED** (PR #23, `ddae2b5`; `char:build`/`char:check` still awaiting XWR-5) |
-| W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **IN REVIEW** (`task/DSGN-001-character-designer-v1a`, branched from `60475d3`; the PR still has to be opened from a box with `gh` — write-up, three findings and gate row in `docs/packets/DSGN-001.md`) |
-| W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **IN REVIEW** (`task/DSGN-002-live-gltf-preview`, stacked on `task/DSGN-001-character-designer-v1a` at `a3ec149` — the app it extends is unmerged; the PR still has to be opened from a box with `gh`. Five deviations, five findings and two unmet acceptance items in `docs/packets/DSGN-002.md`) |
+| W2-6 | DSGN-001 | Designer v1a: four controls, JSON I/O, silhouette preview | Characters / Models | CHAR-002 | **MERGED** (PR #28, `1b0a0b0`; write-up, three findings and gate row in `docs/packets/DSGN-001.md`) |
+| W2-7 | DSGN-002 | Designer v1b: live glTF preview through the renderer | Characters / Models | DSGN-001, CHRP-002, XWR-3 signature | **MERGED** (PR #29, `066fea7`; was stacked on DSGN-001's branch, now trunk. Five deviations, five findings and two unmet acceptance items in `docs/packets/DSGN-002.md` — including the Browser bullet it never verified) |
 | W2-8 | CHRP-003 | Committed assets + manifest + real `assets:validate` | Characters / Models | CHRP-002 | **MERGED** (PR #25, `862dd07`; 2 assets committed, `assets:validate` now checked rather than a loud skip) |
 | W2-9 | RNDR-002 | Renderer glTF path: mesh → glb, cache, attachments, morph defaults | **Renderer** (XWR-approved) | CHRP-003, CHAR-003 | **MERGED** (PR #26, `b9bd011`; delivery note in `docs/packets/RNDR-002.md`, gate row below) |
-| W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **QUEUED** (post-v0.1; dependency merged with PR #26) |
+| W2-10 | CHRP-004 | Mobile-readiness constants + post-v0.1 runtime deck | Characters / Models | RNDR-002 | **IN REVIEW** (`task/CHRP-004-mobile-readiness-constants`, branched from `066fea7`; PR still has to be opened from a box with `gh`. Borrowed Renderer path awaiting sign-off; five deviations and five findings in `docs/packets/CHRP-004.md`. Wave 2's last row — nothing left QUEUED) |
 
 **Parallel batches.** A0 (independent, no shared files, start any time): ARCH-003 ∥ CHAR-002. B (four agents, no shared
 files): CHAR-003, CHAR-004, CHRP-001, DSGN-001. C: CHRP-002. D: CHRP-003 ∥ DSGN-002. E: RNDR-002. F: CHRP-004.
@@ -218,6 +222,7 @@ animation or clip assets, LOD generation, and `json/barks/**`.
 | ARCH-003 | pass | pass | **pass** (47 files / 1067 tests) | pass (6 files / 39 tests) | pass (chunks byte-identical to RNDR-002's row) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries) | skip | **pass** (7/7) |
 | DSGN-001 | pass | pass (16 projects + `tsconfig.tests.json`) | **pass** (50 files / 1093 tests; the designer 3 files / 26 tests) | pass (6 files / 39 tests) | pass (`apps/web` byte-identical to ARCH-003's row; the designer's own build is 156 modules / 181.52 kB) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries) | skip (no docker daemon on this box) | **pass** (7/7) |
 | DSGN-002 | pass | pass (16 projects + `tsconfig.tests.json`) | **pass** (52 files / 1122 tests; the designer 5 files / 55 tests) | pass (6 files / 39 tests) | pass (`apps/web` byte-identical to DSGN-001's row; the designer's own build is 180 modules with `three.webgpu` 744.41 kB split out) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries) | not run (no docker daemon on this box) | pass (7/7, unchanged — drives `apps/web`, not the designer) |
+| CHRP-004 | pass | pass (16 projects + `tsconfig.tests.json`) | **pass** (53 files / 1137 tests; `character-budget.test.ts` 15) | pass (6 files / 39 tests, unchanged — n/a per packet) | pass (chunks and 78 modules byte-identical to DSGN-002's row — the module is not in the bundle) | **pass** (12 files / 316 records / 0 errors / 13 warnings) | **pass** (1 manifest, 2 entries — read by the new test) | not run (no docker daemon; n/a per packet) | pass (7/7, unchanged; n/a per packet) |
 
 
 The GRND-001b row was measured on its branch head (`06a64b9`), not on `main`: 103
@@ -453,6 +458,22 @@ or video. `docker:build` was not run (no daemon here). Its *Deviations* section 
 name (`vite.config.ts`, `index.html`, `package.json`, `pnpm-lock.yaml`, and the new `src/dev-route.test.ts`), its
 *Findings* carries the route-prefix collision (F-2) that only an over-the-wire test can see, and `git diff --name-only
 main...HEAD` on this branch also contains DSGN-001's whole app — that is the stack, not a second packet riding along.
+
+The CHRP-004 row was measured on `task/CHRP-004-mobile-readiness-constants`: 1137 unit tests (53 files — the 15 new
+ones are `packages/render-three/src/character-budget.test.ts`, on the borrowed path 08:82 whose sign-off this PR asks
+for), 39 integration (6 files, untouched and n/a per the packet), `eslint .` clean, all 16 typecheck projects plus
+`tsconfig.tests.json` clean, and `pnpm build` emitting the same five chunk names, the same sizes and the same 78
+modules as ARCH-003 / RNDR-002 / DSGN-001 / DSGN-002 for the fifth packet running — which *is* this packet's
+acceptance proof: a character budget table that nothing imports adds nothing to the bundle, and two guards (a walk
+of `apps/**`, a package-root re-export check) are what keep that true instead of merely current. `content` and
+`assets` are unchanged, `docker:build` was not run (no daemon here) and `e2e` is 7/7 unchanged — all three n/a per
+the packet, which says outright that nothing here is implementable enough to drive a browser. Its *Findings* are the
+useful part: the renderer now holds two character-budget tables on two different keys (F-2); the mobile plan asks at
+once for a 25 m named-character immunity and an 18 m mobile draw distance (F-3, pinned as a named-debt test rather
+than quietly fixed); and two of the six fields — draw distance and character update rate — have no canon line at
+any tier, only plan docs (F-4, folded into CCR-2). The one decision a human may want to revisit is Deviation 1: what
+`low` means on a desktop. This packet chose "desktop keeps the WebGL2 cast" over handing the mobile row to a quality
+setting, because 07:190 will not let a renderer thin the authority cast.
 
 
 
