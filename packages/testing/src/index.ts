@@ -7,7 +7,7 @@
  * Three.js, Rapier, or WebAudio.
  */
 
-export { MockRenderer, type MockRendererStats } from "./mock-renderer";
+export { MockRenderer, type MockRendererStats, type MockSceneQuery } from "./mock-renderer";
 export { MockPhysics } from "./mock-physics";
 export { MockAudio, type MockAudioStats } from "./mock-audio";
 export { MockInput, type MockInputStats } from "./mock-input";

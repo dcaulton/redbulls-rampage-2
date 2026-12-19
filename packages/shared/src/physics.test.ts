@@ -11,6 +11,7 @@ import {
   aabbOverlaps,
   identityQuaternion,
   type AABB,
+  type IPhysics,
   type Vector3,
 } from "./index";
 
@@ -60,3 +61,54 @@ describe("identityQuaternion", () => {
     expect(identityQuaternion()).not.toBe(q);
   });
 });
+
+/* ── ARCH-004 / D-739: the read-back and the world report are contract, not adapter extras ─────── */
+
+/** Keys of an interface whose members may be omitted. */
+type OptionalKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T];
+
+/**
+ * `IPhysics` declares no optional member, and the three new ones are not about to start: a caller that
+ * cannot read a body back has to guess, which is what GRND-001b and `boot.ts`'s local widened
+ * `PhysicsWorld` type were working around — ARCH-004 deleted that cast. The counterpart proof is
+ * compile-level and lives in `packages/physics-rapier`/`packages/testing`: both adapters already
+ * implemented all three, so `implements IPhysics` there is this line's runtime equivalent.
+ */
+const noOptionalPhysicsMembers: [OptionalKeys<IPhysics>] extends [never] ? true : never = true;
+
+/** Structurally what a Rapier body, a mock body and a fake in a test all have to agree on. */
+const readBack: Pick<IPhysics, "getTransform" | "getVelocity" | "status"> = {
+  getTransform: () => ({ position: { x: 0.5, y: 0.9, z: -3 }, rotation: identityQuaternion() }),
+  getVelocity: () => ({ x: 0, y: 0, z: -4.2 }),
+  status: () => ({
+    initialised: true,
+    wasmLoaded: true,
+    bodyCount: 2,
+    stepHz: DEFAULT_FIXED_STEP_HZ,
+  }),
+};
+
+describe("IPhysics read-back (D-739)", () => {
+  it("is satisfiable from the contract alone, with no adapter import", () => {
+    // The whole point of the move: this object is typed against `./index` only. Before ARCH-004 the
+    // same three members could only be named by importing `@rbr2/physics-rapier` or by a local
+    // intersection type in the consumer.
+    expect(readBack.getTransform("entity.player").position).toEqual({
+      x: 0.5,
+      y: 0.9,
+      z: -3,
+    });
+    expect(readBack.getVelocity("entity.player")).toEqual({ x: 0, y: 0, z: -4.2 });
+    expect(readBack.status()).toEqual({
+      initialised: true,
+      wasmLoaded: true,
+      bodyCount: 2,
+      stepHz: 60,
+    });
+  });
+
+  it("keeps the whole contract required", () => {
+    expect(noOptionalPhysicsMembers).toBe(true);
+  });
+});
+

@@ -89,6 +89,19 @@ transform each frame. Re-describing the entity every frame is what feeds the ada
 buffer; geometry only rebuilds when a descriptor key actually changes
 (`packages/render-three/src/entity-visuals.ts`).
 
+**The camera seam is two-way as of `ARCH-004` (D-715, D-728).** `IRenderer.sendCameraCommand` is the control
+half: named deltas — `yaw`, `pitch`, `zoom`, `setPreset`, and deliberately no roll, because 07:221 caps
+camera freedom at yaw/pitch/distance — which the renderer applies to its own rig and clamps with its own
+policy; the shared contract names the presets, never their numbers. `IRenderer.raycastScene` is the query
+half, and it is optional: it answers in the *scene* frame about what Three.js actually drew, which physics
+cannot report because collider proxies and drawn geometry are different sets (a zone floor that renders
+nothing has no collider, and a collider inside a wall that renders a wall is the case that matters).
+Absent `raycastScene` means "this renderer has no occlusion" — a reportable state, not a bug — and a caller
+with no camera does not ask. While `RNDR-004` is unclaimed, boot still derives and pushes camera state every
+frame and wins; the seam exists so camera input can be built and tested now (`PLY-003`). `IPhysics` gained
+the matching read-back trio — `getTransform`, `getVelocity`, `status` — so a render-side rig can follow the
+player without reaching into the sim, which closes the contract request `GRND-001b` filed.
+
 **Pause is structural, not a boolean.** `createSimulationGate(() => !cutscene.simulationPaused)` wraps the
 *system entries* handed to the loop. No gameplay system reads a `paused` flag, and `packages/cutscene`
 never learns what Rapier is. That is how a cutscene stops the world without buying a cross-package
@@ -167,8 +180,8 @@ overlays. Built and verified locally; nothing pushed or applied. See
 
 | Package | src / test lines | Reached from `apps/web`? |
 | --- | --- | --- |
-| `shared` | 938 / 383 | Yes — types everywhere |
-| `render-three` | 3,424 / 3,188 | Yes, but only the backend + hallway stub + primitive path. glTF, attachments, morphs, VFX ledger, zone roots: unused |
+| `shared` | 1,064 / 646 | Yes — types everywhere |
+| `render-three` | 3,740 / 3,615 | Yes, but only the backend + hallway stub + primitive path. glTF, attachments, morphs, VFX ledger, zone roots: unused |
 | `physics-rapier` | 878 / 747 | Yes, one body (the player). `createBody`, `raycast`, `queryShape`: unused |
 | `game-core` | 3,131 / 4,331 | Partially — loop, bus, heat, save, overlay formatter. Authority machine and prank executor: unused |
 | `ui` | 1,591 / 915 | Yes — HUD mounted; three of five readouts starved |
@@ -176,7 +189,11 @@ overlays. Built and verified locally; nothing pushed or applied. See
 | `content` | 171 / 134 | One constant |
 | `audio` | 18 / 0 | No |
 | `input` | 22 / 0 | No |
-| `testing` | 882 / 0 | No — and it must stay that way |
+| `testing` | 947 / 121 | No — and it must stay that way |
+
+Counts refreshed by `ARCH-004`, which grew `shared`'s camera and physics-read-back contracts,
+`render-three`'s camera rig and scene-query half, and `testing`'s renderer double — the last of those now
+has its own test file, which is why `testing` stopped reading `/ 0`.
 
 ## Where to go for the details
 

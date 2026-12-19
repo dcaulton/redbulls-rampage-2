@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
   ActiveZone,
+  CameraCommand,
   CharacterDesc,
   ColliderShape,
   CollisionEvent,
@@ -186,6 +187,12 @@ interface FakeRenderer extends IRenderer {
   readonly resizes: Array<{ width: number; height: number; dpr: number }>;
   readonly entities: Map<string, RenderEntity>;
   readonly frames: RenderFrame[];
+  /**
+   * ARCH-004 camera commands the loop sent. Boot derives `RenderFrame.camera` from the player
+   * transform and sends nothing here — the value is expected to stay empty until RNDR-004 hands the
+   * rig to the command channel.
+   */
+  readonly cameraCommands: CameraCommand[];
   /** Fire the handler boot registered through `onDeviceLost`, as a lost GPU would. */
   loseDevice(): void;
 }
@@ -221,6 +228,7 @@ function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
         resizes: [],
         entities: new Map<string, RenderEntity>(),
         frames: [],
+        cameraCommands: [],
         async init(_canvas, initOptions): Promise<void> {
           if (options.failInitFrom !== undefined && index >= options.failInitFrom) {
             throw new Error(`fake ${renderer.backend} backend could not initialise`);
@@ -254,6 +262,11 @@ function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
         },
         spawnVfx(): void {},
         setCameraState(): void {},
+        // `raycastScene` is deliberately left off this double: an `IRenderer` that cannot answer a
+        // scene query has to stay a legal renderer (D-728), and boot must never assume otherwise.
+        sendCameraCommand(command): void {
+          renderer.cameraCommands.push(command);
+        },
         onDeviceLost(handler): void {
           deviceLostHandlers.push(handler);
         },
