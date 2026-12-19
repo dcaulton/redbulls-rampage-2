@@ -41,9 +41,12 @@ import { resolveQualityTier } from "./boot-quality";
 import {
   bootActiveZones,
   createRendererAdapter,
+  packZoneIds,
+  planPropEntities,
   playerCameraState,
   playerRenderEntity,
   recoveryCapability,
+  withContentSegment,
 } from "./renderer-setup";
 
 /**
@@ -193,6 +196,14 @@ export interface BootOptions extends BootDependencies {
    * parser rejects are reported and dropped — a bad cutscene must not stop the sim from booting.
    */
   readonly cutsceneDefinitions?: readonly Record<string, unknown>[];
+  /**
+   * WRLD-002: raw zone/prop/character records from the content pack.
+   * `main.ts` supplies the shipped constants; tests may hand a small fake pack.
+   * An empty or missing pack triggers the labelled hallway-stub fallback.
+   */
+  readonly contentZones?: readonly Record<string, unknown>[];
+  readonly contentProps?: readonly Record<string, unknown>[];
+  readonly contentCharacters?: readonly Record<string, unknown>[];
 }
 
 /**
@@ -347,7 +358,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   let recovering = false;
   /** The last surface `GameHandle.resize` was given, so a rebuild comes up at the right size. */
   let lastSurface = { width: 0, height: 0, dpr: 1 };
-  const bootZones = bootActiveZones(save.current().progress.currentZoneId);
+  // WRLD-002: the content pack decides what the world is; the hallway stub survives only as the
+  // labelled fallback for a pack that carries no usable zone. The counts on the line are of the
+  // records handed in; `propPlan` is what the renderer actually gets, and the difference between
+  // the two is reported (below, and on the boot log) rather than quietly defaulted.
+  const contentZones = deps.contentZones ?? [];
+  const contentProps = deps.contentProps ?? [];
+  const contentCharacters = deps.contentCharacters ?? [];
+  const zoneIds = packZoneIds(contentZones);
+  const propPlan = planPropEntities(contentProps);
+  const usingFallback = zoneIds.length === 0;
+  const bootZones = bootActiveZones(contentZones, save.current().progress.currentZoneId);
+  const contentSegment = usingFallback
+    ? "content: FALLBACK stub"
+    : `content: zones ${zoneIds.length} / props ${contentProps.length} / chars ${contentCharacters.length}` +
+      (propPlan.unusable.length > 0 ? ` · ${propPlan.unusable.length} props unplaceable` : "");
 
   const showRendererNotice = (text: string): void => {
     if (deps.rendererNoticeRoot === undefined) return;
@@ -389,6 +414,14 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       instance.resize(lastSurface.width, lastSurface.height, lastSurface.dpr);
     }
     await instance.setActiveZones(bootZones);
+    // One render entity per placeable prop, so the world stops being paint-only (WRLD-002).
+    // These are the records' own AABBs as boxes, not prop geometry: `semanticTag`-driven
+    // colliders are WRLD-001's and real meshes (plus demoting the hallway stub's own boxes) are
+    // WRLD-004's. Doing it here rather than in the adapter keeps the content→entity mapping in
+    // the composition root, where a test can see it (see `test/boot-content.test.ts`).
+    for (const entity of propPlan.entities) {
+      instance.createOrUpdateEntity(entity);
+    }
     instance.onDeviceLost?.(() => {
       void recoverFromDeviceLoss(instance, mounted);
     });
@@ -459,11 +492,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     "renderer-detected",
     `${debugOverlayIdentity(capability.backend, capability.qualityTier)} — ${detected.reason}`,
   );
-  // The boot zone's blockout plus the player capsule are all the content this shell can show,
-  // and naming the zone is what makes a hallway-vs-save mismatch visible (renderer-setup.ts).
+  // WRLD-002: what actually reached the renderer, and which zone list it came from. Naming the
+  // zones is what makes a hallway-vs-save mismatch visible (renderer-setup.ts); naming the props
+  // the shell could not place is what keeps a bad content record from being a missing box nobody
+  // can explain. Pre-WRLD-002 this line claimed the content package was not loaded at all.
   record(
     "content-loaded",
-    `${bootZones.map((zone) => zone.zoneId).join(", ")} blockout + player capsule; content package not yet loaded`,
+    usingFallback
+      ? `FALLBACK: ${bootZones.map((zone) => zone.zoneId).join(", ")} + player capsule — the content pack supplied no usable zone, so this is the pre-WRLD-002 stub path`
+      : `${bootZones.map((zone) => zone.zoneId).join(", ")} + player capsule; content pack: ${zoneIds.length} zones, ${propPlan.entities.length}/${contentProps.length} props placed, ${contentCharacters.length} characters` +
+        (propPlan.unusable.length > 0 ? `; unplaced: ${propPlan.unusable.join(", ")}` : ""),
   );
 
   // 7. Load physics WASM and create the world (07:135). Eager rather than lazy:
@@ -549,7 +587,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const renderOverlay = (info: FixedFrameInfo, fixedStepMs: number): void => {
     const status = saveStore.status();
     const world = physics.world.status();
-    deps.debugRoot.textContent = formatDebugOverlay({
+    let overlayText = formatDebugOverlay({
       backend: capability.backend,
       qualityTier: capability.qualityTier,
       ticks: info.stats.ticks,
@@ -573,6 +611,12 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       contentErrors: null,
       save: status,
     });
+    // The formatter's `content:` slot has no producer yet (`contentErrors` is CONTENT's live
+    // validator count), so the shell puts the pack line into that slot rather than inventing a
+    // second one. The swap is per segment on purpose — a regex over the line erases everything
+    // from `content:` to the end of it, `save:` included (see `withContentSegment`).
+    overlayText = withContentSegment(overlayText, contentSegment);
+    deps.debugRoot.textContent = overlayText;
     if (deps.debugErrorRoot) {
       deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);
     }

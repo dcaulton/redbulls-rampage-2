@@ -29,6 +29,18 @@
  */
 
 import shippedCutscenes from "../json/cutscenes/class_bored.json";
+// WRLD-002 (D-733): the records the composition root hands `boot()`. Listed one file at a time, in
+// the ascending file-name order `tools/content-validate` walks the pack in (`schemas.ts:55` sorts),
+// so the three accessors below have a defined order rather than whatever `readdir` returned at
+// build time. A new zone/prop/character file reaches the runtime only once it is listed here, and
+// `test/boot-content.test.ts` fails if this list and `json/` ever disagree.
+import genericAuthorities from "../json/characters/generic_authorities.json";
+import genericStudents from "../json/characters/generic_students.json";
+import roger from "../json/characters/roger.json";
+import hallwayNorth1Props from "../json/props/hallway_north_1.json";
+import northEntranceProps from "../json/props/north_entrance.json";
+import hallwayNorth1Zones from "../json/zones/hallway_north_1.json";
+import northEntranceZones from "../json/zones/north_entrance.json";
 
 export const CONTENT_PACKAGE = "@rbr2/content";
 
@@ -169,3 +181,56 @@ export const SHIPPED_CUTSCENES: readonly Record<string, unknown>[] = Object.free
   shippedCutscenes,
 ]);
 
+/**
+ * Read one kind's records out of an imported pack file: the array held under that kind's
+ * `recordKey` (`CONTENT_RECORD_KINDS[].recordKey` — `zones`, `props`, `characters`).
+ *
+ * This is the "narrow read helper" WRLD-002's Notes allow and no more: shape is
+ * `pnpm content:validate`'s business, so nothing here validates, coerces or defaults a record.
+ * A file whose record key is missing yields no records rather than throwing, because the shell has
+ * to come up on a partial pack and name the gap on the overlay (D-733) instead of dying at import.
+ */
+const packRecords = (document: unknown, recordKey: string): readonly Record<string, unknown>[] => {
+  const value = (document as Record<string, unknown> | null)?.[recordKey];
+  return Array.isArray(value)
+    ? value.filter((entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null)
+    : [];
+};
+
+/**
+ * The shipped zone records, as the pack holds them (WRLD-002, D-733).
+ *
+ * Raw records, not a parsed zone type: `@rbr2/content` stays behaviour-free (07 "Content
+ * architecture") and `@rbr2/shared` has no zone-record grammar to parse into. The shell reads what
+ * it needs — `id`, and nothing else yet (bounds→geometry is WRLD-004's).
+ *
+ * Order is ascending pack file name, matching how `tools/content-validate` walks the pack. Frozen,
+ * like everything else this package exports: a pack the runtime has already read must not be
+ * editable by whatever it is passed to.
+ */
+export const SHIPPED_ZONES: readonly Record<string, unknown>[] = Object.freeze([
+  ...packRecords(hallwayNorth1Zones, "zones"),
+  ...packRecords(northEntranceZones, "zones"),
+]);
+
+/**
+ * The shipped prop records, as the pack holds them (WRLD-002, D-733). See {@link SHIPPED_ZONES} for
+ * the raw-records, frozen, ascending-file-name rules.
+ */
+export const SHIPPED_PROPS: readonly Record<string, unknown>[] = Object.freeze([
+  ...packRecords(hallwayNorth1Props, "props"),
+  ...packRecords(northEntranceProps, "props"),
+]);
+
+/**
+ * The shipped character records, as the pack holds them (WRLD-002, D-733). See {@link SHIPPED_ZONES}.
+ *
+ * Exported before anything places a character: `PLY-005` mounts them and `WRLD-005` makes their
+ * `.glb` bytes fetchable. Until then the shell counts these and draws none, and says so on the
+ * overlay rather than implying a content record became a body.
+ */
+export const SHIPPED_CHARACTERS: readonly Record<string, unknown>[] = Object.freeze([
+  ...packRecords(genericAuthorities, "characters"),
+  ...packRecords(genericStudents, "characters"),
+  ...packRecords(roger, "characters"),
+]);

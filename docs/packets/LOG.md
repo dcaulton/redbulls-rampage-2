@@ -382,3 +382,46 @@ summary lists the `docker:build` skip; the two Tooling validators
 print `SKIPPED` + owner without recording. Wiring them in touches
 `tools/content-validate/**` and `tools/asset-manifest/**` (Tooling-owned), so it
 is filed as a request, not done here.
+is filed as a request, not done here.
+
+---
+
+## WRLD-002 — boot now boots the content pack (branch `task/WRLD-002-boot-content`, not merged)
+
+`apps/web` no longer decides what the world is. `BootOptions` gained `contentZones` / `contentProps` /
+`contentCharacters`, `main.ts` is the single place that names `@rbr2/content`'s shipped
+`SHIPPED_ZONES` / `SHIPPED_PROPS` / `SHIPPED_CHARACTERS`, and boot reports what it booted:
+`content-loaded: zone.hallway_north_1, zone.north_entrance + player capsule; content pack: 2 zones,
+26/26 props placed, 5 characters`. The hallway stub survives exactly as the packet asked — as a fallback
+that says so (`content: FALLBACK stub`) — with one correction to the packet's
+own wording: `buildHallwayMainStub()` lives in `packages/render-three/src/hallway-stub.ts`, which is
+No-touch and unchanged. What got demoted is the shell's *zone choice*: `hallway.main` is only named as
+the active zone when the pack yields nothing. `packages/content/src/index.ts` grew the accessors, in the
+shape `packages/loader`'s `validateRecord` already accepts, so shell → loader → store consume one set of
+records.
+
+Things that only showed up while running it:
+
+- **The debug overlay has no free line.** `formatDebugOverlay` (game-core, No-touch) owns the segment
+  list, and its `content:` slot prints `contentErrors` — the validator's live count, which is CONTENT's
+  and arrives as `null` → `none`. Boot substitutes the pack line into that slot instead of inventing a
+  second line. The first attempt substituted everything *from* the segment onward and quietly deleted
+  `save: ok · empty`; `apps/web/src/boot.test.ts` now asserts the tail survives, and a throwaway
+  real-Chrome probe over `vite preview` is the second lock:
+  `… physics: rapier · bodies 1 · 60 Hz zone: none heat: 0/0.00 score: n/a authorities: none content:
+  zones 2 / props 26 / chars 5 save: ok · empty`.
+- **Props are boxes from their own bounds, not bodies.** Render size comes from the AABB span and the
+  position from the bounds centre, not the ground `position`; a prop with no usable AABB is counted
+  unplaceable in `props N/M placed` rather than given a synthetic cube. The overlay's `bodies 1` is still
+  honest — colliders are WRLD-001's.
+- **One acceptance line is simply not met:** no shipped zone declares `semanticTag`, and authoring one to
+  make a test pass is CONTENT's call. Flagged in the packet rather than quietly dropped.
+- **The pack rides in the JS bundle now:** `index` chunk 834.55 → 862.67 kB raw (220.91 → 228.48 gzip).
+  Whether pack bytes belong in the main chunk is WRLD-005's asset-serving question; flagged, not decided.
+
+Gates on the branch: lint, typecheck, unit (**54 files / 1,197 tests**, +3 accessor cases), integration
+(**7 files / 46 tests**, +1 file / +7 tests for the new `test/boot-content.test.ts`), `content:validate`
+(12 files / 316 records / 0 errors / the same 13 ledgered warnings), build, e2e **7/7** — all exit `0`.
+Two bars stay open for humans: the `?debug=1` screenshot (PNG at `/tmp/rbr2-debug-overlay.png`, agents
+cannot attach files to a PR) and approval.
+

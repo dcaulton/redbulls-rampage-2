@@ -735,7 +735,7 @@ describe("debug overlay", () => {
     bootRig.handle.dispose();
   });
 
-  it("cold-boots with idle heat, an empty save and no content diagnostics", async () => {
+  it("cold-boots with idle heat, an empty save and a labelled content fallback", async () => {
     const bootRig = await rig();
     bootRig.pump(1);
 
@@ -743,7 +743,12 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("zone: none");
     expect(bootRig.panel()).toContain("score: n/a"); // PRNK-001 owns score emitters
     expect(bootRig.panel()).toContain("authorities: none"); // AUTH-001 owns these
-    expect(bootRig.panel()).toContain("content: none");
+    // WRLD-002: this rig boots with no content pack, so this is the fallback path — and the
+    // fallback names itself instead of leaving `content: none` behind (D-723: no silent hallway).
+    // The loaded path is `test/boot-content.test.ts` (integration project, real pack).
+    expect(bootRig.panel()).toContain("content: FALLBACK stub");
+    // Naming the content path must not cost the segments that follow it: the first draft of this
+    // packet substituted the whole tail of the line and quietly deleted `save:` from the panel.
     expect(bootRig.panel()).toContain("save: ok · empty");
     expect(bootRig.errorLine()).toBe("none");
     bootRig.stop();
