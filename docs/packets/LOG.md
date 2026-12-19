@@ -420,7 +420,7 @@ Things that only showed up while running it:
   Whether pack bytes belong in the main chunk is WRLD-005's asset-serving question; flagged, not decided.
 
 Gates on the branch: lint, typecheck, unit (**54 files / 1,197 tests**, +3 accessor cases), integration
-(**7 files / 46 tests**, +1 file / +7 tests for the new `test/boot-content.test.ts`), `content:validate`
+(**7 files / 47 tests**, +1 file / +8 tests for the new `test/boot-content.test.ts`), `content:validate`
 (12 files / 316 records / 0 errors / the same 13 ledgered warnings), build, e2e **7/7** — all exit `0`.
 Two bars stay open for humans: the `?debug=1` screenshot (PNG at `/tmp/rbr2-debug-overlay.png`, agents
 cannot attach files to a PR) and approval.

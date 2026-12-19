@@ -132,15 +132,16 @@ deliverables resolved differently than written and one owned path needing nothin
   `displayName` / `debugLabel` its schema requires, and that ids are unique and carry their kind's
   content-id prefix — the prefix is read from `CONTENT_RECORD_KINDS` rather than re-typed, because the
   character kind is `character` while its prefix is `char`.
-- **`test/boot-content.test.ts`** (new; the owned "root tests" bucket, 7 tests) — `MockRenderer` +
+- **`test/boot-content.test.ts`** (new; the owned "root tests" bucket, 8 tests) — `MockRenderer` +
   **real Rapier** (`createPhysics` deliberately not injected, so "props are not bodies yet" is a measured
   claim) over three packs: the shipped pack (`setActiveZones` gets exactly the pack's ids in pack order,
   exactly one zone at weight 1, one render entity per prop, `bodyCount` 1, overlay
   `content: zones 2 / props 26 / chars 5`, `save:` still on the line); a synthetic one-zone pack whose
   prop's ground anchor differs from its bounds centre (asserts the centre is used); and synthetic props
   with no bounds and with zero volume on x (both reported in `· 2 props unplaceable` and named in the
-  boot log rather than given a default box). Plus the empty pack → `content: FALLBACK stub`,
-  `content-loaded: FALLBACK:`, and `loop-started` on both paths.
+  boot log rather than given a default box). Plus the save's claim on the world — a seeded
+  `progress.currentZoneId` from the pack gets weight 1 while the pack's order is untouched — and the empty
+  pack → `content: FALLBACK stub`, `content-loaded: FALLBACK:`, and `loop-started` on both paths.
 
 **Skipped owned path:** `apps/web/src/boot-quality.ts` needed no change — `resolveQualityTier` picks the
 tier from device detection, the `?q=` flag and the save, and never named a zone or a prop, so there was
@@ -180,7 +181,7 @@ is the PNG in `artifacts/WRLD-002/`):
       no errors
 - [x] Unit tests added and passing — **54 files / 1,197 tests** (+3 over main's 1,194 as recorded by
       ARCH-004; the three are the accessor cases in `packages/content/src/index.test.ts`), none removed
-- [x] Integration tests passing — **7 files / 46 tests** (+1 file, +7 tests over ARCH-004's 6/39)
+- [x] Integration tests passing — **7 files / 47 tests** (+1 file, +8 tests over ARCH-004's 6/39)
 - [x] Hallway stub reduced to a fallback branch with a test proving it — `bootActiveZones` returns the
       stub only when `packZoneIds` finds nothing; `test/boot-content.test.ts` proves the fallback still
       boots and labels itself, and `apps/web/src/boot.test.ts` (test renamed to *cold-boots with idle
@@ -219,6 +220,7 @@ Evidence, not intention:
 | Acceptance | What was run | Result |
 | --- | --- | --- |
 | Zones/props/characters come from the pack; a new record changes world objects without touching `apps/web` | `test/boot-content.test.ts` "the shipped pack" | 2 zone ids (`zone.hallway_north_1`, `zone.north_entrance`), 26 prop entities, 5 characters; boot carries no prop/character literal |
+| The save decides where the player stands, the pack decides what exists | `test/boot-content.test.ts` "weights the zone the save names" | a seeded `progress.currentZoneId` gets weight 1; pack order and the other zone's weight 0 unchanged |
 | Hallway stub reachable only as fallback, labelled | `test/boot-content.test.ts` "a pack that supplies nothing" + `apps/web/src/boot.test.ts` | overlay `content: FALLBACK stub`, boot log `content-loaded: FALLBACK:`, `loop-started` still reached |
 | Debug overlay reports the right lines | e2e "boots the real app to a started loop with a correct debug overlay" + the Chrome probe above | overlay carries `content: zones 2 / props 26 / chars 5` and keeps `save: ok · empty` |
 | All gates green | the commands in Definition of done, run in order on the branch | lint / typecheck / unit / integration / content:validate / build / e2e all exit `0` |

@@ -3,6 +3,7 @@
  *
  * The packet's acceptance lines, in order:
  *  - `setActiveZones` receives the pack's zones, in pack order (nothing in `apps/web` names a zone);
+ *  - the zone the save names is the one boot weights, when the pack contains it;
  *  - one render entity per prop record;
  *  - a pack that supplies nothing falls back to the pre-WRLD-002 zone, and the overlay says so;
  *  - boot never throws on either path.
@@ -20,7 +21,8 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
-import type { ActiveZone } from "@rbr2/shared";
+import type { ActiveZone, SaveEnvelope } from "@rbr2/shared";
+import { SAVE_STORAGE_KEY, type StorageLike } from "@rbr2/game-core";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, PLAYER_ENTITY_ID, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
@@ -68,6 +70,40 @@ const ONE_ZONE: Pack = {
 /** What a pack with nothing in it looks like — the fallback's trigger. */
 const EMPTY: Pack = { zones: [], props: [], characters: [] };
 
+/**
+ * A save file whose progress names a zone, on an in-memory `StorageLike` (game-core's own seam).
+ *
+ * Every container field `parseStoredEnvelope` checks is present: that validator refuses a payload
+ * missing one rather than repairing it, so a thin envelope would read back as a corrupt save and the
+ * test would be asserting the wrong thing.
+ */
+function saveInZone(zoneId: string): StorageLike {
+  // `SaveEnvelope.progress.currentZoneId` is a `` `zone.${string}` `` template type (ARCH-004);
+  // content record ids arrive as plain strings, so this boundary is where the widening is admitted.
+  const currentZoneId = zoneId as `zone.${string}`;
+  const envelope: SaveEnvelope = {
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    settings: { showDebugOverlay: true },
+    progress: { currentZoneId, flags: {} },
+    lockerStash: {},
+    watchedCutscenes: [],
+    challengeScores: {},
+    sandboxState: {},
+  };
+  const items = new Map<string, string>([[SAVE_STORAGE_KEY, JSON.stringify(envelope)]]);
+  return {
+    getItem: (key: string): string | null => items.get(key) ?? null,
+    setItem: (key: string, value: string): void => {
+      items.set(key, value);
+    },
+    removeItem: (key: string): void => {
+      items.delete(key);
+    },
+  };
+}
+
 interface Rig {
   readonly handle: GameHandle;
   readonly renderer: MockRenderer;
@@ -83,7 +119,10 @@ afterEach(() => {
   for (const handle of booted.splice(0)) handle.dispose();
 });
 
-async function bootPack(pack: Pack): Promise<Rig> {
+async function bootPack(
+  pack: Pack,
+  options: { readonly savedZoneId?: string } = {},
+): Promise<Rig> {
   const overlay = { textContent: "" };
   const renderer = new MockRenderer("webgl2", "medium");
 
@@ -93,8 +132,9 @@ async function bootPack(pack: Pack): Promise<Rig> {
     debugRoot: overlay as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
-    // `storage` is left out: "no save at all", so which zone gets weight 1 is decided by the
-    // pack's ordering, not by a saved progress record.
+    // No storage unless `savedZoneId` is given: without a save, which zone gets weight 1 is decided
+    // by the pack's ordering alone.
+    ...(options.savedZoneId === undefined ? {} : { storage: saveInZone(options.savedZoneId) }),
     contentZones: pack.zones,
     contentProps: pack.props,
     contentCharacters: pack.characters,
@@ -167,6 +207,21 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
     expect(zones.filter((zone) => zone.weight === 1)).toHaveLength(1);
     expect(zones.filter((zone) => zone.weight === 0)).toHaveLength(SHIPPED_ZONES.length - 1);
     expect(zones.every((zone) => String(zone.zoneId).startsWith("zone."))).toBe(true);
+  });
+
+  it("weights the zone the save names, and keeps the pack's order", async () => {
+    const saved = String(SHIPPED_ZONES[1]?.id);
+    const rig = await bootPack(SHIPPED, { savedZoneId: saved });
+
+    const zones = activeZones(rig.renderer);
+    // Order is still the pack's — the save picks which zone the player stands in, not the sequence
+    // the renderer is told about.
+    expect(zones.map((zone) => String(zone.zoneId))).toEqual(
+      SHIPPED_ZONES.map((record) => String(record.id)),
+    );
+    expect(zones.find((zone) => String(zone.zoneId) === saved)?.weight).toBe(1);
+    const first = String(SHIPPED_ZONES[0]?.id);
+    expect(zones.find((zone) => String(zone.zoneId) === first)?.weight).toBe(0);
   });
 
   it("creates one render entity per shipped prop record, and no bodies", async () => {
