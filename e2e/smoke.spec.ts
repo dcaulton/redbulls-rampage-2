@@ -53,6 +53,11 @@ interface Rbr2Handle {
     readonly world: {
       status(): PhysicsStatus;
       getTransform(id: string): { position: { x: number; y: number; z: number } };
+      /**
+       * The Rapier adapter's linear-velocity read-back (`RapierPhysics.getVelocity`, which the tick
+       * loop itself uses to clear landing speed). Read structurally like everything else here.
+       */
+      getVelocity(id: string): { x: number; y: number; z: number };
     };
   };
   readonly heat: { readonly level: number; addHeat(delta: number, reason: string): void };
@@ -74,6 +79,28 @@ declare global {
 
 const PLAYER_ENTITY_ID = "player.roger";
 const SHIPPED_CUTSCENE_ID = "cutscene.class_bored";
+
+/**
+ * The three numbers every fall assertion in this file is derived from. They are restated here — not
+ * imported — because `e2e/**` is not admitted past the composition root's boundary (see `Rbr2Handle`
+ * below). That has a payoff: change one of them at source and the arithmetic below stops matching,
+ * which is the failure this gate wants rather than a silently re-tuned threshold.
+ */
+/** `DEFAULT_GRAVITY.y` — `packages/shared/src/physics.ts`. */
+const GRAVITY_Y = -24;
+/** `1 / DEFAULT_FIXED_STEP_HZ` — the delta every `FixedLoopSystem` is ticked at (D-708). */
+const FIXED_STEP_S = 1 / 60;
+/**
+ * `createFixedLoop`'s `maxStepsPerFrame` default (`packages/game-core/src/core/fixed-loop.ts`,
+ * 03_CORE_LOOP.md "max ~5 steps per frame"), which `apps/web/src/boot.ts` does not override. This is
+ * why a slow machine simulates in slow motion instead of catching up: a frame is granted at most this
+ * many steps and the rest of the backlog is dropped (`stats.droppedTicks`).
+ */
+const MAX_STEPS_PER_FRAME = 5;
+/** Fixed steps a fall assertion waits for — half a second of simulation. See `advanceTicks`. */
+const FALL_TICKS = 30;
+/** Fixed steps the loop-budget window waits for — one second of simulation. See the loop test. */
+const WINDOW_TICKS = 60;
 
 interface SmokeFixtures {
   /** What the browser complained about during this test; asserted empty at teardown. */
@@ -123,10 +150,98 @@ async function bootGame(page: Page, search = "?renderer=webgl2&debug=1"): Promis
 
 const readReport = (page: Page) => () => page.evaluate(() => globalThis.__rbr2__!.report);
 const readPhysics = (page: Page) => () => page.evaluate(() => globalThis.__rbr2__!.physics.world.status());
-const readStats = (page: Page) => () =>
-  page.evaluate(() => ({ ...globalThis.__rbr2__!.loop!.stats }));
-const readPlayerY = (page: Page) => () =>
-  page.evaluate((id) => globalThis.__rbr2__!.physics.world.getTransform(id).position.y, PLAYER_ENTITY_ID);
+/**
+ * The loop's counters plus a wall-clock stamp, read in one `evaluate` so they cannot straddle a frame.
+ *
+ * SMOKE-002 replaced this file's `waitForTimeout`-shaped simulation windows with windows measured in
+ * fixed steps. The reason is a red CI run, not tidiness: `fixed-loop.ts` grants a frame at most
+ * `MAX_STEPS_PER_FRAME` steps and drops the rest of the backlog, so ticks per second is
+ * `min(60, MAX_STEPS_PER_FRAME × fps)` — a runner drawing 7 fps with SwiftShader gets ~35 ticks from
+ * a second of wall clock, and "300 ms of sleep must have fallen 0.5 m" is a claim about the machine's
+ * frame rate, not about Rapier. Waiting on `stats.ticks` makes the window the same *simulation* on a
+ * 60 fps laptop and on a loaded runner.
+ */
+interface LoopClock {
+  readonly ticks: number;
+  readonly frames: number;
+  readonly lastFrameMs: number;
+  readonly backlogDrops: number;
+  readonly droppedTicks: number;
+  /** `performance.now()` — read to *report* the sim rate (finding F-1); never to size a window or set a bound. */
+  readonly wallMs: number;
+}
+
+/** The player's fall state, read alongside the clock that produced it. */
+interface PlayerSample extends LoopClock {
+  readonly y: number;
+  readonly vy: number;
+}
+
+const readClock = (page: Page): Promise<LoopClock> =>
+  page.evaluate(() => ({ ...globalThis.__rbr2__!.loop!.stats, wallMs: performance.now() }));
+
+/** Pose and clock in one read, so a sample never pairs a position from one tick with a count from another. */
+const readPlayer = (page: Page): Promise<PlayerSample> =>
+  page.evaluate((id) => {
+    const handle = globalThis.__rbr2__!;
+    return {
+      ...handle.loop!.stats,
+      wallMs: performance.now(),
+      y: handle.physics.world.getTransform(id).position.y,
+      vy: handle.physics.world.getVelocity(id).y,
+    };
+  }, PLAYER_ENTITY_ID);
+
+/** The wait every simulation window is built on: the loop's own tick counter, never wall clock. */
+function waitForTicks(page: Page, target: number): Promise<unknown> {
+  return page.waitForFunction(
+    (wanted) => globalThis.__rbr2__!.loop!.stats.ticks >= wanted,
+    target,
+    // Poll on a timer rather than on requestAnimationFrame: on a runner whose frames cost 700 ms, an
+    // rAF-polled wait can barely see the ticks it is waiting for.
+    { timeout: 60_000, polling: 100 },
+  );
+}
+
+/** Run at least `minTicks` fixed steps, sampling either side of them. */
+async function advanceTicks(
+  page: Page,
+  minTicks: number,
+): Promise<{ from: PlayerSample; to: PlayerSample }> {
+  const from = await readPlayer(page);
+  await waitForTicks(page, from.ticks + minTicks);
+  return { from, to: await readPlayer(page) };
+}
+
+/** m/s gravity adds over `n` fixed steps — semi-implicit Euler adds `gravity * dt` once per step. */
+const velocityGain = (n: number): number => GRAVITY_Y * FIXED_STEP_S * n;
+
+/**
+ * Metres fallen over `n` fixed steps starting at vertical velocity `startVy`, summed step by step the
+ * way Rapier sums them (`y += (vy + k·g·dt)·dt` for k = 1..n). The continuous `½gt²` is *not* used:
+ * it is half a step's motion out per step-count, which at 30 steps is 0.1 m of invented error.
+ */
+const fallDistance = (n: number, startVy: number): number =>
+  -(n * startVy * FIXED_STEP_S + (GRAVITY_Y * FIXED_STEP_S * FIXED_STEP_S * n * (n + 1)) / 2);
+
+/**
+ * Assert the capsule fell, over a window whose step count is known, by what the fixed step says it
+ * should — and return the steps that actually ran.
+ */
+function expectFell(from: PlayerSample, to: PlayerSample, minTicks: number): number {
+  const steps = to.ticks - from.ticks;
+  expect(steps).toBeGreaterThanOrEqual(minTicks);
+
+  const fell = from.y - to.y;
+  const expected = fallDistance(steps, from.vy);
+  expect(fell).toBeGreaterThan(0);
+  // One step of slack either side: a sample taken between two frames can sit on either side of the
+  // step that moved the body, and `|vy| · dt` is the whole of that ambiguity. Measured on CPU-throttled
+  // runs (SMOKE-002), the closed form was within 0.05 m of the truth at every frame rate tried.
+  const slack = Math.abs(to.vy) * FIXED_STEP_S;
+  expect(Math.abs(fell - expected)).toBeLessThanOrEqual(slack);
+  return steps;
+}
 
 test("boots to a WebGL2 frame backed by a real Rapier world", async ({ page, consoleErrors }) => {
   await bootGame(page);
@@ -178,32 +293,73 @@ test("boots to a WebGL2 frame backed by a real Rapier world", async ({ page, con
 test("the fixed loop drives simulation ticks and render frames separately", async ({ page }) => {
   await bootGame(page);
 
-  const stats = readStats(page);
-  const before = await stats();
-  await page.waitForTimeout(1_000);
-  const after = await stats();
+  // A window of exactly WINDOW_TICKS fixed steps, asked for from the loop's own counter. The
+  // wall-clock window this replaces (`waitForTimeout(1_000)`, then assert on what the counters show)
+  // is the same mistake the fall assertions made: tick throughput is what a machine can afford, so the
+  // count over a second of wall clock is a fact about the runner. Measured over that old window on
+  // this box: 59 ticks unloaded, 50 with the page rasterised at 3840×2160, and 42 / 35 / 20 across
+  // three runs of the *same code* pinned to one core. Every floor drawn under the ceiling eventually
+  // polices the machine — the old flat `> 30`, then `0.8 × min(60·s, 5·frames)` (failed at 42 against
+  // 43), then `20 × seconds` (failed at 20 against 21). So the window asks the loop for sixty steps and
+  // spends whatever seconds the hardware needs; `seconds` is reported below and never asserted.
+  const before = await readClock(page);
+  await waitForTicks(page, before.ticks + WINDOW_TICKS);
+  const after = await readClock(page);
 
-  // D-708: 60 fixed ticks per simulated second while render frames are whatever the machine draws.
-  // One second of wall clock must therefore produce ~60 ticks; 30 tolerates a loaded CI box without
-  // admitting a loop that ticks at frame rate.
-  expect(after.ticks - before.ticks).toBeGreaterThan(30);
-  expect(after.frames).toBeGreaterThan(before.frames);
+  const ticks = after.ticks - before.ticks;
+  const frames = after.frames - before.frames;
+  const seconds = (after.wallMs - before.wallMs) / 1000;
+
+  // D-708's two halves, both exact. (1) Ticks and frames are separate counters: sixty fixed steps went
+  // through, and at least one frame rendered alongside them. (2) The step cap: `fixed-loop.ts` grants a
+  // frame at most MAX_STEPS_PER_FRAME steps and drops the rest of the backlog, so sixty steps cannot
+  // arrive in fewer than twelve frames. Both counters come from single in-page reads that cannot
+  // straddle a frame, and ticks only advance inside a frame callback, so this is a property of the loop
+  // rather than of the machine — which is also why it is the half of the old `> 30` assertion that was
+  // missing: nothing in the old test could catch a loop that accumulated without bound or stepped more
+  // than its budget in one frame.
+  expect(ticks).toBeGreaterThanOrEqual(WINDOW_TICKS);
+  expect(frames).toBeGreaterThan(0);
+  expect(ticks).toBeLessThanOrEqual(MAX_STEPS_PER_FRAME * frames);
   expect(after.lastFrameMs).toBeGreaterThan(0);
   expect((await readPhysics(page)()).stepHz).toBe(60);
+  // Sim rate, reported rather than policed (finding F-1): a runner that spends four seconds on one
+  // second of simulation is a perf question this gate does not own, and printing it keeps that question
+  // visible instead of letting it hide inside a passing test. `console.warn` because the repo's lint
+  // allows only warn/error on the console.
+  console.warn(
+    `Loop window: ${ticks} fixed steps over ${frames} frames in ${seconds.toFixed(2)} s — ` +
+      `${(ticks / seconds).toFixed(1)} ticks/s, ${(seconds / (ticks * FIXED_STEP_S)).toFixed(2)}× slow motion`,
+  );
 });
 
 test("Roger is simulated by real Rapier: gravity integrates on the fixed step", async ({ page }) => {
   await bootGame(page);
 
-  const playerY = readPlayerY(page);
-  const startY = await playerY();
-  await page.waitForTimeout(300);
-  const laterY = await playerY();
+  // A window of FALL_TICKS fixed steps, so the assertion is the same simulation on a 60 fps box and
+  // on a runner drawing 7 fps. What this replaced slept for 300 ms and demanded 0.5 m of fall, and
+  // that is what turned CI red while Rapier was integrating correctly: the loop's backlog cap granted
+  // the runner ~10 steps (0.32 m of fall) where an unloaded box delivers ~18 (1.10 m).
+  const { from, to } = await advanceTicks(page, FALL_TICKS);
+  const steps = expectFell(from, to, FALL_TICKS);
 
-  // Gravity is DEFAULT_GRAVITY { x: 0, y: -24, z: 0 } (packages/shared/src/physics.ts), so 300 ms of
-  // free fall is metres, not float noise. This is the first time anything in this repo has checked
-  // that Rapier actually integrates — every earlier test read a mock's recorded call.
-  expect(laterY).toBeLessThan(startY - 0.5);
+  // The exact oracle. Velocity is written once per fixed step and never interpolated, so n steps must
+  // move vy by exactly gravity × dt × n — no frame rate in the expression, and no dependence on when
+  // the window opened. Verified against CPU-throttled Chrome: −8.00001 m/s measured against −8.00000
+  // for 20 steps at throttle rates 1×, 4×, 8× and 16×, the 8× one drawing 1.4 fps (SMOKE-002).
+  const gain = velocityGain(steps);
+  expect(Math.abs(to.vy - from.vy - gain)).toBeLessThanOrEqual(Math.abs(gain) * 0.01);
+
+  // The metres are asserted alongside it, because a velocity-only oracle would pass a world whose body
+  // integrates speed and never moves. Both numbers are reported, and so is the loop's dropped-tick
+  // counter: on a slow runner it is what distinguishes a slow gate from a broken one.
+  test.info().annotations.push({
+    type: "note",
+    description:
+      `Gravity window: ${steps} fixed steps, ${(from.y - to.y).toFixed(3)} m of fall, ` +
+      `vy ${from.vy.toFixed(2)} → ${to.vy.toFixed(2)} m/s, ` +
+      `${to.droppedTicks} tick(s) dropped by the loop's backlog guard up to this point.`,
+  });
 
   // Asserted as a finding, not encoded as correct: nothing in apps/web or the shipped content gives
   // the hallway blockout colliders, so the world holds exactly one body and the capsule falls
@@ -308,12 +464,11 @@ test("a cutscene freezes the simulation, and a real click on the HUD skip button
     }
   });
 
-  // The player is falling (previous test), which makes its Y a freeze oracle that needs no
-  // cooperation from the render layer: while the simulation is gated, Rapier cannot be stepped.
-  const playerY = readPlayerY(page);
-  const fallingFrom = await playerY();
-  await page.waitForTimeout(250);
-  expect(await playerY()).toBeLessThan(fallingFrom - 0.2);
+  // The player is falling, which makes its Y a freeze oracle that needs no cooperation from the render
+  // layer: while the simulation is gated, Rapier cannot be stepped. Measured in fixed steps rather
+  // than in a 250 ms sleep — see `advanceTicks`.
+  const falling = await advanceTicks(page, FALL_TICKS);
+  expectFell(falling.from, falling.to, FALL_TICKS);
 
   // No in-game trigger exists for this beat — canon leaves the classroom trigger open (CUT-001
   // Note 6, XWR-4) — so the smoke requests it the only supported way left: `request()`, which lands
@@ -324,19 +479,19 @@ test("a cutscene freezes the simulation, and a real click on the HUD skip button
   await expect(page.locator(".rbr2-hud__skip")).toBeVisible();
   await page.waitForFunction(() => globalThis.__rbr2__!.cutscene.simulationPaused === true);
 
-  const frozenStart = await playerY();
-  const ticksAtFreeze = (await readStats(page)()).ticks;
-  await page.waitForTimeout(500);
-  const frozenEnd = await playerY();
-  const ticksAfterFreeze = (await readStats(page)()).ticks;
+  const frozenStart = await readPlayer(page);
+  // The loop must demonstrably keep running while the simulation is gated — that is the only reason
+  // the skip button is clickable mid-beat, since boot wraps the simulation entries and not the frame
+  // (`apps/web/src/boot.ts`'s `createSimulationGate`). Waiting for ticks is what makes that proof real
+  // instead of accidental: on a slow runner, the 500 ms sleep this replaced could straddle zero
+  // frames, and "nothing moved" would then have proved nothing at all.
+  await waitForTicks(page, frozenStart.ticks + FALL_TICKS);
+  const frozenEnd = await readPlayer(page);
 
+  expect(frozenEnd.ticks).toBeGreaterThan(frozenStart.ticks);
   // 07:238 "the game is paused (sim time frozen) while it plays". Asserted exactly, because a gated
   // system is never stepped at all — there is no interpolation to be lenient about.
-  expect(Math.abs(frozenEnd - frozenStart)).toBeLessThan(1e-6);
-  // ...while the loop, the render path and the HUD stay live, which is the only reason the skip
-  // button is clickable mid-beat: boot wraps the simulation entries, not the frame
-  // (`apps/web/src/boot.ts`'s `createSimulationGate`).
-  expect(ticksAfterFreeze).toBeGreaterThan(ticksAtFreeze);
+  expect(Math.abs(frozenEnd.y - frozenStart.y)).toBeLessThan(1e-6);
 
   // A user click on the widget packages/ui built and wired at creation (hud-mount.ts →
   // state.requestSkip()), not a call into the manager. Playwright's own actionability check is part
@@ -353,8 +508,8 @@ test("a cutscene freezes the simulation, and a real click on the HUD skip button
     "cutscene.skipped",
   ]);
 
-  // 08:441 "skips immediately": the world is running again on the other side of the click.
-  const resumedFrom = await playerY();
-  await page.waitForTimeout(250);
-  expect(await playerY()).toBeLessThan(resumedFrom - 0.2);
+  // 08:441 "skips immediately": the world is running again on the other side of the click, and the
+  // fall resumes on the fixed step — same oracle as the gravity test.
+  const resumed = await advanceTicks(page, FALL_TICKS);
+  expectFell(resumed.from, resumed.to, FALL_TICKS);
 });
