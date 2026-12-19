@@ -15,11 +15,23 @@ Everything else a newcomer needs starts at [`README.md`](README.md). The archite
 below is `MERGED`, and the last one, `CHRP-004`, landed as PR #30 (`fcce371`). No packet is
 `IN PROGRESS`, `QUEUED` or `BLOCKED`.
 
-The next move is a human one: **plan Wave 3**. The inputs are already written —
+Wave 3 is now **planned**: [`docs/ws3/README.md`](docs/ws3/README.md) (what "minimally playable" means
+and which three structural blockers stand in the way),
+[`docs/ws3/00_decisions.md`](docs/ws3/00_decisions.md) (D-720…D-739) and
+[`docs/ws3/01_sequence.md`](docs/ws3/01_sequence.md) (fifteen packets in build order, three sub-waves,
+one exit gate each), with eight of the fifteen written up under
+[`docs/packets/`](docs/packets/). **Nothing in the wave is implemented**: no Wave 3 implementation branch
+exists, and every `DRAFTED` row in the Wave 3 table below is a claim about a packet file, not about `main`.
+
+The next move is a human one: **approve [`ARCH-004`](docs/packets/ARCH-004.md)**. It is 3A order 1, the
+only Wave 3 packet permitted to edit `packages/shared/**`, and it changes public interfaces, so 08:417
+requires architecture approval **before code is written**, not at PR time. It is also the packet that
+answers `docs/ws2/PLAN-WS2.md` §8's open question about character-facing physics, and `RNDR-004`,
+`PLY-003` and `PLY-005` are blocked until it merges. The planning inputs are unchanged:
 [What the game actually runs](docs/STATE_OF_THE_GAME.md) scores all 16 canon v0.1 features
-(09:35-50) against trunk and lists what is missing, and
-[Debt carried forward](#debt-carried-forward) is the ledger of open requests. Roughly: the engine and
-its parts are built and tested, and almost none of them are wired into the running game.
+(09:35-50) against trunk, and [Debt carried forward](#debt-carried-forward) is the ledger of open
+requests. Roughly: the engine and its parts are built and tested, and almost none of them are wired
+into the running game — which is what Wave 3 is for.
 
 ## How to tell what is happening right now
 
@@ -90,6 +102,58 @@ critical path and blocked nothing because `visualState` is optional.
 
 **Non-packet branches merged in the same window:** the Wave 2 plan itself
 (`plan/WS2-character-pipeline`, PR #19, `fc9dce3`) and SMOKE-001's close-out (PR #17, `144f852`).
+
+## Wave 3 — third-person control + world containment (planning)
+
+Planned in [`docs/ws3/README.md`](docs/ws3/README.md), ratified in
+[`docs/ws3/00_decisions.md`](docs/ws3/00_decisions.md) — Wave 3 opens **D-720…D-739**; the Architecture
+band it extends stays D-702…D-719 — and sequenced in
+[`docs/ws3/01_sequence.md`](docs/ws3/01_sequence.md). **Row numbers below are that file's build
+orders**, and they are the only order that may be followed: D-721 rejects parallelising this wave,
+because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/render-three.ts` and
+`packages/content/json/zones/north_entrance.json`. Sub-waves: **3A** 1–5 (world + input), **3B** 6–10
+(camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
+is the only packet allowed to lag its sub-wave.
+
+**No Wave 3 code exists yet.** Every row below is a drafted packet or a specified-but-undrafted slot,
+and neither is a claim about `main`. Eight packets are drafted, all written against `e82eb3c`; the other
+seven are fully specified in `01_sequence.md` §§2–4 and get their packet file written immediately
+before pickup — the rule Wave 2 used. `ARCH-004` is the first thing to land and needs human approval
+before it is started, because it changes `packages/shared`.
+
+| # | Packet | Title | Owner | Status |
+| --- | --- | --- | --- | --- |
+| 1 | ARCH-004 | `CameraCommand` + `sendCameraCommand`, optional `IRenderer.raycastScene`, the `IPhysics` read-back trio, four optional `CameraState` fields | Architecture (shared) | **DRAFTED** — [`ARCH-004.md`](docs/packets/ARCH-004.md); **needs human approval before code** (08:417) |
+| 2 | WRLD-002 | Boot consumes the content pack instead of hard-coded world arrays; the hallway stub demoted to fallback | Architecture (shell) + Content | **DRAFTED** — [`WRLD-002.md`](docs/packets/WRLD-002.md); no branch |
+| 3 | WRLD-001 | Prop records → fixed collider bodies; `semanticTag` carried through, added to the prop schema | Physics + Architecture | **DRAFTED** — [`WRLD-001.md`](docs/packets/WRLD-001.md); needs Content sign-off for the schema; no branch |
+| 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **DRAFTED** — [`WRLD-003.md`](docs/packets/WRLD-003.md); 3A's world exit gate; needs Content sign-off |
+| 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **DRAFTED** — [`INP-001.md`](docs/packets/INP-001.md); no branch; last in 3A on purpose |
+| 6 | PLY-002 | Grounded character controller — step-up, slope limit, jump only from grounded — plus the five `physics-rapier` read-backs it owns | Physics | **DRAFTED** — [`PLY-002.md`](docs/packets/PLY-002.md); no branch |
+| 7 | PLY-004 | The first movement system: `IInput` actions + camera yaw → world-space `MovementIntent`; character facing | Game core + Architecture (shell) | **DRAFTED** — [`PLY-004.md`](docs/packets/PLY-004.md); its Notes 1 (where the yaw comes from) must be answered before pickup |
+| 8 | RNDR-004 | The renderer owns the camera: preset table, yaw/pitch/distance clamps, 5-ray occlusion via `raycastScene`, render-side follow spring, `?cam=` | Render | **DRAFTED** — [`RNDR-004.md`](docs/packets/RNDR-004.md); **BLOCKED on `ARCH-004`** |
+| 9 | PLY-003 | LMB / pointer-lock drag sends `yaw` / `pitch`, wheel sends `zoom` inside the preset clamp; nothing else sends camera commands | Render + Input | Specified in `01_sequence.md` §3 — packet file written just before pickup |
+| 10 | WRLD-004 | Visible north-entrance geometry built from prop records; `hallway-stub` stops being the default render path; budget report inside `BACKEND_BUDGET_LIMITS` | Content + Render | Specified in `01_sequence.md` §3 — packet file written just before pickup |
+| 11 | WRLD-005 | `assets/characters/` served from `publicDir`; `assets:validate` covers the served tree and the manifest ↔ record id tie | Content + Architecture | Specified in `01_sequence.md` §4 — first in 3C, because everything downstream fetches those bytes |
+| 12 | RNDR-005 | Character visuals as children of the camera rig (D-405); a `deps.characterAssetSource` seam in boot; capsule fallback named on the overlay | Render | Specified in `01_sequence.md` §4 — packet file written just before pickup |
+| 13 | PLY-005 | `char.roger` bound to the player entity; `char.generic_hall_monitor` placed from content through the same path | Content + Render | Specified in `01_sequence.md` §4 — packet file written just before pickup |
+| 14 | RNDR-006 | e2e visual smoke: character mounted, non-background pixels in the frame-centre box, wall-stop position, orbit/zoom, fallback named | Testing | Specified in `01_sequence.md` §4 — the wave gate's only assertion that something is *visible* |
+| 15 | CUT-002 | `cutscene.pause_catch` — the BUSTED overlay with the camera parked | Cutscene | Specified in `01_sequence.md` §4 — outside the §1 dependency graph, the only packet allowed to lag |
+
+> **Flagged, not decided** (08:388): two deliverables the pre-rewrite plan gave to `WRLD-004` —
+> **zone transitions in both directions** and the **`player.transform` handoff** from shell to game-core
+> — appear in no Wave 3 row *and* in no Wave 4 handoff row of `01_sequence.md`. `bootActiveZones` still
+> hands the renderer exactly one zone at weight 1 (`apps/web/src/renderer-setup.ts:38-44`), so no packet
+> in this wave makes the game cross a zone boundary. Either name the packet that owns them or record
+> them as an explicit Wave 3 non-goal; this tracker does not decide it.
+
+**Wave 4 is pre-booked, not planned.** This tracker reserves no Wave 4 packet IDs; the handoff list is
+`docs/ws3/01_sequence.md` §6, which names five things this wave deliberately leaves undone: `PRNK-001`
+(the prank executor needs the interactable-prompt path in UI and `interactable` tags on props before it has
+anything to aim at), crowd movement and NPC pathfinding (`D-440`, `D-455` — `PLY-005` places one static
+hall monitor and no more), the cafeteria and every other canon zone plus inter-floor travel, prop *meshes*
+(`prop.schema.json` has no model field; a `modelRef` is its own packet), and `UI-003` minimap / `D-712`
+cel-shading / `D-710` audio / a save-envelope version bump / cross-backend shader parity.
+
 
 ## Gate state on `main`
 
