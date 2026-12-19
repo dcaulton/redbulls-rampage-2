@@ -22,14 +22,21 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  CAMERA_PRESET_IDS,
   CHARACTER_ATTACHMENT_PIECES,
   CHARACTER_MORPH_TARGETS,
   CHARACTER_SLOT_NAMES,
   clampMorphInfluence,
   IDENTITY_TRANSFORM,
+  isCameraPresetId,
   isCharacterSlotName,
+  type CameraCommand,
+  type CameraPresetId,
+  type CameraState,
   type CharacterSlotName,
   type CharacterVisualState,
+  type IRenderer,
+  type RayHit,
   type RenderEntity,
 } from "./index";
 
@@ -234,5 +241,209 @@ describe("RenderEntity.visualState", () => {
     expect([capeSlot, fifthMorph, shoeAsPiece]).toHaveLength(3);
   });
 });
+
+/* ── ARCH-004: the camera-control contract (D-726…D-730) ─────────────────────────────────────── */
+
+/**
+ * Same idiom as above: these literals compile or the gate fails, and they are what let `PLY-003` build
+ * commands with no cast. The `@ts-expect-error` lines are the closed union's other half — D-730 gives
+ * the mouse yaw, pitch and zoom only and D-731 forbids roll, so a fifth variant or a misspelled preset
+ * has to stay unconstructible.
+ */
+const yawCommand: CameraCommand = { kind: "yaw", deltaYaw: 0.1 };
+const pitchCommand: CameraCommand = { kind: "pitch", deltaPitch: -0.05 };
+const zoomCommand: CameraCommand = { kind: "zoom", deltaDistance: -0.5 };
+const presetCommand: CameraCommand = { kind: "setPreset", presetId: "over_shoulder" };
+const allCommands: readonly CameraCommand[] = [yawCommand, pitchCommand, zoomCommand, presetCommand];
+
+// @ts-expect-error a fifth command kind is a contract change nothing in D-730 authorises, and roll in particular is refused by D-731.
+const rollCommand: CameraCommand = { kind: "roll", deltaRoll: 0.1 };
+// @ts-expect-error `over-shoulder` with a hyphen is not a preset name, and the union has no room for near-misses.
+const hyphenPreset: CameraPresetId = "over-shoulder";
+// @ts-expect-error a yaw command without its delta is not a command; there is no sensible default for "turn a bit".
+const incompleteYaw: CameraCommand = { kind: "yaw" };
+
+/** A `CameraState` as every caller from ARCH-001 to RNDR-003 wrote it — five keys, no more. */
+const bareCamera: CameraState = {
+  target: { x: 0, y: 1, z: 0 },
+  distance: 6,
+  yaw: 0,
+  pitch: 0.25,
+  fieldOfViewDeg: 60,
+};
+
+/** The same state with all four D-727 fields supplied. */
+const framedCamera: CameraState = {
+  ...bareCamera,
+  presetId: "classic",
+  shoulderOffset: { x: 0.4, y: 0, z: 0 },
+  headHeight: 1.6,
+  followStiffness: 0.35,
+};
+
+// @ts-expect-error there is no `roll` on `CameraState` either (D-731): the rig cannot express it, so the contract must not offer it.
+const cameraWithRoll: CameraState = { ...bareCamera, roll: 0.2 };
+
+/** Keys of an interface whose members may be omitted — how "optional" gets pinned here. */
+type OptionalKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[keyof T];
+
+/**
+ * `IRenderer`'s optional members, exactly: `raycastScene` (D-728 — absence *is* the report "this
+ * renderer has no occlusion") and the pre-existing `onDeviceLost`. `sendCameraCommand` is deliberately
+ * absent from that set: a renderer that cannot take a command cannot be orbited, and `PLY-003`'s
+ * "nothing else sends camera commands" is only assertable against a surface every renderer has.
+ */
+type ExpectedOptional = "onDeviceLost" | "raycastScene";
+const optionalRendererMembers: OptionalKeys<IRenderer>[] = ["onDeviceLost", "raycastScene"];
+const optionalMembersPin: [ExpectedOptional] extends [OptionalKeys<IRenderer>]
+  ? [OptionalKeys<IRenderer>] extends [ExpectedOptional]
+    ? true
+    : never
+  : never = true;
+
+/** A compile check that the command channel's signature is the one `PLY-003` calls. */
+const sendCameraCommand: IRenderer["sendCameraCommand"] = (command: CameraCommand): void => {
+  void command.kind;
+};
+
+/** The ray's optionality is a value-level fact too: `?.` is the only correct way to ask. */
+const askForOcclusion = (renderer: Pick<IRenderer, "raycastScene">): RayHit | null =>
+  renderer.raycastScene?.({ x: 0, y: 1, z: 0 }, { x: 0, y: 0, z: -1 }, 5) ?? null;
+
+describe("CAMERA_PRESET_IDS", () => {
+  it("is the four framings D-726 names, in his order", () => {
+    // The names are contract; the numbers behind them are `render-three`'s. The sequence is asserted
+    // because a fifth name means a new row in `CAMERA_PRESETS`, in `settings.cameraPreset` and in the
+    // `?cam=` debug handle at the same time.
+    expect([...CAMERA_PRESET_IDS]).toEqual(["over_shoulder", "classic", "close", "wide"]);
+    expect(new Set(CAMERA_PRESET_IDS).size).toBe(CAMERA_PRESET_IDS.length);
+  });
+});
+
+describe("isCameraPresetId", () => {
+  it("accepts every name the union declares", () => {
+    for (const name of CAMERA_PRESET_IDS) expect(isCameraPresetId(name)).toBe(true);
+  });
+
+  it("rejects near-misses instead of coercing them", () => {
+    // `?cam=<arbitrary string>` arrives from a URL (D-726), so this predicate is the only thing between
+    // a typo in an address bar and a framing the renderer never built.
+    for (const value of [
+      "",
+      "over-shoulder",
+      "OVER_SHOULDER",
+      " over_shoulder",
+      "third_person",
+      "wide ",
+    ]) {
+      expect(isCameraPresetId(value)).toBe(false);
+    }
+  });
+
+  it("narrows an untrusted string so a caller can index the preset table without a cast", () => {
+    const trusted: CameraPresetId[] = ["classic", "hallway", "close"].filter(isCameraPresetId);
+    expect(trusted).toEqual(["classic", "close"]);
+  });
+});
+
+describe("CameraCommand", () => {
+  it("discriminates on `kind` and nothing else", () => {
+    // An exhaustive switch with no `default`: it stops compiling the day a variant is added without
+    // this being revisited. `PLY-003` (input → command) and `RNDR-004` (command → rig) both switch on
+    // `kind`, and neither may fall through quietly.
+    const label = (command: CameraCommand): string => {
+      switch (command.kind) {
+        case "yaw":
+          return `yaw ${command.deltaYaw}`;
+        case "pitch":
+          return `pitch ${command.deltaPitch}`;
+        case "zoom":
+          return `zoom ${command.deltaDistance}`;
+        case "setPreset":
+          return `preset ${command.presetId}`;
+      }
+    };
+    expect(allCommands.map(label)).toEqual([
+      "yaw 0.1",
+      "pitch -0.05",
+      "zoom -0.5",
+      "preset over_shoulder",
+    ]);
+  });
+
+  it("carries a delta in three variants and an id in the fourth", () => {
+    // Deltas, never absolutes: the caller must not need the rig's current clamped value to build a
+    // command, because D-730 gives the clamps to the renderer. Only `setPreset` names something.
+    expect([yawCommand, pitchCommand, zoomCommand].map((c) => c.kind)).toEqual([
+      "yaw",
+      "pitch",
+      "zoom",
+    ]);
+    expect(presetCommand).toEqual({ kind: "setPreset", presetId: "over_shoulder" });
+  });
+
+  it("keeps roll and half-specified commands unconstructible", () => {
+    expect([rollCommand, incompleteYaw]).toHaveLength(2);
+  });
+
+  it("gives every renderer the command channel while the ray stays optional", () => {
+    // The two halves of D-728/D-730's asymmetry in one assertion: the command surface is required, the
+    // scene ray is not.
+    expect(typeof sendCameraCommand).toBe("function");
+    expect(optionalRendererMembers.slice().sort()).toEqual(["onDeviceLost", "raycastScene"]);
+    expect(optionalMembersPin).toBe(true);
+  });
+
+  it("answers `null` for a renderer that never defines the ray", () => {
+    // D-728: absence means "no occlusion", and `?.` is the only correct way to ask. Making this method
+    // required would force every fake in `packages/testing` to grow a scene graph to lie to.
+    expect(askForOcclusion({})).toBeNull();
+    const hit: RayHit = {
+      entityId: "hallway.wall.north",
+      point: { x: 0, y: 1, z: -2 },
+      normal: { x: 0, y: 0, z: 1 },
+      distance: 2,
+    };
+    expect(askForOcclusion({ raycastScene: () => hit })).toBe(hit);
+  });
+});
+
+describe("CameraState", () => {
+  it("adds nothing to a state that does not use the new fields", () => {
+    // The acceptance bar D-727 names: every existing `CameraState` literal — `DEFAULT_CAMERA_STATE`,
+    // `DEFAULT_CHASE_CAMERA`, both apps' boot paths — keeps compiling and keeps its key set. Absent
+    // rather than present-and-undefined is what keeps a debug dump byte-identical.
+    expect(Object.keys(bareCamera).sort()).toEqual([
+      "distance",
+      "fieldOfViewDeg",
+      "pitch",
+      "target",
+      "yaw",
+    ]);
+    expect(JSON.parse(JSON.stringify(bareCamera))).toEqual(bareCamera);
+  });
+
+  it("carries all four D-727 fields through JSON unchanged", () => {
+    // `CameraState` is plain data across the adapter boundary (07 "Renderer abstraction"), so the new
+    // fields must survive a structured clone exactly as `visualState` must.
+    expect(JSON.parse(JSON.stringify(framedCamera))).toEqual(framedCamera);
+    expect(framedCamera.presetId).toBe("classic");
+  });
+
+  it("keeps `followStiffness: 0` distinct from omitting it", () => {
+    // `0` is a legal tuning value — "the spring may lag as far as the rig allows" — while omission is
+    // "use the renderer's default". Collapsing them would silently re-stiffen every loose follow.
+    const loose: CameraState = { ...bareCamera, followStiffness: 0 };
+    const unspecified: CameraState = { ...bareCamera };
+    expect(loose.followStiffness).toBe(0);
+    expect("followStiffness" in unspecified).toBe(false);
+  });
+
+  it("keeps roll out of the framing", () => {
+    expect([cameraWithRoll, hyphenPreset]).toHaveLength(2);
+  });
+});
+
+
 
 

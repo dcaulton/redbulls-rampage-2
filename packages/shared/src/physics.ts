@@ -90,16 +90,37 @@ export interface IPhysics {
   applyImpulse(id: EntityId, impulse: Vector3): void;
   setKinematicTarget(id: EntityId, target: Transform): void;
 
+  /**
+   * Where the adapter actually put a body (D-739).
+   *
+   * Both shipped adapters have answered this since GRND-001 (`rapier-physics.ts:286`,
+   * `mock-physics.ts:143`); it was absent from the contract, which forced `apps/web/src/boot.ts` to
+   * widen the type locally and left GRND-001b's read-back request open. It is on the contract now, so
+   * a movement system in `game-core` may read where its character ended up without importing an
+   * adapter — the package boundary in 07 "Package dependency rules" is the reason this half of the
+   * read-back has to be here rather than in `game-core`.
+   */
+  getTransform(id: EntityId): Transform;
+  /** Body velocity in world units per second — the other half of the same read-back (D-739). */
+  getVelocity(id: EntityId): Vector3;
+
   raycast(origin: Vector3, dir: Vector3, maxDist: number, filter?: QueryFilter): RayHit | null;
   queryShape(shape: ColliderShape, pose: Transform, filter?: QueryFilter): QueryResult[];
 
   drainCollisionEvents(): CollisionEvent[];
   drainTriggerEvents(): TriggerEvent[];
 
+  /**
+   * World health in one call: is there a world, is its WASM resident, how many bodies, what step
+   * rate. Contract since D-739 — the boot report's `physicsWasmLoaded` and the debug overlay's physics
+   * segment both need it, which is what made the old "debug helper, not contract" comment false.
+   */
+  status(): PhysicsStatus;
+
   dispose(): void;
 }
 
-/** Helper for debug overlay and tests: does the world exist yet? */
+/** What `IPhysics.status()` answers (D-739: contract, not a debug-only helper). */
 export interface PhysicsStatus {
   readonly initialised: boolean;
   readonly wasmLoaded: boolean;

@@ -49,13 +49,23 @@ export {
 
 export {
   applyCameraAspect,
+  applyCameraCommand,
   applyCameraState,
+  CAMERA_DISTANCE_MAX,
+  CAMERA_DISTANCE_MIN,
   CAMERA_FAR,
   CAMERA_NEAR,
+  CAMERA_PITCH_MAX,
+  CAMERA_PITCH_MIN,
+  CAMERA_PRESETS,
+  clampCameraDistance,
+  clampCameraPitch,
   createCamera,
   DEFAULT_CAMERA_STATE,
   MIN_CAMERA_HEIGHT,
   orbitPosition,
+  wrapYaw,
+  type CameraPresetFrame,
   type OrbitPosition,
 } from "./camera-rig";
 

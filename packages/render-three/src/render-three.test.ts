@@ -18,7 +18,12 @@ import {
   type BackendRenderStats,
   type BackendRenderer,
 } from "./backend-port";
-import { DEFAULT_CAMERA_STATE } from "./camera-rig";
+import {
+  CAMERA_DISTANCE_MAX,
+  CAMERA_PITCH_MIN,
+  CAMERA_PRESETS,
+  DEFAULT_CAMERA_STATE,
+} from "./camera-rig";
 import { HALLWAY_MAIN_ZONE, HALLWAY_MAIN_ZONE_LITERAL, HALLWAY_STUB_RENDERABLES } from "./hallway-stub";
 import {
   createThreeRenderer,
@@ -476,6 +481,206 @@ describe("ThreeRenderer camera", () => {
   });
 });
 
+/* ── ARCH-004: the command channel and the scene ray (D-728 / D-730) ───────────────────────────── */
+
+describe("ThreeRenderer.sendCameraCommand", () => {
+  it("moves the adapter's own camera without waiting for a frame", () => {
+    // The whole reason the method is on the contract: input arrives between frames, and the adapter is
+    // the only thing that knows the rig's current clamped values.
+    const { renderer } = rig();
+    renderer.sendCameraCommand({ kind: "yaw", deltaYaw: Math.PI / 2 });
+    expect(renderer.currentCameraState().yaw).toBeCloseTo(Math.PI / 2, 12);
+    expect(cameraOf(renderer).position.x).toBeCloseTo(
+      DEFAULT_CAMERA_STATE.distance * Math.cos(DEFAULT_CAMERA_STATE.pitch),
+      5,
+    );
+  });
+
+  it("applies its own clamps to a delta the caller had no business sending", () => {
+    // The renderer stays policy-free about *what a command means* and total about *what the rig will
+    // tolerate* (D-730). A wheel spun far enough must park at the envelope, not fly past it.
+    const { renderer } = rig();
+    renderer.sendCameraCommand({ kind: "zoom", deltaDistance: 500 });
+    expect(renderer.currentCameraState().distance).toBe(CAMERA_DISTANCE_MAX);
+    renderer.sendCameraCommand({ kind: "pitch", deltaPitch: -50 });
+    expect(renderer.currentCameraState().pitch).toBe(CAMERA_PITCH_MIN);
+    // The eye still respects RNDR-001a's floor clamp — the two bounds compose instead of fighting.
+    expect(cameraOf(renderer).position.y).toBeGreaterThanOrEqual(0.25);
+  });
+
+  it("drops a non-finite delta without touching the rig or the projection", () => {
+    // A pointer-lock handler that has not seen a movementX yet, or a `NaN` that leaked in from a
+    // normalisation elsewhere, must leave the frame as it was rather than re-aim the camera.
+    const { renderer } = rig();
+    const before = renderer.currentCameraState();
+    const beforePosition = cameraOf(renderer).position.clone();
+    const beforeProjection = cameraOf(renderer).projectionMatrix.elements.join(",");
+    renderer.sendCameraCommand({ kind: "yaw", deltaYaw: NaN });
+    renderer.sendCameraCommand({ kind: "zoom", deltaDistance: Infinity });
+    expect(renderer.currentCameraState()).toBe(before);
+    expect(cameraOf(renderer).position.distanceTo(beforePosition)).toBe(0);
+    expect(cameraOf(renderer).projectionMatrix.elements.join(",")).toBe(beforeProjection);
+  });
+
+  it("switches framing through a preset while keeping the player's heading", () => {
+    const { renderer } = rig();
+    renderer.sendCameraCommand({ kind: "yaw", deltaYaw: 1 });
+    renderer.sendCameraCommand({ kind: "setPreset", presetId: "wide" });
+    const state = renderer.currentCameraState();
+    expect(state.presetId).toBe("wide");
+    expect(state.distance).toBe(CAMERA_PRESETS.wide.distance);
+    expect(cameraOf(renderer).fov).toBe(CAMERA_PRESETS.wide.fieldOfViewDeg);
+    expect(state.yaw).toBeCloseTo(1, 12);
+  });
+
+  it("is overridden by the next frame's camera, and says so", () => {
+    // The authority caveat ARCH-004 deliberately leaves to RNDR-004: `update` re-applies
+    // `RenderFrame.camera`, and `apps/web/src/boot.ts` still derives that state from the player
+    // transform every tick. This pins today's real behaviour so RNDR-004's fix lands here as a
+    // deliberate edit rather than as a silent regression somewhere else.
+    const { renderer } = rig();
+    renderer.sendCameraCommand({ kind: "yaw", deltaYaw: Math.PI / 2 });
+    renderer.update(frame(1, 0, DEFAULT_CAMERA_STATE));
+    expect(renderer.currentCameraState().yaw).toBe(DEFAULT_CAMERA_STATE.yaw);
+  });
+});
+
+describe("ThreeRenderer.raycastScene", () => {
+  /** One unit cube at the origin; every ray below runs along +Z through it. */
+  function cubeAtOrigin(tiltDeg = 0): RenderEntity {
+    const half = (tiltDeg * Math.PI) / 360;
+    return {
+      entityId: "entity.roger",
+      primitive: { kind: "box", size: { x: 1, y: 1, z: 1 } },
+      transform: {
+        position: { x: 0, y: 0, z: 0 },
+        rotation: { x: Math.sin(half), y: 0, z: 0, w: Math.cos(half) },
+      },
+    };
+  }
+
+  const along = { x: 0, y: 0, z: 1 };
+  const fromBehind = { x: 0, y: 0, z: -5 };
+
+  it("answers with the nearest mesh, its name, its face and its range", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin());
+    const hit = renderer.raycastScene(fromBehind, along, 20);
+    expect(hit).not.toBeNull();
+    // The `entity:` prefix is adapter bookkeeping; a hit reports the id a developer typed (D-728).
+    expect(hit?.entityId).toBe("entity.roger");
+    expect(hit?.distance).toBeCloseTo(4.5, 6);
+    expect(hit?.point).toEqual({ x: 0, y: 0, z: -0.5 });
+    expect(hit?.normal).toEqual({ x: 0, y: 0, z: -1 });
+  });
+
+  it("answers with level geometry, named as the stub named it", async () => {
+    // Occlusion is mostly *walls*, and walls live under the zone root rather than the entity root. A
+    // query that walked only entities would let the camera sit inside a corridor unseen.
+    const { renderer } = rig();
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    const hit = renderer.raycastScene({ x: 0, y: 3, z: 0 }, { x: 0, y: -1, z: 0 }, 10);
+    expect(hit?.entityId).toBe("hallway.floor");
+    expect(hit?.distance).toBeCloseTo(3, 6);
+    expect(hit?.normal).toEqual({ x: 0, y: 1, z: 0 });
+  });
+
+  it("reports the hit face's world-space normal, not its object-space one", () => {
+    // three hands back the vertex normal in object space (`sceneHitNormal`'s comment). Tilting the box
+    // 45° about X is what makes the difference visible: an unconverted normal would sit on an axis.
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin(45));
+    const hit = renderer.raycastScene(fromBehind, along, 20);
+    expect(hit).not.toBeNull();
+    expect(Math.abs(hit!.normal.y)).toBeGreaterThan(0.5);
+    expect(hit!.normal.z).toBeLessThan(-0.5);
+    expect(Math.hypot(hit!.normal.x, hit!.normal.y, hit!.normal.z)).toBeCloseTo(1, 6);
+  });
+
+  it("answers null for a ray that reaches nothing", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin());
+    // Short of the cube, and past it: `maxDistance` is honoured, so an arm length is a real bound.
+    expect(renderer.raycastScene(fromBehind, along, 4)).toBeNull();
+    expect(renderer.raycastScene({ x: 0, y: 0, z: 5 }, along, 20)).toBeNull();
+  });
+
+  it("answers null for a degenerate ray instead of guessing", () => {
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin());
+    const degenerate: Array<readonly [string, () => unknown]> = [
+      ["a non-finite origin", () => renderer.raycastScene({ x: NaN, y: 0, z: -5 }, along, 20)],
+      ["a non-finite direction", () => renderer.raycastScene(fromBehind, { x: 0, y: NaN, z: 1 }, 20)],
+      ["a non-finite distance", () => renderer.raycastScene(fromBehind, along, NaN)],
+      ["a zero distance", () => renderer.raycastScene(fromBehind, along, 0)],
+      ["a negative distance", () => renderer.raycastScene(fromBehind, along, -1)],
+      ["a zero-length direction", () => renderer.raycastScene(fromBehind, { x: 0, y: 0, z: 0 }, 20)],
+    ];
+    // Each of these has a legal-looking answer the rig must refuse: a degenerate ray has no *nearest*
+    // hit, and a pull distance derived from `NaN` is how a camera ends up inside a wall for good
+    // (D-729's pull-in is measured in exactly this number).
+    for (const [label, ask] of degenerate) {
+      expect(ask(), label).toBeNull();
+    }
+  });
+
+  it("skips an invisible node and everything under it", () => {
+    // `Raycaster` does not consult `visible`, so the walk has to (D-728). A zone that has streamed out
+    // to weight 0 has to stop occluding the moment it stops drawing.
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin());
+    meshOf(renderer, "entity.roger").visible = false;
+    expect(renderer.raycastScene(fromBehind, along, 20)).toBeNull();
+  });
+
+  it("drops a zone that has streamed out", async () => {
+    const { renderer } = rig();
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    const down = { x: 0, y: -1, z: 0 };
+    expect(renderer.raycastScene({ x: 0, y: 3, z: 0 }, down, 10)).not.toBeNull();
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 0 }]);
+    expect(renderer.raycastScene({ x: 0, y: 3, z: 0 }, down, 10)).toBeNull();
+  });
+
+  it("prunes an excluded entity's whole subtree, not just the node a hit named", () => {
+    // The point of D-729's exclusion list: the camera ray must be able to ignore the character it is
+    // following. A gltf character is a *subtree* sharing one stamped id, so matching per-node would
+    // leave its arms in the way.
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin());
+    expect(renderer.raycastScene(fromBehind, along, 20, { excludeEntityIds: ["entity.roger"] })).toBeNull();
+    // An id that is not there changes nothing.
+    expect(
+      renderer.raycastScene(fromBehind, along, 20, { excludeEntityIds: ["entity.microwave"] }),
+    ).not.toBeNull();
+  });
+
+  it("answers null for a semantic-tag filter while nothing is tagged", () => {
+    // Honest rather than convenient: nothing authors `userData.semanticTag` until WRLD-001's prop
+    // records, so a tag-filtered query has to miss rather than pretend to have filtered.
+    const { renderer } = rig();
+    renderer.createOrUpdateEntity(cubeAtOrigin());
+    expect(renderer.raycastScene(fromBehind, along, 20, { onlySemanticTags: ["wall"] })).toBeNull();
+  });
+
+  it("does not let VFX stand in front of the camera", () => {
+    // The VFX root is deliberately not walked: markers are translucent with `depthWrite: false`, so
+    // they paint over the scene without ever being something to keep the camera out of.
+    const { renderer } = rig();
+    renderer.spawnVfx(cueAt());
+    expect(renderer.stats.vfxActive).toBe(1);
+    expect(renderer.raycastScene({ x: 0, y: 1, z: -5 }, { x: 0, y: 1, z: 1 }, 20)).toBeNull();
+  });
+
+  it("never answers from the lights or the camera it shares the scene with", () => {
+    // The scene's own children must not be queryable: a rig that hits its own camera computes an arm
+    // length of zero and pulls itself inside the level permanently.
+    const { renderer } = rig();
+    expect(renderer.sceneGraph().children.length).toBeGreaterThan(0);
+    expect(renderer.raycastScene({ x: 0, y: 0, z: 0 }, along, 100)).toBeNull();
+  });
+});
+
 describe("ThreeRenderer frame calls", () => {
   it("pushes the scene and camera to the backend and records its counters", async () => {
     const setup = await initialised();
@@ -592,6 +797,10 @@ describe("ThreeRenderer dispose", () => {
     expect(() => renderer.removeEntity("entity.roger")).toThrow(RendererDisposedError);
     expect(() => renderer.spawnVfx(cueAt())).toThrow(RendererDisposedError);
     expect(() => renderer.setCameraState(DEFAULT_CAMERA_STATE)).toThrow(RendererDisposedError);
+    expect(() => renderer.sendCameraCommand({ kind: "yaw", deltaYaw: 0.1 })).toThrow(RendererDisposedError);
+    expect(() => renderer.raycastScene({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }, 10)).toThrow(
+      RendererDisposedError,
+    );
     await expect(renderer.setActiveZones([])).rejects.toBeInstanceOf(RendererDisposedError);
   });
 });

@@ -32,17 +32,22 @@ import {
   Group,
   HemisphereLight,
   MeshBasicMaterial,
+  Raycaster,
   Scene,
   SphereGeometry,
+  Vector3 as ThreeVector3,
   type Object3D,
   type PerspectiveCamera,
 } from "three";
 import type {
   ActiveZone,
+  CameraCommand,
   CameraState,
   EntityId,
   IRenderer,
   QualityTier,
+  QueryFilter,
+  RayHit,
   RenderEntity,
   RenderFrame,
   RendererBackend,
@@ -50,6 +55,7 @@ import type {
   RendererOptions,
   Transform,
   VfxCue,
+  Vector3,
 } from "@rbr2/shared";
 
 import {
@@ -67,6 +73,7 @@ import {
 } from "./budgets";
 import {
   applyCameraAspect,
+  applyCameraCommand,
   applyCameraState,
   createCamera,
   DEFAULT_CAMERA_STATE,
@@ -198,6 +205,12 @@ export class ThreeRenderer implements IRenderer {
   private readonly ledger = new ResourceLedger();
   private readonly visuals = new VisualResources(this.ledger);
   private readonly poses = new PoseBuffer();
+  /**
+   * Reused for {@link raycastScene}. One per adapter, re-`set()` on every call: `Raycaster` keeps only
+   * `near`/`far`/`params` as state, and the query path is synchronous, so there is nothing for a second
+   * instance to buy — and five calls a frame (`RNDR-004`, D-729) should not allocate five raycasters.
+   */
+  private readonly sceneRay = new Raycaster();
   private readonly entities = new Map<EntityId, EntityVisual>();
   private readonly labels = new Map<EntityId, string>();
   private readonly zones: ZoneRoots;
@@ -499,6 +512,86 @@ export class ThreeRenderer implements IRenderer {
   }
 
   /**
+   * Applies one camera-control intent to this adapter's own rig (D-730).
+   *
+   * The command lands on the state the adapter already holds rather than on a state the caller
+   * supplies — that is the split D-730 draws: the input layer says "yaw by 0.1 rad", the rig decides
+   * what that means against its own clamps. {@link applyCameraCommand} owns the arithmetic, the clamps
+   * and the drop-on-invalid rule, so this stays a delegation and cannot grow policy of its own.
+   *
+   * **Authority caveat, flagged for `RNDR-004`.** `update` and `render` re-apply `RenderFrame.camera`,
+   * and `apps/web/src/boot.ts` still derives that state from the player transform every frame. A command
+   * sent here is therefore correct until the next frame arrives, and it only *sticks* once the frame
+   * callback stops overwriting what the rig was told. This packet ships the channel, not the ownership
+   * of camera truth — two sources of camera truth is precisely what `RNDR-004` is chartered to resolve
+   * (its packet notes already name the live pitch bug as that failure mode in the wild).
+   */
+  sendCameraCommand(command: CameraCommand): void {
+    this.assertUsable("sendCameraCommand");
+    const next = applyCameraCommand(this.cameraState, command);
+    // `applyCameraCommand` returns the same object when it drops invalid input; re-applying an
+    // unchanged state would move nothing but would still touch the projection matrix.
+    if (next === this.cameraState) return;
+    this.applyCamera(next);
+  }
+
+  /**
+   * Nearest hit in the geometry this adapter built — zone content and entity visuals, nothing else
+   * (D-728).
+   *
+   * Implemented rather than stubbed, because D-728 makes *not defining this method* the report of "no
+   * occlusion". An adapter that does define one has to answer honestly: a false hit pulls the camera
+   * inside a wall that is not there, and a missed hit draws the player through one. What counts as
+   * walkable, and what is deliberately skipped, is {@link collectSceneQueryTargets}.
+   */
+  raycastScene(
+    origin: Vector3,
+    dir: Vector3,
+    maxDistance: number,
+    filter?: QueryFilter,
+  ): RayHit | null {
+    this.assertUsable("raycastScene");
+    if (!finiteVec(origin) || !finiteVec(dir)) return null;
+    if (!Number.isFinite(maxDistance) || maxDistance <= 0) return null;
+
+    const originVec = new ThreeVector3(origin.x, origin.y, origin.z);
+    const direction = new ThreeVector3(dir.x, dir.y, dir.z);
+    // A zero-length direction has no nearest hit to report — every point on the ray is equally close.
+    if (direction.lengthSq() < 1e-12) return null;
+    direction.normalize();
+
+    const excluded = new Set<string>(filter?.excludeEntityIds ?? []);
+    const onlyTags = filter?.onlySemanticTags ? new Set<string>(filter.onlySemanticTags) : null;
+    const targets: Object3D[] = [];
+    const ids = new Map<Object3D, string>();
+    // Only the zone and entity roots are walked. The camera and the two lights are scene children but
+    // not geometry; the VFX root is skipped on purpose — a marker puff is translucent with
+    // `depthWrite: false`, so it paints over the scene without ever standing in front of it.
+    for (const root of [this.zoneRoot, this.entityRoot]) {
+      collectSceneQueryTargets(root, null, null, excluded, onlyTags, targets, ids);
+    }
+    if (targets.length === 0) return null;
+
+    // The graph's world matrices are refreshed here rather than assumed from the last render: a query
+    // can legally arrive before the first frame (a test, or a cutscene framing a shot).
+    this.scene.updateMatrixWorld();
+    this.sceneRay.set(originVec, direction);
+    this.sceneRay.near = 0;
+    this.sceneRay.far = maxDistance;
+    const hits = this.sceneRay.intersectObjects(targets, false);
+    const hit = hits[0];
+    if (hit === undefined) return null;
+
+    return {
+      entityId: ids.get(hit.object) ?? hit.object.name,
+      point: { x: hit.point.x, y: hit.point.y, z: hit.point.z },
+      normal: sceneHitNormal(hit, direction),
+      // three measures this from the ray origin, which is what an arm length is made of.
+      distance: hit.distance,
+    };
+  }
+
+  /**
    * Loads one committed character asset and upgrades every entity waiting for it.
    *
    * This is the seam the DSGN-002 (XWR-3) designer preview will use: it resolves before the
@@ -765,6 +858,93 @@ export class ThreeRenderer implements IRenderer {
   private assertUsable(method: string): void {
     if (this.disposed) throw new RendererDisposedError(method);
   }
+}
+
+/** Every component of a shared `Vector3` is a usable number. */
+function finiteVec(value: Vector3): boolean {
+  return Number.isFinite(value.x) && Number.isFinite(value.y) && Number.isFinite(value.z);
+}
+
+/**
+ * What a scene node *is* called, for the `RayHit.entityId` a scene query reports (D-728).
+ *
+ * Order matters. A character instance carries `userData.entityId` — the adapter stamps it when a gltf
+ * replaces a placeholder box (`installCharacterInstances`) — an entity visual's node is named
+ * `entity:<id>`, and level geometry is named for what it is (`hallway.wall.north`). So the stamped id
+ * wins, then the name with the `entity:` prefix stripped, and a hit reports something a developer can
+ * grep for rather than a generated number: `entity.npc_roger_a` for a body, `hallway.wall.north` for a
+ * wall. Returns `null` for an unnamed node, which lets the caller fall back to the nearest named
+ * ancestor.
+ */
+function sceneObjectIdOf(node: Object3D): string | null {
+  const stamped = node.userData?.entityId;
+  if (typeof stamped === "string" && stamped.length > 0) return stamped;
+  const name = node.name;
+  if (typeof name !== "string" || name.length === 0) return null;
+  return name.startsWith("entity:") ? name.slice("entity:".length) : name;
+}
+
+/**
+ * Gathers the nodes a scene query may answer with, remembering what each one is called.
+ *
+ * Four rules, each one a way the camera could otherwise be lied to:
+ *  - An invisible node and its whole subtree are skipped. `Raycaster` never consults `visible`, and a
+ *    zone streamed out at weight 0 has to stop occluding the moment it stops drawing.
+ *  - A node whose resolved id is excluded prunes its subtree. Excluding a character means its instance
+ *    *and every part of it*, not just whichever node the hit happened to name.
+ *  - Meshes only. This deliberately does not reuse `resources.ts`'s `isRenderable`: that predicate
+ *    counts `Points`, `Line` and `Sprite` for draw-call purposes, and none of them stand in front of a
+ *    camera.
+ *  - `onlySemanticTags` matches the *nearest* tag, inherited downward from an ancestor. Nothing authors
+ *    `userData.semanticTag` yet — that arrives with `WRLD-001`'s prop records — so today a tag-filtered
+ *    query honestly answers `null` instead of quietly ignoring the filter. D-729's exclusion list
+ *    becomes expressible the day the tags exist; a filter that passes everything would be worse than no
+ *    filter, because it would look implemented.
+ */
+function collectSceneQueryTargets(
+  node: Object3D,
+  inheritedId: string | null,
+  inheritedTag: string | null,
+  excluded: ReadonlySet<string>,
+  onlyTags: ReadonlySet<string> | null,
+  out: Object3D[],
+  ids: Map<Object3D, string>,
+): void {
+  if (node.visible === false) return;
+  const resolvedId = sceneObjectIdOf(node) ?? inheritedId;
+  if (resolvedId !== null && excluded.has(resolvedId)) return;
+  const stampedTag = node.userData?.semanticTag;
+  const tag = typeof stampedTag === "string" ? stampedTag : inheritedTag;
+  if ((node as { isMesh?: boolean }).isMesh === true) {
+    if (onlyTags === null || (tag !== null && onlyTags.has(tag))) {
+      out.push(node);
+      // `rbr2.zones` / `rbr2.entities` are named, so an otherwise unnamed node still resolves to the
+      // root it came from. Nothing the renderer builds reaches the empty-string case.
+      ids.set(node, resolvedId ?? node.name);
+    }
+  }
+  for (const child of node.children) {
+    collectSceneQueryTargets(child, resolvedId, tag, excluded, onlyTags, out, ids);
+  }
+}
+
+/**
+ * The hit face's normal in world space.
+ *
+ * three returns the *interpolated vertex* normal in object space (`Mesh.js`,
+ * `checkGeometryIntersection`, r0.187), so it means nothing to a camera until it is rotated by the hit
+ * node's world transform. `transformDirection` takes the upper 3×3 and renormalises — correct for every
+ * node this wave builds, all of which are uniformly scaled (geometry carries the extents, `scale` stays
+ * 1). A non-uniformly scaled prop would need the inverse-transpose instead, and the day one is authored
+ * is the day that becomes a test.
+ *
+ * A geometry with no normal attribute gives `undefined`; for an occlusion query the honest stand-in is
+ * "the face pointed back at the ray", which is the negated direction.
+ */
+function sceneHitNormal(hit: { normal?: ThreeVector3; object: Object3D }, dir: ThreeVector3): Vector3 {
+  if (hit.normal === undefined) return { x: -dir.x, y: -dir.y, z: -dir.z };
+  const world = hit.normal.clone().transformDirection(hit.object.matrixWorld).normalize();
+  return { x: world.x, y: world.y, z: world.z };
 }
 
 /**

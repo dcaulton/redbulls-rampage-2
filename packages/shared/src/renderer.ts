@@ -7,11 +7,19 @@
  *   - game-core never touches Three.js objects: entities are plain descriptors.
  *   - VFX cues reference content IDs, never Three.js classes.
  *   - The renderer owns quality-tier degradation and must not change gameplay.
+ *
+ * The camera-control half is an addition, not a transcription: `CameraCommand`, `sendCameraCommand`
+ * and the optional `raycastScene` come from Wave 3 (D-726…D-730, packet `ARCH-004`), because 07 lists
+ * no camera-command channel — `setCameraState` was the whole surface, which is why nothing in the tree
+ * can orbit the camera yet.
  */
 
 import type { EntityId, VfxId, ZoneId } from "./ids";
 import type { Transform, Vector3 } from "./geometry";
 import type { QualityTier, RendererBackend } from "./events";
+// The scene query reuses the physics ray's types rather than minting a second hit shape (D-728): one
+// question, one answer type. `physics.ts` imports only `ids` and `geometry`, so this adds no cycle.
+import type { QueryFilter, RayHit } from "./physics";
 
 export interface RendererOptions {
   /** Force a backend rather than auto-detecting. Used by tests and the debug overlay. */
@@ -190,6 +198,43 @@ export interface VfxCue {
   readonly scale?: number;
 }
 
+/**
+ * The four camera framings Wave 3 ships, in D-726's order.
+ *
+ * The *names* are contract; the *values* (distance, pitch, shoulder offset, head height) are named
+ * data in `packages/render-three/src/camera-rig.ts`, because framing is presentation and the renderer
+ * owns presentation (07 "Renderer abstraction"). Two callers already carry this closed union — the
+ * `setPreset` variant below and `settings.cameraPreset` in the v1 save envelope (D-726) — which is why
+ * the set lives here rather than in the renderer (D-727, D-738): a name two packages must agree on is
+ * a shared name.
+ */
+export const CAMERA_PRESET_IDS = ["over_shoulder", "classic", "close", "wide"] as const;
+
+export type CameraPresetId = (typeof CAMERA_PRESET_IDS)[number];
+
+/** True for exactly the four preset names; every other string — near-misses included — is false. */
+export function isCameraPresetId(value: string): value is CameraPresetId {
+  return (CAMERA_PRESET_IDS as readonly string[]).includes(value);
+}
+
+/**
+ * One camera-control intent, as the input layer means it (D-730).
+ *
+ * Deltas, not absolute values: `apps/web` captures pointer and wheel events and translates them, the
+ * renderer applies them to the rig it owns and keeps the clamps. That split is why this is a command
+ * union instead of a second `CameraState` — a state would require the caller to know the current
+ * clamp, and D-730 gives the clamp to the renderer ("the renderer stays policy-free and keeps only
+ * the clamps").
+ *
+ * There is no `roll` variant because the rig refuses to roll (D-731): the type cannot offer what the
+ * camera is not allowed to do.
+ */
+export type CameraCommand =
+  | { readonly kind: "yaw"; readonly deltaYaw: number }
+  | { readonly kind: "pitch"; readonly deltaPitch: number }
+  | { readonly kind: "zoom"; readonly deltaDistance: number }
+  | { readonly kind: "setPreset"; readonly presetId: CameraPresetId };
+
 export interface CameraState {
   /** Third-person hybrid orbit. Canon: orbit input responds (09 acceptance). */
   readonly target: Vector3;
@@ -197,6 +242,35 @@ export interface CameraState {
   readonly yaw: number;
   readonly pitch: number;
   readonly fieldOfViewDeg: number;
+  /**
+   * The preset the last `setPreset` command asked for (D-727).
+   *
+   * A record of what was *requested*, not of what is currently true: `yaw` / `pitch` / `zoom` deltas
+   * move the numbers without clearing it, because "has the player diverged from the preset?" is
+   * preset policy, and preset policy is `RNDR-004`'s. Absent means nothing has been asked for, which
+   * is every caller that predates this field.
+   */
+  readonly presetId?: CameraPresetId;
+  /**
+   * Over-shoulder offset from `target`, in metres (D-726).
+   *
+   * Frame: yaw-relative, not pitch-relative — `x` is horizontal-right of the direction `yaw` looks,
+   * `y` is world-up, `z` is forward along the look direction. Yaw-relative is what keeps the shoulder
+   * fixed while the player pitches up and down, and yaw is already the axis the character's facing
+   * follows (D-730). `RNDR-004` is the first reader (its five-ray occlusion samples around this
+   * offset, D-729); declaring the frame here is what stops that packet picking a different one
+   * silently.
+   */
+  readonly shoulderOffset?: Vector3;
+  /**
+   * Eye height above `target`, in metres (D-410). `RNDR-004` is the first reader.
+   */
+  readonly headHeight?: number;
+  /**
+   * Follow-spring stiffness, `0..1`: `1` is a hard lock to the target, lower values lag more (D-420).
+   * The spring itself, its settle time and its clamps are render-side (`RNDR-004`); this is the knob.
+   */
+  readonly followStiffness?: number;
 }
 
 export interface RenderFrame {
@@ -235,6 +309,37 @@ export interface IRenderer {
   removeEntity(entityId: EntityId): void;
   spawnVfx(cue: VfxCue): void;
   setCameraState(state: CameraState): void;
+  /**
+   * Applies one camera-control intent to the renderer's own rig (D-730).
+   *
+   * Required, unlike {@link IRenderer.raycastScene} below: a renderer that cannot take a command
+   * cannot be orbited, and `PLY-003`'s rule — "LMB drag sends yaw/pitch, the wheel sends zoom,
+   * nothing else sends camera commands" — is only assertable against a surface every renderer has.
+   *
+   * Two duties fall on an implementation, both of them D-730's half of the split: validate before
+   * mutating (a non-finite delta is dropped, not clamped into a plausible-looking value), and own the
+   * clamps. Roll is not reachable through this method at all — the rig refuses it (D-731).
+   */
+  sendCameraCommand(command: CameraCommand): void;
+  /**
+   * Nearest scene-graph hit from `origin` along `dir` within `maxDistance`, or `null` (D-728).
+   *
+   * **Optional, and the absence is the answer.** A renderer that does not implement this has no camera
+   * occlusion, and the caller must then run the preset at full arm and report `occlusion: unavailable`
+   * rather than guess (D-728) — which is why this is a method-optional rather than a method that
+   * throws: `packages/testing`'s doubles and every hand-rolled fake should not have to build a scene
+   * graph to satisfy the contract, exactly as with `onDeviceLost?` below.
+   *
+   * Same signature and same `RayHit` as `IPhysics.raycast` (`physics.ts:93`) on purpose: the physics
+   * world answers questions about bodies, the renderer answers questions about the geometry it built,
+   * and minting a second hit type for the second question is how the two drift apart.
+   */
+  raycastScene?(
+    origin: Vector3,
+    dir: Vector3,
+    maxDistance: number,
+    filter?: QueryFilter,
+  ): RayHit | null;
   dispose(): void;
 
   onDeviceLost?: (handler: () => void) => void;

@@ -3,16 +3,12 @@ import type {
   BootReport,
   CharacterDesc,
   CutsceneDefinition,
-  EntityId,
   IPhysics,
   IRenderer,
-  PhysicsStatus,
   QualityTier,
   RendererCapability,
   SaveEnvelope,
   SaveStatus,
-  Transform,
-  Vector3,
 } from "@rbr2/shared";
 import { DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
 import {
@@ -111,22 +107,16 @@ export interface GameHandle {
 }
 
 /**
- * `IPhysics` plus the members both shipped adapters carry and the boot shell needs.
+ * The physics world the shell drives — `IPhysics`, unchanged.
  *
- * `PhysicsStatus` is documented in `packages/shared/src/physics.ts` as "a debug
- * helper, not contract", so it is deliberately absent from `IPhysics` — yet the boot
- * report's `physicsWasmLoaded` and the overlay's physics line both need it. So does
- * the read-back pair: `RapierPhysics` and `MockPhysics` both answer `getTransform` /
- * `getVelocity`, and neither is on `IPhysics`. Adding them would be a
- * `packages/shared` edit, which GRND-001's no-touch list and D-813 forbid, so the
- * composition root widens the contract locally and GRND-001b's PR files the
- * shared-interface change request.
+ * This name used to carry a workaround: `IPhysics` intersected with the `status` / `getTransform` /
+ * `getVelocity` trio that both shipped adapters answered without the contract asking them to. GRND-001b
+ * filed that as a shared-interface request, D-739 granted it, and `ARCH-004` moved the three members
+ * onto `IPhysics` itself (`packages/shared/src/physics.ts`) — so the intersection collapses. The name
+ * survives as an alias on purpose: `PhysicsBinding` and `boot.test.ts`'s stub both speak it, and
+ * deleting a workaround is not a licence to rename its callers.
  */
-export type PhysicsWorld = IPhysics & {
-  status(): PhysicsStatus;
-  getTransform(id: EntityId): Transform;
-  getVelocity(id: EntityId): Vector3;
-};
+export type PhysicsWorld = IPhysics;
 
 /** A physics world and the name the debug overlay prints for it. */
 export interface PhysicsBinding {

@@ -20,14 +20,18 @@ and which three structural blockers stand in the way),
 [`docs/ws3/00_decisions.md`](docs/ws3/00_decisions.md) (D-720…D-739) and
 [`docs/ws3/01_sequence.md`](docs/ws3/01_sequence.md) (fifteen packets in build order, three sub-waves,
 one exit gate each), with eight of the fifteen written up under
-[`docs/packets/`](docs/packets/). **Nothing in the wave is implemented**: no Wave 3 implementation branch
-exists, and every `DRAFTED` row in the Wave 3 table below is a claim about a packet file, not about `main`.
+[`docs/packets/`](docs/packets/). **One of the fifteen is implemented and none is merged**:
+[`ARCH-004`](docs/packets/ARCH-004.md) is code-complete on `task/ARCH-004-camera-contract` awaiting
+review and approval. Every `DRAFTED` row in the Wave 3 table below is still a claim about a packet
+file, not about `main`.
 
-The next move is a human one: **approve [`ARCH-004`](docs/packets/ARCH-004.md)**. It is 3A order 1, the
-only Wave 3 packet permitted to edit `packages/shared/**`, and it changes public interfaces, so 08:417
-requires architecture approval **before code is written**, not at PR time. It is also the packet that
-answers `docs/ws2/PLAN-WS2.md` §8's open question about character-facing physics, and `RNDR-004`,
-`PLY-003` and `PLY-005` are blocked until it merges. The planning inputs are unchanged:
+The next move is a human one: **approve and merge [`ARCH-004`](docs/packets/ARCH-004.md)**. It is 3A
+order 1, the only Wave 3 packet permitted to edit `packages/shared/**`, and it changes public
+interfaces, so 08:417 requires architecture approval **before code is written** — the branch exists,
+which means the approval is now the outstanding condition on merging it, and the packet's
+Definition-of-done refuses to merge itself until a human ticks it. It is also the packet that answers
+`docs/ws2/PLAN-WS2.md` §8's open question about character-facing physics, and `RNDR-004`, `PLY-003` and
+`PLY-005` stay blocked until it merges. The planning inputs are unchanged:
 [What the game actually runs](docs/STATE_OF_THE_GAME.md) scores all 16 canon v0.1 features
 (09:35-50) against trunk, and [Debt carried forward](#debt-carried-forward) is the ledger of open
 requests. Roughly: the engine and its parts are built and tested, and almost none of them are wired
@@ -115,15 +119,17 @@ because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/r
 (camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
 is the only packet allowed to lag its sub-wave.
 
-**No Wave 3 code exists yet.** Every row below is a drafted packet or a specified-but-undrafted slot,
-and neither is a claim about `main`. Eight packets are drafted, all written against `e82eb3c`; the other
-seven are fully specified in `01_sequence.md` §§2–4 and get their packet file written immediately
-before pickup — the rule Wave 2 used. `ARCH-004` is the first thing to land and needs human approval
-before it is started, because it changes `packages/shared`.
+**One Wave 3 packet is implemented; no Wave 3 code is merged.** `ARCH-004` sits on
+`task/ARCH-004-camera-contract` with every gate green and its verification record written; the other
+fourteen are drafted packets or specified-but-undrafted slots, and neither is a claim about `main`.
+Eight packets are drafted, all written against `e82eb3c`; the other seven are fully specified in
+`01_sequence.md` §§2–4 and get their packet file written immediately before pickup — the rule Wave 2
+used. `ARCH-004` is the first thing to land and still needs human approval before it merges, because
+it changes `packages/shared`.
 
 | # | Packet | Title | Owner | Status |
 | --- | --- | --- | --- | --- |
-| 1 | ARCH-004 | `CameraCommand` + `sendCameraCommand`, optional `IRenderer.raycastScene`, the `IPhysics` read-back trio, four optional `CameraState` fields | Architecture (shared) | **DRAFTED** — [`ARCH-004.md`](docs/packets/ARCH-004.md); **needs human approval before code** (08:417) |
+| 1 | ARCH-004 | `CameraCommand` + `sendCameraCommand`, optional `IRenderer.raycastScene`, the `IPhysics` read-back trio, four optional `CameraState` fields | Architecture (shared) | **IMPLEMENTED** — branch `task/ARCH-004-camera-contract`, gates green (unit 54 files / 1,194 tests · integration 6 / 39 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors); [`ARCH-004.md`](docs/packets/ARCH-004.md) has the verification record and six findings; **do not merge until a human ticks the approval** (08:417) |
 | 2 | WRLD-002 | Boot consumes the content pack instead of hard-coded world arrays; the hallway stub demoted to fallback | Architecture (shell) + Content | **DRAFTED** — [`WRLD-002.md`](docs/packets/WRLD-002.md); no branch |
 | 3 | WRLD-001 | Prop records → fixed collider bodies; `semanticTag` carried through, added to the prop schema | Physics + Architecture | **DRAFTED** — [`WRLD-001.md`](docs/packets/WRLD-001.md); needs Content sign-off for the schema; no branch |
 | 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **DRAFTED** — [`WRLD-003.md`](docs/packets/WRLD-003.md); 3A's world exit gate; needs Content sign-off |
