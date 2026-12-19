@@ -171,8 +171,9 @@ hallway-stub call site reduced to a fallback branch with a test proving it; **no
 world constants in `apps/web`** (that is the point of the packet); no-touch compliance including the
 two declared borrows.
 
-Measured on the branch, from `/tmp/gates.log` (script `/tmp/run_gates.sh`, exit codes in
-`/tmp/gates.exit`):
+Measured on the branch by running each command in turn (raw transcripts went to `/tmp/gates.log` and
+`/tmp/overlay.log`, which are ephemeral — the numbers below are the record, and the persistent evidence
+is the PNG in `artifacts/WRLD-002/`):
 
 - [x] Lint passes — `pnpm lint` exit `0`, no output
 - [x] Typecheck passes — `pnpm -r typecheck` 16 projects `Done`, `tsc --noEmit -p tsconfig.tests.json`
@@ -197,7 +198,8 @@ Measured on the branch, from `/tmp/gates.log` (script `/tmp/run_gates.sh`, exit 
 - [ ] Manual `?debug=1` check — evidence gathered, screenshot must be attached by a human: real Chrome
       (channel `chrome`, the SwiftShader switches from `playwright.config.ts`) against `vite preview` over
       `apps/web/dist` at `?renderer=webgl2&debug=1`, 28 ticks in, zero page errors, PNG at
-      `/tmp/rbr2-debug-overlay.png`, overlay verbatim:
+      `artifacts/WRLD-002/wrld002_debug_overlay.png` (probe log beside it; `artifacts/` is gitignored per
+      `.gitignore:15`, so a human must drag the PNG into the PR), overlay verbatim:
       `webgl2/medium ticks 28 fps 73 step 16.7ms listeners 10 frame 13.7ms frames 16 hitches 1/-1t
       physics: rapier · bodies 1 · 60 Hz zone: none heat: 0/0.00 score: n/a authorities: none
       content: zones 2 / props 26 / chars 5 save: ok · empty`
@@ -219,7 +221,8 @@ Evidence, not intention:
 | Zones/props/characters come from the pack; a new record changes world objects without touching `apps/web` | `test/boot-content.test.ts` "the shipped pack" | 2 zone ids (`zone.hallway_north_1`, `zone.north_entrance`), 26 prop entities, 5 characters; boot carries no prop/character literal |
 | Hallway stub reachable only as fallback, labelled | `test/boot-content.test.ts` "a pack that supplies nothing" + `apps/web/src/boot.test.ts` | overlay `content: FALLBACK stub`, boot log `content-loaded: FALLBACK:`, `loop-started` still reached |
 | Debug overlay reports the right lines | e2e "boots the real app to a started loop with a correct debug overlay" + the Chrome probe above | overlay carries `content: zones 2 / props 26 / chars 5` and keeps `save: ok · empty` |
-| All gates green | `/tmp/run_gates.sh` | lint / typecheck / unit / integration / content:validate / build / e2e all exit `0` |
+| All gates green | the commands in Definition of done, run in order on the branch | lint / typecheck / unit / integration / content:validate / build / e2e all exit `0` |
+| Asset manifest untouched (not a packet path, run as a sanity gate) | `pnpm assets:validate` | pass — 1 manifest / 2 entries / 0 errors / 0 warnings |
 | `semanticTag` on records | — | **not met**: no content schema or record declares the field (finding 1) |
 
 Findings worth a reviewer's time:
