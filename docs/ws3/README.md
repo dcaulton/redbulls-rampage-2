@@ -135,7 +135,7 @@ a content-schema change and the schema is not Wave 3's to edit), and any second
 | File | Content |
 |---|---|
 | `README.md` | This file — the definition of playable, the blockers, the wave map. |
-| `00_decisions.md` | **D-720 … D-736.** Canonical decisions this wave adds, and the D-4xx / D-2xx rules it re-asserts. |
+| `00_decisions.md` | **D-720 … D-739.** Canonical decisions this wave adds, and the D-4xx / D-2xx rules it re-asserts. |
 | `01_sequence.md` | Sub-wave build order, per-sub-wave exit gates, verification commands, risks, handoff list. |
 
 The packets are the work orders and carry their own acceptance tests; this directory decides

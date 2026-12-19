@@ -20,8 +20,8 @@ and which three structural blockers stand in the way),
 [`docs/ws3/00_decisions.md`](docs/ws3/00_decisions.md) (D-720…D-739) and
 [`docs/ws3/01_sequence.md`](docs/ws3/01_sequence.md) (fifteen packets in build order, three sub-waves,
 one exit gate each), with eight of the fifteen written up under
-[`docs/packets/`](docs/packets/). **Nothing in the wave is implemented**: no Wave 3 branch exists, and
-every `DRAFTED` row in the Wave 3 table below is a claim about a packet file, not about `main`.
+[`docs/packets/`](docs/packets/). **Nothing in the wave is implemented**: no Wave 3 implementation branch
+exists, and every `DRAFTED` row in the Wave 3 table below is a claim about a packet file, not about `main`.
 
 The next move is a human one: **approve [`ARCH-004`](docs/packets/ARCH-004.md)**. It is 3A order 1, the
 only Wave 3 packet permitted to edit `packages/shared/**`, and it changes public interfaces, so 08:417
@@ -115,7 +115,7 @@ because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/r
 (camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
 is the only packet allowed to lag its sub-wave.
 
-**No Wave 3 branch exists yet.** Every row below is a drafted packet or a specified-but-undrafted slot,
+**No Wave 3 code exists yet.** Every row below is a drafted packet or a specified-but-undrafted slot,
 and neither is a claim about `main`. Eight packets are drafted, all written against `e82eb3c`; the other
 seven are fully specified in `01_sequence.md` §§2–4 and get their packet file written immediately
 before pickup — the rule Wave 2 used. `ARCH-004` is the first thing to land and needs human approval
