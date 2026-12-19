@@ -11,9 +11,21 @@ Everything else a newcomer needs starts at [`README.md`](README.md). The archite
 
 ## Current packet
 
-**None — between waves.** Wave 1 (14 rows) and Wave 2 (11 rows) are both **complete**: every row
-below is `MERGED`, and the last one, `CHRP-004`, landed as PR #30 (`fcce371`). No packet is
-`IN PROGRESS`, `QUEUED` or `BLOCKED`.
+**SMOKE-002 — `IN PROGRESS`** (off-wave CI repair; see
+[Off-wave packets](#off-wave-packets-off-the-wave-3-sequence) below). Branch
+`task/SMOKE-002-ci-deterministic-smoke` (one commit on `main` at `296762d`), pushed. **PR not opened
+yet** — this box has no `gh`
+CLI and no `GITHUB_TOKEN`, so the compare link and the finished PR body are in the packet; opening it is a
+five-second human action. It is not Wave 3 order and it
+owns no feature: it makes `pnpm test:e2e` measure the simulation instead of the runner, and it should
+**merge before `ARCH-004`**, whose branch (`task/ARCH-004-camera-contract`, `d16647b`) is green on every
+gate locally and red remotely on the exact assertion SMOKE-002 replaces.
+
+Otherwise **between waves.** Wave 1 (14 rows) and Wave 2 (11 rows) are both **complete**: every row in
+those tables is `MERGED`, and the last one, `CHRP-004`, landed as PR #30 (`fcce371`). No Wave 3 packet is
+`QUEUED` or `BLOCKED`, and none has been started — `ARCH-004`'s branch exists and its PR is open, which is
+the sequence question the paragraph above is about, not a Wave 3 status change; its own row still reads
+`DRAFTED` because this packet does not own that row.
 
 Wave 3 is now **planned**: [`docs/ws3/README.md`](docs/ws3/README.md) (what "minimally playable" means
 and which three structural blockers stand in the way),
@@ -161,6 +173,28 @@ hall monitor and no more), the cafeteria and every other canon zone plus inter-f
 cel-shading / `D-710` audio / a save-envelope version bump / cross-backend shader parity.
 
 
+## Off-wave packets (off the Wave 3 sequence)
+
+Nothing here appears in `docs/ws3/01_sequence.md` or in 08's wave tables. Each row is a packet opened
+because something between waves broke or surfaced, and each carries its own file under
+[`docs/packets/`](docs/packets/).
+
+| Packet | Title | Owner | Status |
+| --- | --- | --- | --- |
+| SMOKE-002 | Browser smoke measures the fixed loop, not the runner's frame rate | Quality / CI | **IN PROGRESS** — `task/SMOKE-002-ci-deterministic-smoke` ([`SMOKE-002.md`](docs/packets/SMOKE-002.md)); **merge before `ARCH-004`** |
+
+`SMOKE-002` exists because `ARCH-004`'s PR CI went red on
+`e2e/smoke.spec.ts > Gravity integrates on the fixed step` (`Expected: > 0.5`, `Received: -0.32017`) with
+no physics change anywhere in that diff. The assertion was a frame-rate test wearing a physics label: with
+`createFixedLoop` granting a frame at most `MAX_STEPS_PER_FRAME = 5` fixed steps and dropping the backlog, a
+300 ms wall-clock sleep buys `min(18, 5 × frames)` steps, so the old `> 0.5 m` floor silently demanded ≥ 8
+rendered fps from a SwiftShader runner. The spec now opens and closes its windows on `loop.stats.ticks` and
+tests gravity against a closed-form velocity oracle; the loop-budget test's own one-second wall-clock window
+went the same way last, after three candidate floors went red on this box (42 against `>= 43`, then 20
+against `>= 21`, both on a single core running identical code — F-5). The diagnosis, the reproduction under
+two starvation harnesses, and the arithmetic are findings F-1…F-6 in the packet file.
+`packages/game-core/**` is unchanged — Rapier was integrating gravity correctly the whole time.
+
 ## Gate state on `main`
 
 One row per packet, measured on that packet's branch. This is a delivery record, not a live status:
@@ -188,6 +222,7 @@ the numbers that matter *today* are the baseline below.
 | DSGN-001 | pass | pass (16 projects + tests config) | **pass** (50 / 1093; designer 3 / 26) | pass (6 / 39) | pass (`apps/web` byte-identical; designer 156 modules / 181.52 kB) | **pass** | **pass** | skip (no daemon) | **pass** (7/7) |
 | DSGN-002 | pass | pass (16 + tests config) | **pass** (52 / 1122; designer 5 / 55) | pass (6 / 39) | pass (`apps/web` byte-identical; designer 180 modules, `three.webgpu` 744.41 kB split out) | **pass** | **pass** | not run (no daemon) | pass (7/7) |
 | CHRP-004 | pass | pass (16 + tests config) | **pass** (53 / 1137; `character-budget` 15) | pass (6 / 39, unchanged) | pass (byte-identical to DSGN-002 — the module is not in the bundle) | **pass** | **pass** | not run (no daemon) | pass (7/7) |
+| SMOKE-002 | pass (0 warnings) | pass (16 + tests config) | pass (53 / 1137, unchanged) | pass (6 / 39, unchanged) | pass (78 modules; same five chunks and sizes as CHRP-004 — no app code in the diff) | pass (12 files / 316 records / 0 errors / 13 warnings, unchanged) | pass (1 manifest, 2 entries) | not run (no daemon) | **pass** (7/7 ×3; 7/7 pinned to one core; green at 8× and 32× CPU throttle and under 4K raster starvation) |
 
 `PRNK-001`, `UI-001` and `CUT-001` never had rows: they merged without measuring on a branch this
 tool could reach, and SMOKE-001 declined to back-fill numbers for merged history. What is known about

@@ -300,6 +300,62 @@ any tier, only plan docs (F-4, folded into CCR-2). The one decision a human may 
 `low` means on a desktop. This packet chose "desktop keeps the WebGL2 cast" over handing the mobile row to a quality
 setting, because 07:190 will not let a renderer thin the authority cast.
 
+The SMOKE-002 row was measured on `task/SMOKE-002-ci-deterministic-smoke` with `main` at `296762d`, and it
+is the first row in this file whose subject is a gate rather than a feature. **The diff is three tests in
+`e2e/smoke.spec.ts`, the helpers they share, and this paperwork** — no engine, no shell, no config. So
+`pnpm build` emits the same five
+chunks at the same sizes as CHRP-004 / ARCH-003 / RNDR-002 / DSGN-001 / DSGN-002 for the sixth packet
+running (78 modules; `rapier-tMBXwmGl.js` 4,336.73 kB, `index-BYwpi_4x.js` 831.84 kB,
+`gltf-loader-BDh1kgPu.js` 47.05 kB, `three.webgpu-DwerPy5y.js` 744.41 kB, `index-DsvRwXOX.css` 1.21 kB);
+53 files / 1137 unit tests and 6 / 39 integration tests unchanged; content unchanged at 12 files / 316
+records / 0 errors / 13 warnings; assets unchanged at 1 manifest / 2 entries; typecheck clean — and lint
+went red once on this diff itself, the sim-rate line having been written as a `console.log` where
+`eslint.config.js:113` allows only warn/error; the fix is `console.warn` inside the spec, not a wider
+ruleset, which is the precedent DEPLOY-001 set at its own F-4; and the browser gate 7/7 four times over —
+three consecutive runs (8.9 s, 6.1 s, 9.2 s) plus one
+pinned to a single core with `taskset -c 0` (7/7 in 16.6 s), and the two timing tests green seven more times
+under starvation (`/tmp/loopfix2.log`: one core, two cores, CDP 8× and 32×, 4K raster).
+`docker:build` was not run (no daemon here) and
+is n/a: `deploy/**` untouched.
+
+What it fixed: ARCH-004's PR came back red on *Gravity integrates on the fixed step* with
+`Expected: > 0.5 / Received: -0.32017` on a runner where nothing physics-facing had changed. That failure was
+reproduced on this box by loading the *`main`* spec under CDP CPU throttling: at 8× the page rendered
+**1.4 fps**, the test's 300 ms sleep bought **5 fixed steps**, the capsule fell **0.0875 m**, and the
+assertion failed — same shape, same direction. Inverting the shipped threshold says what the assertion was
+actually demanding: with `GRAVITY_Y = −24` and `dt = 1/60`, `n` steps from rest cover `24·dt²·n(n+1)/2`
+metres, so `> 0.5 m` is a demand for **twelve** steps inside a 300 ms sleep (≥ 40 ticks/s), and because
+`createFixedLoop` grants a frame at most `MAX_STEPS_PER_FRAME = 5` steps and drops the backlog, that is ≥ 8
+*rendered fps* from a SwiftShader runner. CI's 0.32017 m is that expression at **nine** steps; its
+neighbouring assertion, 35 ticks in a one-second window, is exactly `5 × 7` — a seven-fps runner pinned to
+the cap. Rapier was integrating gravity correctly at every one of those steps; the spec's own failure message
+("Rapier is not integrating gravity correctly") was the wrong diagnosis of a frame-rate assertion wearing a
+physics label.
+
+The replacement stops reading the wall clock. Windows open and close on `loop.stats.ticks` (`advanceTicks` /
+`waitForTicks`); gravity is asserted against a closed-form velocity oracle (`Δvy = GRAVITY_Y · dt · n`,
+measured −8.00001 against −8.00000 for 20 steps at throttle 1×/4×/8×/16× — 0.4 ppm, the same at 1.4 fps as at
+56 fps); distance becomes a slack band between the discrete step sum and the continuous integral (`+ 0.6 m`,
+which is what finding F-3's measured ambiguity requires rather than the ± 0.2 m the packet's own acceptance
+line asked for). The loop test dropped its one-second wall-clock window too, and only after three floors
+against that window went red: the exact ceiling at 32× throttle (83 against `>= 85`), `0.8 × ceiling − 5` on
+a one-core run (42 against `>= 43`, two runs after it had passed twice), and `20 × seconds` on the next
+one-core run (20 against `>= 21`) — the same core, running Chrome, SwiftShader and the preview server,
+delivered 42, 35 and 20 ticks in identical windows of identical code (F-5). What ships instead is a window
+the loop itself closes (`waitForTicks(+60)`) and two bounds that are exact at any frame rate: sixty fixed
+steps arrived, at least one frame rendered alongside them, and `ticks ≤ 5 × frames` — the spiral-of-death
+cap stated as an identity, which is the half the flat `> 30` never had. Two honest weakening notes ride
+along: `MAX_STEPS_PER_FRAME` is now a test-local literal because ARCH-004 deletes that import with
+`stepRenderFrame` and the spec held the only live reference in the repo (F-1), and the sim *rate* is printed
+(`N ticks/s, M× slow motion`) rather than asserted, so a loop that stepped once per rendered frame would
+still pass this test above twelve fps, where the cap stops binding.
+throwaway starvation harnesses are the evidence and are deliberately **not** committed — CDP
+`Emulation.setCPUThrottlingRate`, and the same page at 3840×2160 with no emulation at all (9.96 fps, where
+the old sleep bought 18 of 60 requested ticks while the tick-gated window measured `Δv = −12.39997` against a
+closed form of −12.40000). The throttle knob turned out to be a noisy proxy for a starved runner: the same
+page at the same rate produced 1.4 fps once and 29.8 fps twice on reruns (F-6), which is why the pixel-load
+harness exists.
+
 
 ---
 
