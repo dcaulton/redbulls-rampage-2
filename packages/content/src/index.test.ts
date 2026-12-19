@@ -23,6 +23,9 @@ import {
   CONTENT_SCHEMA_DIR,
   CONTENT_SCHEMA_FILES,
   CONTENT_SCHEMA_ID_PREFIX,
+  SHIPPED_ZONES,
+  SHIPPED_PROPS,
+  SHIPPED_CHARACTERS,
 } from "./index";
 
 const kindsWithSchema = CONTENT_RECORD_KINDS.filter((entry) => entry.schema !== null);
@@ -133,3 +136,63 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
     expect(CONTENT_JSON_DIR).toBe("packages/content/json");
   });
 });
+
+/**
+ * The three accessors WRLD-002 added, each described by the record kind it serves. `prefix` is read
+ * from the kind's own declaration above, so this table cannot drift from `CONTENT_RECORD_KINDS`.
+ */
+const SHIPPED_ACCESSORS = [
+  { name: "SHIPPED_ZONES", kind: "zone", records: SHIPPED_ZONES },
+  { name: "SHIPPED_PROPS", kind: "prop", records: SHIPPED_PROPS },
+  // The kind stem is `character`; its content-id prefix is `char` — the one kind where the two
+  // words differ (index.ts's naming rule), which is why the prefix is read from the declaration.
+  { name: "SHIPPED_CHARACTERS", kind: "character", records: SHIPPED_CHARACTERS },
+] as const;
+
+describe("SHIPPED_ZONES / SHIPPED_PROPS / SHIPPED_CHARACTERS — the runtime's view of the pack", () => {
+  it("every accessor is frozen and non-empty", () => {
+    for (const entry of SHIPPED_ACCESSORS) {
+      expect(Object.isFrozen(entry.records), entry.name).toBe(true);
+      // An accessor that reads as present but ships nothing is how a boot silently loses its world:
+      // the shell treats a zero-zone pack as "content did not load" and falls back to the hallway
+      // stub, so the regression is invisible in the browser and obvious here.
+      expect(entry.records.length, entry.name).toBeGreaterThan(0);
+    }
+  });
+
+  it("every record carries the fields every shipped schema marks required", () => {
+    // `zone.schema.json`, `prop.schema.json` and `char.schema.json` each require exactly these
+    // three at the top of their `required` list, and they are the only fields this path can read
+    // (`id`) or print (`displayName`, `debugLabel`). The schema files themselves — and the rest of
+    // each `required` list — are checked by `tools/content-validate` and by
+    // `test/boot-content.test.ts`, because this package may not use `node:fs` (see this file's
+    // header).
+    //
+    // `semanticTag` is deliberately not asserted: no shipped schema declares it yet. WRLD-001 adds
+    // it to `prop.schema.json` and carries it to `RigidBodyDesc.semanticTag` (D-734), and extends
+    // this list when it lands.
+    for (const entry of SHIPPED_ACCESSORS) {
+      for (const record of entry.records) {
+        expect(typeof record.id, entry.name).toBe("string");
+        expect(typeof record.displayName, String(record.id)).toBe("string");
+        expect(typeof record.debugLabel, String(record.id)).toBe("string");
+      }
+    }
+  });
+
+  it("ids are unique and carry their kind's content-id prefix", () => {
+    for (const entry of SHIPPED_ACCESSORS) {
+      const declared = CONTENT_RECORD_KINDS.find((kind) => kind.kind === entry.kind);
+      expect(declared, entry.kind).toBeDefined();
+      const prefix = `${declared?.prefix}.`;
+      const seen = new Set<string>();
+      for (const record of entry.records) {
+        const id = String(record.id);
+        expect(id.startsWith(prefix), `${entry.name}: ${id}`).toBe(true);
+        expect(seen.has(id), `${entry.name}: duplicate id ${id}`).toBe(false);
+        seen.add(id);
+      }
+    }
+  });
+});
+

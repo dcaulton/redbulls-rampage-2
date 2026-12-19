@@ -1,4 +1,4 @@
-import { SHIPPED_CUTSCENES } from "@rbr2/content";
+import { SHIPPED_CUTSCENES, SHIPPED_ZONES, SHIPPED_PROPS, SHIPPED_CHARACTERS } from "@rbr2/content";
 import { createDomSurface } from "@rbr2/ui";
 import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
@@ -130,6 +130,9 @@ async function main(): Promise<void> {
       // the shell goes. `boot()` hands them to the cutscene runtime's parser, which reports and drops
       // anything it cannot read rather than letting one bad timeline stop the sim from coming up.
       cutsceneDefinitions: SHIPPED_CUTSCENES,
+      contentZones: SHIPPED_ZONES,
+      contentProps: SHIPPED_PROPS,
+      contentCharacters: SHIPPED_CHARACTERS,
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
       rendererNoticeRoot: dom.rendererNotice,

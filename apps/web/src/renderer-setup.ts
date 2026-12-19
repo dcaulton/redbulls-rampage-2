@@ -14,6 +14,7 @@ import type {
   RendererCapability,
   RenderEntity,
   Transform,
+  Vector3,
   ZoneId,
 } from "@rbr2/shared";
 
@@ -35,12 +36,53 @@ import type {
 export const DEFAULT_BOOT_ZONE_ID: ZoneId = HALLWAY_MAIN_ZONE;
 
 /**
- * What to hand `IRenderer.setActiveZones` at boot: exactly one zone at weight 1 — "fully
- * loaded and visible" in `ActiveZone`'s terms (`packages/shared/src/renderer.ts`) — since
- * the dev page has no zone transition to blend yet.
+ * The zone ids of a content pack, in the order the pack lists them, deduplicated.
+ *
+ * A record's `id` is read, not cast: anything that is not a `zone.*` string is not a zone, and
+ * inventing a `ZoneId` out of a malformed record would put a zone the renderer has never heard of
+ * onto `setActiveZones`. Duplicates go to the first occurrence because `ActiveZone[]` is
+ * id-keyed downstream — `MockRenderer.lastActiveZones` keeps the last write per id, so a repeat
+ * would silently move a zone's weight rather than announce the collision.
  */
-export function bootActiveZones(savedZoneId: ZoneId | undefined): readonly ActiveZone[] {
-  return [{ zoneId: savedZoneId ?? DEFAULT_BOOT_ZONE_ID, weight: 1 }];
+export function packZoneIds(contentZones: readonly Record<string, unknown>[]): ZoneId[] {
+  const ids: ZoneId[] = [];
+  for (const record of contentZones) {
+    const id = record.id;
+    if (typeof id !== "string" || id.startsWith("zone.") === false) continue;
+    if ((ids as string[]).includes(id)) continue;
+    ids.push(id as ZoneId);
+  }
+  return ids;
+}
+
+/**
+ * What to hand `IRenderer.setActiveZones` at boot.
+ *
+ * WRLD-002: the zones come from the content pack, in pack order, when the pack has any. The save's
+ * current zone is the one at weight 1 — it is the zone the player was standing in — and the rest
+ * ride at weight 0 so the renderer is told which zones exist without being told to load them all;
+ * `weight` is "how much of this zone to hold", and `ThreeRenderer.setActiveZones` is still the
+ * hallway-stub `zone-roots.ts`, which builds a scene per zone id it is handed. Which zones stream
+ * by proximity is WRLD-004's question, not boot's.
+ *
+ * When the pack carries no usable zone, boot falls back to the labelled hallway stub — the
+ * pre-WRLD-002 behaviour, unchanged — so a content failure costs a zone, not the game. `boot()`
+ * labels the difference on the overlay (`content: FALLBACK stub`), which is the whole point of
+ * keeping the path: D-723's "no silent hallway fallback" is satisfied by *saying* hallway, not by
+ * refusing to boot.
+ */
+export function bootActiveZones(
+  contentZones: readonly Record<string, unknown>[] | undefined,
+  savedZoneId: ZoneId | undefined,
+): readonly ActiveZone[] {
+  const ids = packZoneIds(contentZones ?? []);
+  if (ids.length === 0) {
+    return [{ zoneId: savedZoneId ?? DEFAULT_BOOT_ZONE_ID, weight: 1 }];
+  }
+  const first = ids[0] as ZoneId;
+  const preferred: ZoneId =
+    savedZoneId !== undefined && (ids as string[]).includes(savedZoneId) ? savedZoneId : first;
+  return ids.map((zoneId) => ({ zoneId, weight: zoneId === preferred ? 1 : 0 }));
 }
 
 /**
@@ -124,10 +166,114 @@ export function createRendererAdapter(
 export function recoveryCapability(
   capability: RendererCapability,
   lostBackend: RendererBackend,
+  degrade?: (capability: RendererCapability) => RendererCapability,
 ): RendererCapability {
+  // A machine that loses a WebGL2 context has proven it cannot hold that context, not that it has
+  // no GPU: `recoverToWebgl2` asks for a replacement with the same backend and quality. Only a
+  // `webgpu` boot degrades, and only by one tier — D-714's "degrade one tier, no restart".
+  if (capability.backend === "webgl2") {
+    return {
+      ...capability,
+      backend: "webgl2",
+      reason: `${capability.reason}; webgl2 fallback after ${lostBackend} device loss (D-714)`,
+    };
+  }
+  const next: RendererCapability = degrade?.(capability) ?? capability;
   return {
-    ...capability,
-    backend: "webgl2",
-    reason: `${capability.reason}; webgl2 fallback after ${lostBackend} device loss (D-714)`,
+    ...next,
+    backend: next.backend === "webgpu" ? "webgl2" : next.backend,
+    reason: `${next.reason}; webgl2 fallback after ${lostBackend} device loss (D-714)`,
   };
+}
+
+/** A `Vector3` from a JSON value, or null when the value cannot say a position. */
+function vec3(value: unknown): Vector3 | null {
+  if (typeof value !== "object" || value === null) return null;
+  const { x, y, z } = value as { x?: unknown; y?: unknown; z?: unknown };
+  if (typeof x !== "number" || typeof y !== "number" || typeof z !== "number") return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+  return { x, y, z };
+}
+
+export interface PropEntityPlan {
+  /** One box `RenderEntity` per usable record, in pack order. */
+  readonly entities: readonly RenderEntity[];
+  /** Records the shell could not place, by content id, in pack order. */
+  readonly unusable: readonly string[];
+}
+
+/**
+ * Prop records → box `RenderEntity`s, the WRLD-002 hand-off.
+ *
+ * This is the props reaching the render path, not prop geometry. The box is exactly the record's
+ * `bounds` AABB: size from the span, transform at the bounds centre. The centre is deliberate and
+ * it is not the record's `position` — `position` is a ground anchor (a door sits at `y 0` with
+ * bounds spanning `y 0…2.6`), so a mesh centred on it is buried to its middle in the slab. WRLD-001
+ * states the same rule for colliders, and both the render box and the collider body have to agree
+ * about where a prop is or the first smoke test disagrees with the overlay.
+ *
+ * Real prop geometry — meshes, materials, `yawRadians`, per-zone streaming — is WRLD-004's, and
+ * colliders are WRLD-001's. Nothing here reads `kind`, `floor` or `interactable`.
+ *
+ * A record with no usable id, or without a `bounds` pair whose max exceeds its min on every axis,
+ * is listed in `unusable` and gets no entity. No default size, no default position: a prop that
+ * cannot be placed is a Content finding the boot line reports, not a grey box at the origin.
+ */
+export function planPropEntities(
+  contentProps: readonly Record<string, unknown>[],
+): PropEntityPlan {
+  const entities: RenderEntity[] = [];
+  const unusable: string[] = [];
+  contentProps.forEach((record, index) => {
+    const id = typeof record.id === "string" && record.id !== "" ? record.id : `record ${index}`;
+    const bounds = record.bounds;
+    const min =
+      typeof bounds === "object" && bounds !== null
+        ? (bounds as { min?: unknown }).min
+        : undefined;
+    const max =
+      typeof bounds === "object" && bounds !== null
+        ? (bounds as { max?: unknown }).max
+        : undefined;
+    const lo = vec3(min);
+    const hi = vec3(max);
+    if (lo === null || hi === null || hi.x <= lo.x || hi.y <= lo.y || hi.z <= lo.z) {
+      unusable.push(id);
+      return;
+    }
+    entities.push({
+      entityId: id as EntityId,
+      primitive: { kind: "box", size: { x: hi.x - lo.x, y: hi.y - lo.y, z: hi.z - lo.z } },
+      transform: {
+        position: { x: (lo.x + hi.x) / 2, y: (lo.y + hi.y) / 2, z: (lo.z + hi.z) / 2 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+      },
+      debugLabel: id,
+      visible: true,
+    });
+  });
+  return { entities, unusable };
+}
+
+/** `formatDebugOverlay` joins its segments with two spaces (`packages/game-core/debug-overlay.ts`). */
+const OVERLAY_SEGMENT_SEPARATOR = "  ";
+
+/**
+ * Swap the `content:` segment of a formatted overlay line for the shell's own.
+ *
+ * The line is one string, so the substitution has to be per segment. A regex sweep over it is not
+ * a substitution, it is an erasure: a pattern of `content:` plus "everything after" runs to the end
+ * of the line and takes the `save:` segment with it — measured, not theorised, when this packet's
+ * first draft turned CORE-001b's `save: ok · empty` and `save: error` assertions red. game-core
+ * owns the formatter and its segments (`packages/game-core/**` is no-touch here), so the shell
+ * replaces the one segment the formatter has no producer for (`contentErrors` is `null` at boot
+ * today, printed as `none`) and leaves every other segment exactly as formatted. If the segment is
+ * ever absent the shell's is appended rather than dropped.
+ */
+export function withContentSegment(overlay: string, contentSegment: string): string {
+  const segments = overlay.split(OVERLAY_SEGMENT_SEPARATOR);
+  const index = segments.findIndex((segment) => segment.startsWith("content:"));
+  if (index === -1) segments.push(contentSegment);
+  else segments[index] = contentSegment;
+  return segments.join(OVERLAY_SEGMENT_SEPARATOR);
 }
