@@ -13,7 +13,7 @@ the collider mapping).
 
 ## Status / wave position
 
-**IMPLEMENTED on `task/WRLD-003-north-entrance-containment`, not merged.** Written before implementation
+**IMPLEMENTED on `task/WRLD-003-north-entrance-containment`, pushed to `origin`, not merged.** Written before implementation
 (08:93) and delivered against that text: **26 new world-structure records** (26 → 52 props; both shipped
 zones now have floor coverage and a perimeter), the containment pass in
 `tools/content-validate/src/validate.ts` (`CONTAINMENT_REQUIRED_ZONE_IDS`, footprint probes, perimeter
@@ -153,7 +153,13 @@ borrows acknowledged by the Content owner in the PR review (not just the PR body
 files); no-touch compliance.
 
 Measured on the branch by running each command in turn (the transcripts lived in `/tmp/f_*.log` and
-`/tmp/*_wrl*.log`, which do not survive the machine — the numbers below are the record):
+`/tmp/*_wrl*.log`, which do not survive the machine — the numbers below are the record). Re-measured a
+final time after finding 7's window-anchor fixes, on the tree this PR ends on (`/tmp/gates3.log`, same
+disclaimer): `pnpm lint` exit `0`, `pnpm typecheck` exit `0`, unit **56 files / 1,233 tests**, integration
+**10 files / 66 tests**, `pnpm content:validate` **12 files / 446 records / 0 errors / 13 warnings**,
+`pnpm build` `✓ built in 4.64s` with the same chunk sizes (`index` 877.65 kB raw / 230.90 kB gzip,
+`rapier` 4,336.73 kB raw), and `pnpm test:e2e` **7/7 three consecutive times** (13.5 s, 13.1 s, 12.4 s) —
+every command's exit code `0`.
 
 - [x] Lint passes — `pnpm lint` exit `0`, no output
 - [x] Typecheck passes in strict mode — `pnpm typecheck` exit `0`, no `error TS` line in the transcript
@@ -173,7 +179,10 @@ Measured on the branch by running each command in turn (the transcripts lived in
       WRLD-001's 866.14 / 229.53 — **+11.51 kB raw, +1.37 kB gzip**, which is twenty-six more content records
       travelling in the bundle rather than new code: this packet ships no runtime code at all
 - [x] Playwright smoke passes — `pnpm test:e2e` **7 passed in 9.5s**. Unchanged at 7/7 in count; **not**
-      unchanged in content — three of its oracles encoded a world with nothing under them (findings 3 and 4)
+      unchanged in content — three of its oracles encoded a world with nothing under them (findings 3 and 4),
+      and two of its measurement windows were anchored to wall-clock polling rather than to simulation steps
+      (finding 7). After those fixes: **six consecutive green runs** with `playwright.config.ts`'s
+      `retries: 0` still in force — the repeat is evidence, never a retry
 - [ ] Container build — n/a per 08 §9.1: `deploy/**` and build config untouched, and no `packages/**` file
       changed on this branch
 - [ ] Manual `?debug=1` walk — **not done.** The automated browser cases are the substitute evidence; a human
@@ -183,7 +192,7 @@ Measured on the branch by running each command in turn (the transcripts lived in
       containment records among them, and the overlay reads `bodies 52` / `colliders: 51 of 52 props`
 - [x] Docs updated — this file, `PACKETS.md`, `docs/packets/LOG.md`; no `docs/context/**` change
 - [ ] No-touch compliance — **not met as written, and the list is part of what the findings are about.**
-      `e2e/**` is on the No-touch list and `e2e/smoke.spec.ts` had to move (finding 4). Four more paths the
+      `e2e/**` is on the No-touch list and `e2e/smoke.spec.ts` had to move (findings 3, 4 and 7). Four more paths the
       owned list does not name also changed or were created: `test/tooling-gates.test.ts` (finding 5),
       WRLD-001's `test/prop-collider-physics.test.ts` (finding 4), the new `test/zone-containment-physics.test.ts`
       (a path the owned list simply forgot — it is this packet's acceptance test #2), and `docs/packets/LOG.md`
@@ -214,7 +223,7 @@ Evidence, not intention:
 | Walking at each boundary never leaves the union of the two zones | same file — "holds the player inside the contained world at every wall, door and case" | pass — per probe (walls, front door, both classroom doors, the janitor closet, the water fountain, the fire alarm, the noticeboard, the stairwell end), containment and non-sinking are checked **every one of 400 steps**, then the stop coordinate is pinned to the named record's authored face ±**0.15 m**, and that record's body must be among the bodies filling the volume the capsule finished in |
 | Spawn points and `connections[]` are walkable both ways | same file — "keeps the player on their feet at the contained spawns and through the mouth" | pass — the three shipped spawns each settle to `y 1.15` (slab top + capsule), and the capsule walks from each zone's spawn **into the far zone's bounds** (4 m past the mouth) without ever leaving the union. The mouths are the only place the two rects share a boundary with no wall in it, which is why the case pins the connection list to the two links the pack declares |
 | Boot's collider count equals the validator's blockable count | `test/prop-collider-physics.test.ts` — "built one body for every blockable prop, plus the player capsule" (updated here) — and smoke case 1 | pass — `status().bodyCount` **52** = player capsule + **51** blockables, matching the overlay's own `colliders: 51 of 52 props` segment |
-| The world a browser boots is the world the validator read | `pnpm test:e2e` — the boot case reads `bodies 52` and `colliders: 51 of 52 props` off the `?debug=1` HUD | pass — 7/7, including the two cases whose oracles this packet had to rebuild (findings 3, 4) |
+| The world a browser boots is the world the validator read | `pnpm test:e2e` — the boot case reads `bodies 52` and `colliders: 51 of 52 props` off the `?debug=1` HUD | pass — 7/7, on six consecutive runs once findings 3, 4 and 7 had rebuilt or re-anchored three of those cases. The case count never moved; the measurement windows inside two of them did |
 | `pnpm content:validate` green; prop count grows, zone count stays at 2 | `pnpm content:validate` | pass — 12 files / 446 records / 0 errors / 13 warnings, `props: 52, zones: 2` |
 | All gates green | the Definition-of-done commands, run in order on the branch | lint / typecheck / unit / integration / `content:validate` / build / e2e all exit `0` |
 
@@ -244,13 +253,19 @@ Findings worth a reviewer's time — flagging, not deciding:
    the cutscene case's resumed-fall window outlives a single drop, so the case was asserting on a body that
    had already come to rest — a green suite reading a settled capsule. It now drops a synthetic probe
    (`smoke001.probe`, a capsule the shell creates, not a content record — so no zone rule and no collider
-   census is involved) from `PROBE_START_Y = 12`, and **re-arms** it to `PROBE_REARM_Y = 40` immediately
-   before the freeze window: ~2.9 s of fall instead of ~1.6 s, which is what the window actually needs.
+   census is involved) from `PROBE_START_Y = 12`, and **re-arms** it to `PROBE_REARM_Y = 40` before every
+   window it samples — the frozen one, and again immediately before the resumed one (finding 7): ~2.9 s of
+   fall instead of ~1.6 s, which is what the window actually needs.
    Re-arming uses `setTransform`, which teleports and zeroes linear velocity, so each resumed window is a
    clean airborne drop rather than a continuation. `setTransform` was added to the structural
    `Rbr2Handle` type for that, and the case asserts its own precondition — the probe is still above
-   `PROBE_REARM_Y − 5` when the window opens — so a future slab cannot silently turn the gravity assertion
-   back into a tautology. Worth saying plainly: the freeze/resume logic was never the thing that was wrong.
+   `MIN_AIRBORNE_Y` when the window opens — so a future slab cannot silently turn the gravity assertion
+   back into a tautology. That bound is derived, not typed: `PROBE_REARM_Y − fallDistance(FALL_TICKS +
+   OUTSIDE_WINDOW_SLACK_TICKS, 0)` = **12.70** — the re-arm altitude less the drop this world's gravity
+   (`GRAVITY_Y = −24 m/s²`) allows across the sampled 30 steps plus 60 more spent in Playwright round
+   trips. What it replaced, `PROBE_REARM_Y − 5` = 35, was priced when the drop started at
+   `PROBE_START_Y = 12` and was never re-priced for the 40 m re-arm; finding 7 is what that cost. Worth
+   saying plainly: the freeze/resume logic was never the thing that was wrong.
 4. **WRLD-001's trigger-volume test was asserting "there is no floor" without saying so.** Its downward
    probe ray expected to hit nothing under the trigger. That is a property of a world with nothing under it,
    which WRLD-003 ended. The case now asserts what it meant: the trigger is *not* what a downward probe
@@ -270,6 +285,48 @@ Findings worth a reviewer's time — flagging, not deciding:
    bounds, so there is no ledge to rail. Whether the mezzanine in the example id
    `prop.rail.north_entrance_mezzanine_edge` exists as geometry at all is Content's call, and this packet did
    not invent a level feature to satisfy an example.
+7. **Two windows in the smoke suite were anchored to when the runner happened to look, not to how far the
+   simulation had stepped — and this packet's world is what made that visible.** Both are in
+   `e2e/smoke.spec.ts`, and neither is a physics change.
+   - **The containment pair (`Roger is simulated by real Rapier…`).** Every spawn in this pack sits on the
+     zone's bottom plane while the new slabs stand 0.2 m tall *on* that plane (finding 2), so the capsule's
+     first pose is buried and Rapier spends the first 44 fixed steps pushing it out — measured through the
+     same `boot` the browser runs at the same 1/60 delta: `y` 0.950000 at tick 0, 1.104877 at 5, 1.149206 at
+     20, 1.149914 at 44, where the body sleeps. The case compares two reads `FALL_TICKS = 30` apart against
+     `|Δy| < 1e-3`, so *which slice of that curve a run measured* became the assertion — and `waitForTicks`
+     polls every 100 ms and lands on whatever tick the page is on. The same commit of the same build read
+     1.79e-3 m of drift on one box and 1.35e-3 m on another: green where the window opened near tick 20, red
+     near tick 17. It now settles first: `CONTAINMENT_SETTLE_TICKS = 120`, the same 2 s the node gate
+     `test/zone-containment-physics.test.ts` already asks for, asserted as a precondition
+     (`expect(rest.ticks).toBeGreaterThanOrEqual(120)`) so a broken anchor fails by naming the anchor rather
+     than as unexplained drift. The `1e-3` bound is untouched — past tick 44 the residual is ~1e-6 m per
+     step, so the settle buys ~300x margin rather than spending any.
+   - **The cutscene case (`a cutscene freezes the simulation…`).** Its first battery failed on the second of
+     three consecutive runs: `probe reached y=34.36 mid-window — it found the floor` (`Expected: > 35`).
+     Nothing in the freeze/resume path was wrong; the guard was. After the skip click, everything before the
+     probe's first sample is Playwright's own work — two locator assertions, a `waitForFunction`, an
+     `evaluate` — paid in round trips while the loop keeps stepping a body that started from rest at the
+     re-arm. At `−24 m/s²` the window's own 30 steps already spend 3.10 m of `PROBE_REARM_Y − 5`, so 5 m
+     bought roughly 8 extra steps: that run's window opened 40.6 steps after the re-arm, about 10 of them
+     outside the window. The fix is the same shape as the containment fix — re-arm **immediately before the
+     window being sampled** (`rearmProbe` then `advanceTicks(page, FALL_TICKS, …)`), so a window always
+     starts at a known altitude — and derive the guard from the formula the assertion already uses:
+     `MIN_AIRBORNE_Y = PROBE_REARM_Y − fallDistance(FALL_TICKS + OUTSIDE_WINDOW_SLACK_TICKS, 0)` = 12.70,
+     with `OUTSIDE_WINDOW_SLACK_TICKS = 60` allowing a full second of simulation (twice the window) outside
+     the sampled 30 steps.
+   **What moved and what did not.** The only physics-flavoured number that changed in this packet's smoke
+   edits is that altitude guard, and it moved because its arithmetic was stale, not because the test was
+   annoying: it demanded the probe be higher than a correct measurement can leave it, and a precondition a
+   correct simulation can fail is not a precondition. `1e-3`, `toBeCloseTo(PLAYER_REST_Y, 2)`,
+   `|vy| < 0.05`, `expectFell`'s one-step slack and `FALL_LIVE_FRACTION` are unchanged, and
+   `playwright.config.ts` still runs `workers: 1` with **`retries: 0`** — "a flaky smoke gate is worse than a
+   red one, because red gets read". Six consecutive green `pnpm test:e2e` runs followed on the fixed tree
+   (three in one battery including the `--reporter=json` pass, 8.29 s, `unexpected: 0, flaky: 0`; three more
+   in the final full battery at 13.5 s / 13.1 s / 12.4 s, all exit `0`), against four green and one red before
+   it. Flagged, not fixed: neither `waitForTicks` nor `advanceTicks` returns the sample taken *at* the anchor,
+   so a landing a frame late is priced by the guards rather than eliminated. A harness helper that samples at
+   the anchor belongs to SMOKE-002's vocabulary, which this packet borrows but does not own.
+
 
 ## Scope budget
 

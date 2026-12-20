@@ -147,16 +147,19 @@ const WINDOW_TICKS = 60;
  * claim follows `test/boot-rapier-physics.test.ts`, which has done it since GRND-001b.
  */
 const PROBE_ENTITY_ID = "smoke001.probe";
-/** Over the plaza's main floor; thirty ticks of fall spends 1.2 m of the 12, and 12 m buys 1.6 s. */
+/**
+ * Over the plaza's main floor. Thirty ticks of fall spends 3.10 m of the 12 by `fallDistance`'s arithmetic,
+ * and the 12 m of clearance below it is 59 steps — every window this file runs is 30.
+ */
 const PROBE_START_Y = 12;
 /**
  * Where the probe goes when a case needs a second drop.
  *
- * Twelve metres is 1.6 s of fall, which the gravity case spends in a single window. The cutscene case
- * cannot: its probe has to still be airborne after a pre-cutscene window, a 30-tick freeze window and a
- * real user click before the resumed fall is measured, and a probe that reaches the entrance slab
- * partway through makes `expectFell` compare a contact with the closed form of a free fall. 40 m is 2.9 s
- * of fall, and no window here asks for more than a second of it.
+ * The cutscene case cannot work off the 12 m drop it starts with: its probe has to still be hanging in the
+ * air when the freeze oracle reads it, and a probe that reaches the entrance slab partway through makes
+ * `expectFell` compare a contact with the closed form of a free fall. 40 m is 39.6 m of clearance, which
+ * `fallDistance` prices at 109 steps — 1.8 s of fall — and both windows this case measures after the
+ * teleport re-arm to it immediately before sampling (see `OUTSIDE_WINDOW_SLACK_TICKS`).
  */
 const PROBE_REARM_Y = 40;
 
@@ -175,6 +178,31 @@ const CAPSULE_HALF_HEIGHT = 0.6;
  */
 const AUTHORED_FLOOR_TOP_Y = 0.2;
 const PLAYER_REST_Y = AUTHORED_FLOOR_TOP_Y + CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS;
+
+/**
+ * Fixed steps, counted from the loop's first tick, that the containment pair waits out before it samples
+ * the capsule.
+ *
+ * The spawn convention WRLD-003 flagged (finding 2) costs this case a settle window. Every spawn point in
+ * this pack is authored on the zone's bottom plane and the slabs stand 0.2 m tall *on* that plane, so the
+ * capsule's first pose buries its lower 0.2 m in the slab and Rapier spends the first 44 fixed steps
+ * pushing it back out. Measured step by step over the shipped pack at the same 1/60 delta, through the
+ * same `boot` the browser runs: y 0.950000 at tick 0 → 1.104877 at tick 5 → 1.149206 at tick 20 →
+ * 1.149914 at tick 44, where the body goes to sleep and its transform stops changing.
+ *
+ * Sampling across that curve measures the depenetration rather than the contact, and *which slice* of the
+ * curve a run measured was a property of the machine: `waitForTicks` polls at 100 ms and lands on whatever
+ * tick the runner happens to be on. So the pair below drifted 1.79e-3 m on one box and 1.35e-3 m on this
+ * one — the same commit of the same build, green where the window happened to open near tick 20, red where
+ * it opened near tick 17, against the 1e-3 m bound that is asserted unchanged.
+ *
+ * Anchoring the window to a step count instead of to "whenever the page got there" is the SMOKE-002 rule
+ * applied to the window's start rather than its length: the same simulation on a 60 fps laptop and on a
+ * loaded runner. 120 is the figure `test/zone-containment-physics.test.ts` already settles for, so node and
+ * browser now ask for the same 2 s of simulation and both sample ~3× past the transient. The bound itself
+ * is untouched, because past tick 44 the residual is ~1e-6 m per step and 1e-3 m of drift is ~300× margin.
+ */
+const CONTAINMENT_SETTLE_TICKS = 120;
 
 interface SmokeFixtures {
   /** What the browser complained about during this test; asserted empty at teardown. */
@@ -331,6 +359,33 @@ const fallDistance = (n: number, startVy: number): number =>
   -(n * startVy * FIXED_STEP_S + (GRAVITY_Y * FIXED_STEP_S * FIXED_STEP_S * n * (n + 1)) / 2);
 
 /**
+ * Fixed steps of work outside a fall window that a free-fall precondition is allowed to have spent.
+ *
+ * The window's own 30 steps are not the risk — `expectFell` reads the real step count off the loop and
+ * prices it exactly. The risk is everything Playwright does between the skip click and the window's first
+ * sample: two locator assertions, a `waitForFunction` and an `evaluate`, each a round trip during which
+ * the loop keeps stepping a body that started from rest at the re-arm. 60 steps is a full second of
+ * simulation, twice the window, and ~1.5× the worst slip measured on this box before the anchor below.
+ */
+const OUTSIDE_WINDOW_SLACK_TICKS = 60;
+
+/**
+ * The altitude the probe must still hold at the end of a free-fall window, priced rather than guessed.
+ *
+ * `fallDistance` says how far `FALL_TICKS + OUTSIDE_WINDOW_SLACK_TICKS` steps from rest carry a body under
+ * this world's gravity (−24 m/s², not 9.81 — see `GRAVITY_Y`), and the guard is what is left above the drop
+ * the run is allowed to have spent. A probe that reached the entrance slab sits at `y 0.4` and misses this
+ * by 12 m, so the failure message keeps its meaning; a window that slips a few ticks does not.
+ *
+ * It used to read `PROBE_REARM_Y - 5`, priced back when the drop started at 12 m and never re-priced. At
+ * −24 m/s² the window's own 30 steps already spend 3.10 m of it, so 5 m of margin bought about 8 more
+ * steps: red on any runner whose click-to-sample round trips cost more than ~130 ms. That is how this case
+ * went red on the second of three consecutive e2e runs at `y 34.36` — a 5.64 m drop, 40.6 steps of fall,
+ * ~10 of them spent outside the window. The bound was never the point of the assertion; airborne is.
+ */
+const MIN_AIRBORNE_Y = PROBE_REARM_Y - fallDistance(FALL_TICKS + OUTSIDE_WINDOW_SLACK_TICKS, 0);
+
+/**
  * Assert the capsule fell, over a window whose step count is known, by what the fixed step says it
  * should — and return the steps that actually ran.
  */
@@ -479,8 +534,15 @@ test("Roger is simulated by real Rapier: gravity integrates on the fixed step, a
   // claim about Roger is the claim 08:435 makes — he spawns in that zone and something real holds him up.
   // Two reads FALL_TICKS apart: the second must sit at the capsule's resting height on the slab's top
   // face, and the first must already agree with it. That pair is what separates a contact from a body
-  // that is merely moving slowly, and neither number depends on the frame rate.
+  // that is merely moving slowly, and neither number depends on the frame rate — provided both reads land
+  // after the capsule has stopped being pushed out of the slab it spawns inside, which is what the settle
+  // anchor below is for (see `CONTAINMENT_SETTLE_TICKS`).
+  await waitForTicks(page, CONTAINMENT_SETTLE_TICKS);
   const rest = await readPlayer(page);
+  // The settle is a precondition of the window rather than a hope, so the case asserts it: `waitForTicks`
+  // returns only at or after the anchor, and if that ever stops being true the pair must fail here, naming
+  // the anchor, rather than as an unexplained drift against the bound below.
+  expect(rest.ticks).toBeGreaterThanOrEqual(CONTAINMENT_SETTLE_TICKS);
   await waitForTicks(page, rest.ticks + FALL_TICKS);
   const resting = await readPlayer(page);
 
@@ -491,9 +553,10 @@ test("Roger is simulated by real Rapier: gravity integrates on the fixed step, a
   test.info().annotations.push({
     type: "note",
     description:
-      `Containment: the capsule rests at y=${resting.y.toFixed(3)} on the authored north-entrance slab ` +
-      `(expected ${PLAYER_REST_Y.toFixed(3)}), vy=${resting.vy.toFixed(3)} m/s across ` +
-      `${resting.ticks - rest.ticks} further fixed steps.`,
+      `Containment: the capsule rests at y=${resting.y.toFixed(6)} on the authored north-entrance slab ` +
+      `(expected ${PLAYER_REST_Y.toFixed(3)}), vy=${resting.vy.toFixed(6)} m/s; drift ` +
+      `${Math.abs(resting.y - rest.y).toExponential(2)} m between tick ${rest.ticks} and tick ${resting.ticks}, ` +
+      `both sampled after the ${CONTAINMENT_SETTLE_TICKS}-step settle.`,
   });
 
   // Flagged, not decided: every spawn point in this pack is authored on the y = 0 plane, which is also
@@ -618,9 +681,10 @@ test("a cutscene freezes the simulation, and a real click on the HUD skip button
   await page.waitForFunction(() => globalThis.__rbr2__!.cutscene.simulationPaused === true);
 
   // Re-arm before the freeze rather than after it: the teleport is not a gated system, so it lands while
-  // the simulation is held, and the probe hangs at 40 m for the whole freeze. The window measured after
-  // the skip then starts from rest with 2.9 s of air below it (see `PROBE_REARM_Y` for why the original
-  // 12 m drop is not enough to reach this point still falling).
+  // the simulation is held, and the probe hangs at 40 m for the whole freeze. Hanging is the point — a
+  // capsule asleep on the entrance slab would also hold its y through a freeze, and the equality below
+  // would then prove nothing about the gate. (See `PROBE_REARM_Y` for why the original 12 m drop is not
+  // enough to reach this point still falling.) The window measured after the skip re-arms again below.
   await rearmProbe(page);
   const frozenStart = await readPlayer(page, PROBE_ENTITY_ID);
   // The loop must demonstrably keep running while the simulation is gated — that is the only reason
@@ -653,11 +717,20 @@ test("a cutscene freezes the simulation, and a real click on the HUD skip button
 
   // 08:441 "skips immediately": the world is running again on the other side of the click, and the
   // fall resumes on the fixed step — same probe, same oracle as the gravity case.
+  //
+  // Re-armed again, instead of spending the altitude the freeze left behind, because everything between
+  // the click and this window is Playwright's own work — two locator assertions, a `waitForFunction`, an
+  // `evaluate` — and it is measured in round trips while the loop keeps stepping a body from rest. Taking
+  // the anchor immediately before the first sample is the SMOKE-002 rule applied to the window's start
+  // rather than its length, the same correction `CONTAINMENT_SETTLE_TICKS` records on the containment
+  // case. Nothing is given away: a simulation still gated after the skip would leave this teleport sitting
+  // at 40 m, and `expectFell` goes red on a body that did not move.
+  await rearmProbe(page);
   const resumed = await advanceTicks(page, FALL_TICKS, PROBE_ENTITY_ID);
   // A fall window only measures a fall while the body is in the air. Naming that precondition here turns
   // the next arithmetic mismatch into "the probe reached something", which is what it would mean.
   expect(resumed.to.y, `probe reached y=${resumed.to.y.toFixed(2)} mid-window — it found the floor`).toBeGreaterThan(
-    PROBE_REARM_Y - 5,
+    MIN_AIRBORNE_Y,
   );
   expectFell(resumed.from, resumed.to, FALL_TICKS);
 });
