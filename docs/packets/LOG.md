@@ -469,8 +469,9 @@ Things that only showed up while running it:
   (`withContentSegment` → `withOverlaySegment(overlay, prefix, segment)`) or it would have erased
   `save: ok · empty`; `e2e/smoke.spec.ts` — under the packet's own `e2e/**` No-touch entry — froze three
   assertions onto a collider-less world (`bodyCount: 1`, `bodies 1`, and a free-fall annotation blaming
-  missing colliders when the missing thing is the floor slab). `test/boot-content.test.ts` and
-  `test/tooling-gates.test.ts` read the same overlay and report and moved with them, the two new root-level
+  missing colliders when the missing thing is the floor slab). `test/boot-content.test.ts` pinned boot's
+  body count and reads that overlay tail, and `test/tooling-gates.test.ts` carries a prop-record fixture that
+  now needs a `semanticTag`; both moved. The two new root-level
   integration tests sit in a `test/**` the packet never claimed, and `docs/packets/LOG.md` (this paragraph)
   is not in WRLD-001's owned paths either. WRLD-002's own row already says `bodies 1` is honest "colliders
   are WRLD-001's" — that is the number this branch made false.

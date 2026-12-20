@@ -196,8 +196,9 @@ the PNG in `artifacts/WRLD-001/`, gitignored per `.gitignore:15`):
 - [ ] No-touch compliance — **not met as written.** `e2e/**` is on this packet's No-touch list and
       `e2e/smoke.spec.ts` changed; the packet cannot be green without it (finding 5). Six more paths the
       owned list does not name also changed or were created: `apps/web/src/renderer-setup.ts` (overlay
-      segment), `test/boot-content.test.ts` and `test/tooling-gates.test.ts` (they read the same overlay and
-      boot report), the two new root tests `test/prop-collider-physics.test.ts` and
+      segment), `test/boot-content.test.ts` (it pins boot's body count and reads that overlay tail),
+      `test/tooling-gates.test.ts` (one of its gate fixtures is a prop record, which now requires a
+      `semanticTag`), the two new root tests `test/prop-collider-physics.test.ts` and
       `test/content-physics-contract.test.ts`, plus `docs/packets/LOG.md` (the measurement record, which
       WRLD-002 owned explicitly and this packet's list omits). Everything the No-touch list does name is
       otherwise untouched, including `packages/shared/**`, `packages/physics-rapier/**`,
@@ -262,8 +263,10 @@ Findings worth a reviewer's time:
    yet": `bodyCount: 1` → `26`, `bodies 1` → `bodies 26`, the new `colliders: 25 of 26 props`, plus the
    free-fall annotation, whose diagnosis was wrong once props blocked — `e2e/**` is on this packet's
    No-touch list, and this is the one genuine violation rather than an unlisted borrow. (c) The rest are
-   paths the owned list simply forgot: `test/boot-content.test.ts` and `test/tooling-gates.test.ts` read the
-   same overlay and boot report and had to move with it, `test/prop-collider-physics.test.ts` and
+   paths the owned list simply forgot: `test/boot-content.test.ts` pinned boot's body count (the capsule
+   alone) and reads the overlay tail, so it had to move with them, and `test/tooling-gates.test.ts` moved
+   because one of its gate fixtures is a prop record, which now requires a `semanticTag`.
+   `test/prop-collider-physics.test.ts` and
    `test/content-physics-contract.test.ts` are the new root-level integration evidence the acceptance table
    demands and `test/**` is nowhere in the packet's paths, and `docs/packets/LOG.md` is the measurement
    record AGENTS.md §3 requires (WRLD-002 listed it as owned; this packet's drafting did not). All six are
