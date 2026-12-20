@@ -204,6 +204,9 @@ importers:
       '@rbr2/game-core':
         specifier: workspace:*
         version: link:packages/game-core
+      '@rbr2/input':
+        specifier: workspace:*
+        version: link:packages/input
       '@rbr2/shared':
         specifier: workspace:*
         version: link:packages/shared
@@ -274,6 +277,9 @@ importers:
       '@rbr2/game-core':
         specifier: workspace:*
         version: link:../../packages/game-core
+      '@rbr2/input':
+        specifier: workspace:*
+        version: link:../../packages/input
       '@rbr2/physics-rapier':
         specifier: workspace:*
         version: link:../../packages/physics-rapier

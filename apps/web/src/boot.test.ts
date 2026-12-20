@@ -5,6 +5,7 @@ import type {
   CharacterDesc,
   ColliderShape,
   CollisionEvent,
+  CutsceneId,
   IRenderer,
   MovementIntent,
   PhysicsOptions,
@@ -566,7 +567,9 @@ describe("fixed loop wiring", () => {
       cancelFrame: () => {},
     });
 
-    expect(handle.loop?.systemCount()).toBe(2); // physics, heat
+    // INP-001: `input` is the third system, and it is registered first — see `inputSystem` in boot.ts. The
+    // cutscene gate wraps the other two; it must never wrap this one.
+    expect(handle.loop?.systemCount()).toBe(3); // input, physics, heat
     expect(handle.loop?.running).toBe(true);
     expect(handle.loop?.fixedStepMs).toBe(16);
 
@@ -1352,6 +1355,161 @@ describe("HUD mount (UI-001)", () => {
     expect(hudWidget(handle, "skip").classes.has(HUD_HIDDEN_CLASS)).toBe(true);
 
     handle.dispose();
+  });
+});
+
+
+/**
+ * INP-001: the real input adapter at the composition root.
+ *
+ * `packages/input`'s own suite proves the adapter, and `test/input-mock-parity.test.ts` proves it agrees
+ * with `MockInput`. What is pinned here is what only the shell can get wrong: that stage 2 constructs and
+ * attaches it, that the fixed loop calls `beginTick()` exactly once per fixed tick, that `dispose()` takes
+ * the listeners back down, and that the gate which freezes the simulation for a cutscene does not freeze
+ * the reading of the player. The host is a bare `EventTarget` carrying plain `Event`s with the fields the
+ * adapter reads — the unit project has no DOM, and `boot()` without an `inputTarget` (every other case in
+ * this file) must still boot, which is what the zero-listener assertions below keep honest.
+ */
+describe("input adapter at the composition root (INP-001)", () => {
+  /** The shortest timeline that freezes the sim, in the shape `parseCutsceneTimeline` accepts. */
+  const FREEZE_RECORD: Record<string, unknown> = {
+    cutscenes: [
+      {
+        id: "cutscene.freeze_frame",
+        cast: ["char.roger"],
+        steps: [{ type: "pauseGame" }, { type: "wait", ms: 60000 }, { type: "resumeGame" }],
+      },
+    ],
+  };
+
+  /**
+   * A key event carrying the fields the adapter reads. Stamped onto a plain `Event` rather than built as a
+   * `KeyboardEvent` because node has none — the package's field readers duck-type every one of these, and
+   * `packages/input/src/event-source.ts` builds the same shape for its own tests.
+   */
+  const keyEvent = (target: EventTarget, type: "keydown" | "keyup", code: string): void => {
+    target.dispatchEvent(
+      Object.assign(new Event(type, { cancelable: true }), {
+        code,
+        repeat: false,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        metaKey: false,
+      }),
+    );
+  };
+
+  /** The overlay's `input:` segment — it is appended last, so the tail of the line is the segment. */
+  const inputSegment = (line: string): string => line.slice(line.indexOf("input:"));
+
+  it("records a keyboard+mouse adapter at stage 2 in place of the CR-1 stub", async () => {
+    const handle = await boot(bootOptions());
+
+    const line = handle.report.messages.find((message) => message.startsWith("input-initialised:")) ?? "";
+    expect(line).toContain("keyboard+mouse");
+    expect(line).toMatch(/\d+ of \d+ actions bound on \d+ sources/);
+    // Not zero bound: the shell resolved `SHIPPED_BINDINGS` rather than constructing an empty adapter.
+    expect(line).not.toMatch(/0 of \d+ actions bound/);
+    // CR-1's placeholder admitted there was no adapter; INP-001 removes the gap, so neither wording survives.
+    expect(line).not.toMatch(/stub|not implemented/i);
+    // No host here — the shape of every other case in this file, so the no-DOM boot path stays the default.
+    expect(line).toContain("no host, no window, no document");
+    expect(handle.input.isAttached()).toBe(false);
+    expect(handle.input.stats.listeners).toBe(0);
+    expect(handle.input.held("jump")).toBe(false);
+    expect(handle.input.pressed("jump")).toBe(false);
+    expect(handle.input.value("move")).toEqual({ x: 0, y: 0, z: 0 });
+    handle.dispose();
+  });
+
+  it("binds to the host it is handed and reports what a held key produced", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({ boot: { inputTarget: target } });
+
+    expect(bootRig.handle.input.isAttached()).toBe(true);
+    expect(bootRig.handle.input.stats.listeners).toBeGreaterThan(0);
+
+    keyEvent(target, "keydown", "KeyW");
+    expect(bootRig.handle.input.held("move")).toBe(true);
+    expect(bootRig.handle.input.pressed("move")).toBe(true);
+    expect(bootRig.handle.input.value("move")).toEqual({ x: 0, y: 0, z: -1 });
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("calls beginTick exactly once per fixed tick, and never on a frame that completes none", async () => {
+    const bootRig = await rig();
+    expect(bootRig.handle.input.stats.ticks).toBe(0);
+
+    bootRig.pump(3); // three 16ms frames at a 16ms step
+    expect(bootRig.handle.input.stats.ticks).toBe(3);
+    expect(bootRig.handle.loop?.stats.ticks).toBe(3);
+
+    bootRig.pump(1, 8); // a short frame: rendered, but no tick, so nothing retired
+    expect(bootRig.counts.render).toBe(4);
+    expect(bootRig.handle.input.stats.ticks).toBe(3);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("keeps reading the player while a cutscene freezes the simulation", async () => {
+    // The decision under test: `beginTick()` sits outside the simulation gate (boot.ts). Inside it, the
+    // actions held on the last pre-cutscene frame would stay open for the whole timeline and the release
+    // would never be seen — the player lets go of jump and Roger keeps jumping when the sim resumes.
+    const target = new EventTarget();
+    const bootRig = await rig({ boot: { inputTarget: target, cutsceneDefinitions: [FREEZE_RECORD] } });
+
+    keyEvent(target, "keydown", "Space");
+    bootRig.pump(1);
+    expect(bootRig.handle.input.held("jump")).toBe(true);
+
+    expect(bootRig.handle.cutscene.request("cutscene.freeze_frame" as CutsceneId)).toBe(true);
+    expect(bootRig.handle.cutscene.simulationPaused).toBe(true);
+
+    const stepsBefore = bootRig.physics.stepCalls.length;
+    keyEvent(target, "keyup", "Space");
+    bootRig.pump(2);
+
+    expect(bootRig.physics.stepCalls.length).toBe(stepsBefore); // simulated time is frozen
+    expect(bootRig.handle.input.held("jump")).toBe(false); // and the release still arrived
+    expect(bootRig.handle.input.stats.ticks).toBeGreaterThan(1); // input time is not
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("takes the listeners back down on dispose, so a key after teardown changes nothing", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({ boot: { inputTarget: target } });
+    keyEvent(target, "keydown", "KeyD");
+    expect(bootRig.handle.input.held("move")).toBe(true);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+
+    expect(bootRig.handle.input.isAttached()).toBe(false);
+    expect(bootRig.handle.input.stats.listeners).toBe(0);
+    keyEvent(target, "keyup", "KeyD");
+    expect(bootRig.handle.input.held("move")).toBe(false); // detach released what was held
+  });
+
+  it("prints the live input segment on the overlay, and never the word stubbed", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({ boot: { inputTarget: target } });
+    keyEvent(target, "keydown", "KeyD");
+    bootRig.pump(1);
+
+    const segment = inputSegment(bootRig.panel());
+    expect(segment).toBe("input: keyboard+mouse move 1.00,0.00 held 1 wheel 0 · ticks 1");
+    expect(segment).not.toMatch(/stub/i);
+    // `content:` prints "FALLBACK stub" in this rig — the packet's ban is on the input report, not the line.
+    expect(bootRig.panel()).toContain("content: FALLBACK stub");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
   });
 });
 

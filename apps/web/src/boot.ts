@@ -10,7 +10,7 @@ import type {
   SaveEnvelope,
   SaveStatus,
 } from "@rbr2/shared";
-import { DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
+import { ALL_INPUT_ACTIONS, DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
 import {
   createCutsceneManager,
   createSimulationGate,
@@ -33,6 +33,7 @@ import {
   type SaveService,
   type StorageLike,
 } from "@rbr2/game-core";
+import { createKeyboardMouseInput, type KeyboardMouseInput } from "@rbr2/input";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
 import type { BackendLoaderMap } from "@rbr2/render-three";
 import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
@@ -93,6 +94,15 @@ export interface GameHandle {
    * skip are what this ships.
    */
   readonly cutscene: CutsceneManager;
+  /**
+   * INP-001: the keyboard/mouse adapter boot constructed and attached at step 2. It is on the handle because
+   * both of its remaining jobs live outside the package: {@link GameHandle.dispose} detaches it, the fixed
+   * loop calls `beginTick()` once per tick, and `PLY-003`'s camera gesture is the only consumer allowed to
+   * read {@link KeyboardMouseInput.wheelDelta} — the wheel is deliberately not an `InputAction` (D-737), so
+   * there is no action a game system could reach the wheel through. Everything else reads it as `IInput`:
+   * `value` / `held` / `pressed` / `released`, never raw keys (07 "Input abstraction").
+   */
+  readonly input: KeyboardMouseInput;
   readonly report: BootReport;
   /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
   readonly loop: FixedLoop | null;
@@ -197,6 +207,16 @@ export interface BootOptions extends BootDependencies {
    */
   readonly hudSurface?: HudSurface;
   /**
+   * INP-001: the host the keyboard/mouse adapter listens on. Production leaves it unset and `attach()`
+   * resolves `window` itself, which is what lets a keystroke reach the action layer from anywhere on the page
+   * (`main.ts` therefore passes nothing). It is a seam for the same reason {@link hudSurface} is: the unit
+   * project boots in `environment: "node"` with no DOM, so a case that wants to prove listeners were
+   * installed hands boot a plain `EventTarget` and dispatches augmented `Event`s at it — no jsdom, per
+   * INP-001's constraints. Omitting it is not an error: with no `window` and no `document` the adapter stays
+   * unattached, keeps answering every action inactive, and says so on the boot line rather than pretending.
+   */
+  readonly inputTarget?: EventTarget;
+  /**
    * CUT-001: the raw cutscene records to install (07 'Cutscenes'). Records rather than a loader:
    * `main.ts` supplies the shipped content pack and a test can hand boot a small one. Records the
    * parser rejects are reported and dropped — a bad cutscene must not stop the sim from booting.
@@ -272,8 +292,26 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
 
   record("shell-mounted", "DOM shell mounted");
 
-  // 2. Input — no Wave 1 packet owns this yet (change request CR-1).
-  record("input-initialised", "not implemented; input package stubbed");
+  // 2. Input (07:131 step 2) — INP-001, which closes the CR-1 scaffolding note. The shell owns listener
+  // lifecycle, not the package (`packages/shared/src/input.ts`: "Attach/detach DOM listeners. `apps/web`
+  // owns lifecycle"), so the adapter is constructed and attached here, and `detach()` runs in
+  // `GameHandle.dispose`. Construction is inert by design, which is what lets the node unit project boot a
+  // real implementation with no DOM at all. Its `beginTick()` is driven by the fixed loop registered below —
+  // one call per simulation tick, never from a frame callback — because `pressed`/`released` are defined
+  // relative to it, and `PLY-004` has to see the same edge a scripted `MockInput` test scripts.
+  const input: KeyboardMouseInput = createKeyboardMouseInput(
+    deps.inputTarget === undefined ? {} : { target: deps.inputTarget },
+  );
+  input.attach();
+  const inputStats = input.stats;
+  record(
+    "input-initialised",
+    `keyboard+mouse, ${String(inputStats.boundActions)} of ${String(ALL_INPUT_ACTIONS.length)} actions bound ` +
+      `on ${String(inputStats.boundSources)} sources; ` +
+      (inputStats.listeners > 0
+        ? `${String(inputStats.listeners)} listeners attached`
+        : "no host, no window, no document — every action reports inactive"),
+  );
 
   // 3. UI mount (07:131 step 3). The HUD consumes the bus built above and nothing else — no
   // system, no entity, no save (07:187: "the HUD ... consume those events; no game system imports
@@ -608,7 +646,46 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     simulationGate.gate(heat),
   ];
 
+  // INP-001: the per-tick input marker, registered first so the systems below read the action state of the
+  // tick that is running rather than the previous one. It is deliberately outside the simulation gate:
+  // `beginTick()` is what retires `pressed`/`released` edges and zeroes the per-tick `look` and wheel deltas,
+  // so gating it would freeze the last pre-cutscene frame's actions open for the whole timeline and never
+  // learn that the player let go during it. The gate exists to stop simulated time advancing, and reading
+  // input advances nothing.
+  const inputSystem: FixedLoopSystem = {
+    name: "input",
+    tick: (): void => {
+      input.beginTick();
+    },
+  };
+  const loopSystems: FixedLoopSystem[] = [inputSystem, ...gatedSystems];
+
   let loop: FixedLoop | null = null;
+
+  /**
+   * The overlay's `input:` segment (INP-001). The packet's smoke check is "the overlay shows the input line
+   * and never the word stubbed", and its manual step is watching `W`/`A`/`S`/`D` light the `move` vector with
+   * the expected sign — neither of which a construction count can show. So the segment carries the live
+   * vector, how many actions are held right now, and the `beginTick()` count that proves the fixed loop is
+   * driving the adapter. Sampling it per rendered frame is deliberate: like `fps`, this is display state, and
+   * no simulation system may read input through the panel.
+   */
+  const inputOverlaySegment = (): string => {
+    const stats = input.stats;
+    const move = input.value("move");
+    let heldActions = 0;
+    for (const action of ALL_INPUT_ACTIONS) {
+      if (input.held(action)) {
+        heldActions += 1;
+      }
+    }
+    const live =
+      stats.listeners === 0
+        ? "unattached — no host"
+        : `move ${formatAxis(move.x)},${formatAxis(move.z)} held ${String(heldActions)} ` +
+          `wheel ${String(stats.wheelEvents)}`;
+    return `input: keyboard+mouse ${live} · ticks ${String(stats.ticks)}`;
+  };
 
   /**
    * The overlay line, rebuilt every rendered frame through game-core's formatter — the
@@ -658,6 +735,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         `colliders: ${String(propColliders.colliders.length)} of ${String(contentProps.length)} props`,
       );
     }
+    // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
+    // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
+    overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
     deps.debugRoot.textContent = overlayText;
     if (deps.debugErrorRoot) {
       deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);
@@ -676,6 +756,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     save,
     hud,
     cutscene,
+    input,
     report: {
       reached,
       backend: capability.backend,
@@ -704,7 +785,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         now: overrides.now,
         requestFrame: overrides.requestFrame,
         cancelFrame: overrides.cancelFrame,
-        systems: gatedSystems,
+        systems: loopSystems,
         onFrame: (info: FixedFrameInfo): void => {
           // One render per animation frame, interpolated against the last tick (D-708).
           // `update` and `render` both take the frame: the old boot called `update` once
@@ -753,6 +834,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       disposed = true;
       loop?.stop();
       loop = null;
+      // INP-001: the input listeners go immediately after the frame pump stops. A key still held when the
+      // shell tears down would otherwise keep writing action state into a handle nobody owns, and `main.ts`
+      // re-`boot()`s on hot reload — without this every reload stacks a second set of keyboard listeners on
+      // the same `window`, which reads as double presses.
+      input.detach();
       // The HUD before the renderer: it holds bus subscriptions, and tearing it down while events
       // could still arrive would leave listeners on a dead overlay (UI-001).
       // The cutscene before the HUD: the manager holds a bus subscription and can be holding the
@@ -796,6 +882,15 @@ export interface DriverLoopOverrides {
   readonly now?: () => number;
   readonly requestFrame?: (callback: (timeMs: number) => void) => number;
   readonly cancelFrame?: (frameHandle: number) => void;
+}
+
+/**
+ * An axis to two decimals for the overlay's `move` readout, with `-0` folded to `0` — a vector that came
+ * back from `0 - 0` is `-0` in JS, and `(-0).toFixed(2)` is the string `-0.00`, which reads as a sign the
+ * player never gave (INP-001's manual check is exactly "does `W` give negative `z`").
+ */
+function formatAxis(value: number): string {
+  return value === 0 ? "0.00" : value.toFixed(2);
 }
 
 /**

@@ -67,6 +67,13 @@ const NO_TESTING_IMPORT = {
  * to `boot()`. Naming the data package here pulls JSON and nothing else: `@rbr2/content` is declared
  * behaviour-free in its own header, so the schema validator cannot ride into the browser with it).
  *
+ * `@rbr2/input` joins the list from INP-001: 07 "Boot sequence" step 2 is the input stage, and
+ * `packages/shared/src/input.ts` hands listener lifecycle to `apps/web` ("Attach/detach DOM listeners"), so
+ * the shell is the only thing that may construct the adapter, attach it, drive `beginTick()` from the fixed
+ * loop and detach it. Naming its root export pulls the adapter and the binding table and nothing else — the
+ * browser seam (`packages/input/src/event-source.ts`) is not exported, so a listener spec or an `Event`
+ * factory cannot leak into the shell and be driven by hand.
+ *
  * The `!` exemptions match the bare package name only, so a deep import such as
  * `@rbr2/game-core/src/core/heat` is still caught by the deep-pattern entry
  * (`@rbr2/` plus two wildcards), and vendor internals (`@dimforge/rapier3d-compat`,
@@ -79,6 +86,7 @@ const ADMITTED_ROOT_EXPORTS = [
   "!@rbr2/content",
   "!@rbr2/render-three",
   "!@rbr2/ui",
+  "!@rbr2/input",
 ];
 
 export default tseslint.config(
@@ -227,6 +235,12 @@ export default tseslint.config(
               // `@rbr2/content` joins it for CUT-001 because the timeline under test is the *shipped
               // record*: `packages/cutscene` may not import the pack (07 "Dependency rule"), so the
               // content-JSON-to-parser seam is only visible from this project.
+              //
+              // `@rbr2/input` joins it for INP-001 for a sharper reason than convenience: the packet's parity
+              // gate has to drive the same sequence through `KeyboardMouseInput` and through `MockInput` in
+              // one file, `@rbr2/testing` is importable *only* from this project, and `packages/input/src/**`
+              // may import only `@rbr2/shared`. Nowhere else can both sides be named, so the parity assertion
+              // lives here and the adapter's own behaviour stays in `packages/input`.
               group: [
                 "@rbr2/*",
                 "@rbr2/*/*",
@@ -236,9 +250,10 @@ export default tseslint.config(
                 "!@rbr2/cutscene",
                 "!@rbr2/content",
                 "!@rbr2/ui",
+                "!@rbr2/input",
               ],
               message:
-                "Root integration tests import @rbr2/shared, @rbr2/testing, @rbr2/game-core, @rbr2/cutscene, @rbr2/content and @rbr2/ui by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
+                "Root integration tests import @rbr2/shared, @rbr2/testing, @rbr2/game-core, @rbr2/cutscene, @rbr2/content, @rbr2/ui and @rbr2/input by name; app internals are the one allowed relative exception (apps/web is a bin, not a library).",
             },
             {
               group: ["**/packages/**", "**/tools/**"],

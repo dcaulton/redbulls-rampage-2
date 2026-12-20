@@ -14,6 +14,7 @@
     "@rbr2/content": "workspace:*",
     "@rbr2/cutscene": "workspace:*",
     "@rbr2/game-core": "workspace:*",
+    "@rbr2/input": "workspace:*",
     "@rbr2/physics-rapier": "workspace:*",
     "@rbr2/render-three": "workspace:*",
     "@rbr2/shared": "workspace:*",

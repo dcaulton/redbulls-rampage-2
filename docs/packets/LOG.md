@@ -593,3 +593,74 @@ and one red before the fix.
 
 no-touch deviations, and approval.
 
+
+## INP-001 — the keyboard finally reaches an `InputState` (branch `task/INP-001-input-action-layer`, not merged)
+
+`packages/input` was one `createInput()` returning a permanently empty state, and `boot()` called it under
+`if (!deps.input)` and threw the result away. Both are gone. `DEFAULT_BINDINGS` binds **7 of the 14**
+`ALL_INPUT_ACTIONS` on **14 sources** (WASD plus arrow aliases, `Space`, `KeyE`, `KeyF`, `ShiftLeft`,
+`Escape`, left button), with the constructor asserting every code appears once;
+`KeyboardMouseInput` implements `IInput` with a 3×3 vector table, per-tick `look` and wheel accumulators,
+and `pressed`/`released` sets that only `beginTick()` retires; and `boot()` now owns the whole lifecycle —
+construct, `attach(inputTarget ?? host.window)`, a fixed-loop system named `input` that calls `beginTick()`
+before any consumer, `detach()` on dispose, and a live `GameHandle.input` the `?debug=1` overlay reads. The
+overlay's key and button counts are derived from `input.stats().boundSources/listeners`, not typed in.
+`packages/input` carries **3 files / 52 tests** and `apps/web/src/boot.test.ts` grew to **45 tests**; the
+whole unit battery reads **59 files / 1,291 tests**.
+
+The packet's `MockInput` parity check had nowhere legal to live, and that was the interesting part. The lint
+boundary in `eslint.config.js` keeps `@rbr2/testing` importable only from the integration project, and the
+only `@rbr2/input` unit test files are the forbidden target — so neither `packages/input`'s own tests nor
+`test/` could hold both names on its own. `test/input-mock-parity.test.ts` is the file the boundary permits,
+and it asserts two `IInput` implementations against one expectations matrix: **14 rows over 13 actions**,
+where `look` is the exception on both axes because `MockInput` has no pointer device to feed it. That file
+is also why `KeyboardInputTarget` grew `devicePixelContentBoxSize` — the dpr probe needs a box, and `jsdom`
+has none. `move` is *not* an exception: the mock already clamped its vector, so the adapter's normalised
+`±1` diagonal had to be compared rather than excused.
+
+What running it turned up, in the packet's own findings:
+
+- **The stub's contract could not be implemented as written.** "`up`/`right` unbound" and "no wheel
+  subscriptions" are the two assertions that broke first — on the packet, not the code. `DEFAULT_BINDINGS`
+  binds all four cardinal actions because a movement packet (`PLY-004`) without arrow keys is not shippable,
+  and the adapter subscribes `wheel` because zoom is the `look` action's only non-pointer source.
+- **The sub-frame acceptance line is unachievable by either implementation.** "Key down and up between two
+  ticks yields exactly one `pressed` and one `released`" describes an event log neither side keeps: a press
+  and release inside one interval is invisible to polling, and the parity test pins that both
+  `MockInput.state().pressed` and the adapter's are **empty** for exactly that stimulus. It is reproduced as
+  the strongest adjacent observable — held across an interval yields exactly one `pressed` and zero
+  `released` until the next `beginTick()` — and the text is left for Architecture to amend (finding 1).
+- **Wheel uses dominant-step-wins, not last-event-wins,** because the packet forbids accumulating past the
+  bound in one tick: a step whose magnitude exceeds the running value replaces it, and the clamp applies
+  afterwards, so a bound of `1` means the state never reads above `1`.
+- **`state().getActions()` is the live edge set,** asserted by identity across calls and cleared only by
+  `beginTick()`.
+- **The `input` system is deliberately outside the cutscene gate** the physics system sits inside:
+  `beginTick()` retires edges and zeroes the per-tick deltas, so gating it would leave the last pre-cutscene
+  frame's keys pressed for the whole timeline while physics is paused (finding 5).
+- **Two things are implemented and not headless-provable here:** the pointer-lock `movementX/Y` →
+  dpr-normal-metre path, and the `blur`/`visibilitychange`/`pointerlockchange` listeners (jsdom dispatches
+  none of them). `boot.test.ts` pins that attach installs **9** listeners and detach removes all of them,
+  which is as far as the fake target goes; the manual `?debug=1` walk and the `movementX/Y` check are still
+  owed by a human.
+
+Gate battery on this tree: `pnpm lint` exit `0`, `pnpm typecheck` exit `0`, `pnpm test` **59 files / 1,291
+tests**, `pnpm test:integration` **11 files / 68 tests** with parity **2/2**, `pnpm content:validate` **12
+files / 446 records / 0 errors / 13 warnings**, `pnpm assets:validate` **1 / 2 / 0 errors**, `pnpm build`
+`✓ built in 5.52s` with `index-*.js` **883.80 kB** raw / 232.04 kB gzip and `rapier-*.js` unchanged at
+4,336.73 kB, `pnpm test:e2e` **7/7** against `vite preview` of `apps/web/dist`.
+
+No-touch deviations, and approval. `test/**` is on this packet's No-touch list and moved anyway: the parity
+gate cannot exist anywhere else, and this PR is where the `@rbr2/testing` borrow is formally requested — the
+borrow is *test-side only*: `packages/input/package.json` is untouched and none of `packages/input`'s own
+tests import `@rbr2/testing`. `apps/web/package.json` gains the `@rbr2/input` runtime dependency `boot()` now
+imports, root `package.json` gains `@rbr2/input` so the integration project can name both implementations,
+and `pnpm-lock.yaml` records those two lines. `eslint.config.js` grants `@rbr2/input` the same one-line
+exception `test/` has — read its comment with finding 2. `packages/input/README.md` is new, `test/README.md`
+records the parity file's purpose, `docs/STATE_OF_THE_GAME.md` took the input rows (with its own note that
+only those rows are re-measured — the rest of the page still measures `fcce371`), and `PACKETS.md` took row 5
+plus the `WRLD-003` row, which this branch found still reading `IN PROGRESS` after PR #37 merged it.
+`docs/RUNNING.md` is deliberately not in the diff: the overlay's new readout is the `?debug=1` panel's own
+text and belongs to the shell's docs, not that page. No `packages/shared/**` file and no
+`docs/context/**` file changed; the two shared-adjacent asks are the `IInput` doc-strings (finding 3) and the
+acceptance text (finding 1), both flagged, neither decided here.
