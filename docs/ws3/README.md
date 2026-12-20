@@ -137,6 +137,7 @@ a content-schema change and the schema is not Wave 3's to edit), and any second
 | `README.md` | This file — the definition of playable, the blockers, the wave map. |
 | `00_decisions.md` | **D-720 … D-739.** Canonical decisions this wave adds, and the D-4xx / D-2xx rules it re-asserts. |
 | `01_sequence.md` | Sub-wave build order, per-sub-wave exit gates, verification commands, risks, handoff list. |
+| `02_change_requests.md` | The three Architecture-owned asks `INP-001` left open at the close of 3A — one context change, one packet-text amendment, one confirmation — each with its evidence and proposed text. |
 
 The packets are the work orders and carry their own acceptance tests; this directory decides
 *what good looks like* and *in which order*, and it is the place a dispute gets settled.
