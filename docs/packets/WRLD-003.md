@@ -159,7 +159,10 @@ disclaimer): `pnpm lint` exit `0`, `pnpm typecheck` exit `0`, unit **56 files / 
 **10 files / 66 tests**, `pnpm content:validate` **12 files / 446 records / 0 errors / 13 warnings**,
 `pnpm build` `✓ built in 4.64s` with the same chunk sizes (`index` 877.65 kB raw / 230.90 kB gzip,
 `rapier` 4,336.73 kB raw), and `pnpm test:e2e` **7/7 three consecutive times** (13.5 s, 13.1 s, 12.4 s) —
-every command's exit code `0`.
+every command's exit code `0`. `pnpm assets:validate` was run on this tip separately, outside that battery,
+so the PR template's asset row is not blank (nothing under `assets/**` changed): **1 manifest / 2 entries / 0
+errors / 0 warnings**, exit `0`. `pnpm docker:build` was **not run** — there is no container daemon on this
+machine and `deploy/**` is untouched.
 
 - [x] Lint passes — `pnpm lint` exit `0`, no output
 - [x] Typecheck passes in strict mode — `pnpm typecheck` exit `0`, no `error TS` line in the transcript
