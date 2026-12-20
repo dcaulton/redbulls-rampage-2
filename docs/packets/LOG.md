@@ -491,3 +491,105 @@ Real-Chrome probe over `vite preview` at `?renderer=webgl2&debug=1`: 28 ticks, z
 schema borrow, the two no-touch deviations, the screenshot attachment (agents cannot attach files to a PR),
 and approval.
 
+## WRLD-003 — the two contained zones got a floor and a perimeter (branch `task/WRLD-003-north-entrance-containment`, not merged)
+
+There is ground under the player in both shipped zones now. `packages/content/json/props/north_entrance.json`
+goes 6 → 15 records and `hallway_north_1.json` 20 → 37: **26 new `floor` and `wall` records**, every one tagged
+`containment`, an absolute world AABB inside its own zone's bounds, and carrying a `debugLabel`. The shipped
+pack is **52 props**; boot's census is `bodies 52` and the overlay's `colliders: 51 of 52 props` — the bus stop
+is still the only paint. Both zone records are untouched, so the zone count stays at 2 exactly as the packet
+asked, and no shell file changed: the packet's "if this packet finds itself editing `boot.ts`, it has drifted"
+test passes trivially, because `apps/web/**` is not in the diff at all.
+
+Containment stopped being a hope and became a validator rule in `tools/content-validate/src/validate.ts`:
+`CONTAINMENT_REQUIRED_ZONE_IDS` enrols `zone.north_entrance` and `zone.hallway_north_1`; footprint probes
+report a floor-coverage gap wherever a capsule would fall out of the level; perimeter probes report each
+uncontained stretch of a zone's four edges; and a declared `connections[]` mouth has to be *built* — a `door`
+leaving within `CONNECTION_MOUTH_RADIUS_M`, with floor on both sides. Enrolling a zone is now a deliberate edit
+in two places, and `pack.test.ts` asserts that list against the manifest's declared zones so it cannot drift
+silently.
+
+What containment means at runtime is the new `test/zone-containment-physics.test.ts`: the real Rapier world
+built from the shipped records, a **0.25 m** lattice over both footprints that has to find a `floor` record
+under every free sample (the unsupported list is asserted **empty as a count**, never as a distance, because a
+0.5 m seam is invisible to a 1 m probe and is precisely the hole the player falls through), fifteen boundary
+probes — walls, front door, both classroom doors, the janitor closet, the trophy case, the notice board, the
+water fountain, the fire-alarm recess, the stairwell end — that must never leave the union of the two rects,
+checked **every one of 400 steps** rather than only at the end, and must come to rest within **0.15 m** of the
+authored face of the record named as the stopper, with that record's body among the bodies filling the volume
+the capsule finished in. All three spawns settle to `y 1.15`, and walking through a mouth arrives *inside* the
+far zone's bounds rather than merely failing to escape.
+
+Things that only showed up while running it:
+
+- **Three smoke oracles were assertions that the world has no floor.** `e2e/smoke.spec.ts` is on this packet's
+  No-touch list and still had to move. Its free-fall case dropped the *player* capsule from 12 m and read it
+  falling for 1.2 s; with a slab at `y 0` the capsule lands after ~1.6 s, so the case was on its way to going
+  green while asserting on a body at rest. It now drops a synthetic probe the shell creates (`smoke001.probe`,
+  not a content record, so no zone rule or collider census is involved) and **re-arms** it to 40 m — via
+  `setTransform`, which teleports and zeroes linear velocity — just before the cutscene case's resumed-fall
+  window, because one 12 m drop does not outlive that window. The case asserts its own precondition (the probe
+  is still above 35 m when the window opens) so no future slab can quietly turn the gravity assertion back into
+  a tautology. `setTransform` was added to the structural `Rbr2Handle` type for it. The freeze/resume logic
+  itself was never what was broken.
+- **WRLD-001's trigger test was the same trap in another file.** `test/prop-collider-physics.test.ts` probed
+  downward under a `trigger` volume and expected to hit nothing — a floor-less world restated as physics. It
+  now asserts what it meant: the trigger is not what a downward probe finds, and a lateral ray at walking height
+  through the trigger volume still finds nothing, so the doorway stays non-solid.
+- **Containment is keyed to zone identity, so a fixture that borrows a real zone id inherits the world's
+  rules.** `test/tooling-gates.test.ts`'s clean pack declared `zone.north_entrance`; the moment that zone
+  needed a perimeter, a CLI-contract fixture about schema versioning and exit codes began failing geometry
+  checks. Its zones are now `zone.tooling_gate_north` / `zone.tooling_gate_field`, which keeps the case about
+  id grammar. A waiver so tooling fixtures can opt out of containment is the alternative this packet did not
+  decide to build.
+- **Floors stand on the datum, so spawns start inside their own slab.** Rule 1 keeps every blockable inside its
+  zone's `bounds`, and `bounds.min.y` *is* the walking plane, so the only legal place for a slab is `y 0 → 0.2`
+  and thickness grows upward; spawn points declare `y 0`, the plane rather than the top face, so the capsule
+  starts 0.2 m into its own floor and Rapier lifts it to rest at `y 1.15`. It works, and the containment test
+  pins that height at every spawn, but "spawn `y` is the plane" is a convention no document states — floor 2
+  (3.2 m) and a real stair flight will need it written down before someone authors a spawn into a slab.
+- **The perimeter rule reads stricter than it is.** The mouth exemption is measured along the edge's running
+  axis (`CONNECTION_MOUTH_EXEMPTION_M = 2` m either side of the connection), so a parallel edge inherits the
+  window: in a zone no wider than twice the exemption, a hole in the wall opposite a doorway passes. That is
+  why the fixture's open-edge expectation is `['east', 'west']` rather than three edges. Flagged, not decided.
+- **No `rail` and no new `stair`, and the packet's example ids named both.** The stairwell got
+  `prop.floor.hallway_north_1_slab_stairwell` — a floor for the landing — and the flight is still WRLD-001's
+  single stair cuboid. Once the slabs and perimeters are in, neither contained zone exposes a drop inside its
+  own bounds, so there was no ledge to rail; whether the mezzanine behind the example id
+  `prop.rail.north_entrance_mezzanine_edge` exists as geometry at all is Content's call, and this packet did not
+  invent a level feature to satisfy an example.
+
+Gates on the branch, measured by running each command in turn: lint and typecheck exit `0`, unit **56 files /
+1,233 tests** (+2 tests over WRLD-001's 56 / 1,231, both in `tools/content-validate/src/pack.test.ts`),
+integration **10 files / 66 tests** (+1 file / +3 tests, all three in `test/zone-containment-physics.test.ts`),
+`content:validate` **12 files / 446 records / 0 errors / 13 warnings** with `props: 52, zones: 2` — those
+thirteen warnings are WRLD-001's and WRLD-002's thirteen, unchanged, none of them a record added here — build
+`✓ built in 1.86s` with `index` 866.14 → **877.65 kB** raw (229.53 → **230.90 kB** gzip; the +11.51 kB is
+twenty-six more content records riding in the bundle, since this packet adds no runtime code), e2e **7 passed
+(9.5s)**. Bars left for humans: Content's sign-off on both declared borrows (`packages/content/json/props/**`
+and `tools/content-validate/`), the `?debug=1` four-direction walk with one screenshot per zone, the two
+
+A second pass had to happen, because `pnpm test:e2e` went machine-dependent on this branch's world — not
+physics-dependent (finding 7 in the packet file). Two windows in `e2e/smoke.spec.ts` were anchored to *when
+the runner polled* rather than *how far the simulation had stepped*. The containment pair was sampling
+Rapier's 44-step depenetration of a capsule that spawns inside its own new slab, so the same commit of the
+same build read 1.79e-3 m of drift on one box and 1.35e-3 m on another against a `1e-3` m bound — green where
+the window happened to open near tick 20, red near tick 17. And the cutscene case's resumed fall still guarded
+on `PROBE_REARM_Y − 5`, a margin priced back when the probe started its drop at 12 m: at `−24 m/s²` the
+window's own 30 steps spend 3.10 m of it, so 5 m bought about eight steps, and the second of three
+consecutive runs opened 40.6 steps after the re-arm (≈10 of them outside the window) and failed as
+`probe reached y=34.36 mid-window — it found the floor`. The suite now settles `CONTAINMENT_SETTLE_TICKS =
+120` fixed steps — the same 2 s `test/zone-containment-physics.test.ts` asks for — before either read,
+re-arms the probe immediately before the window it samples, and derives the airborne guard from the same
+closed form the assertion uses (`MIN_AIRBORNE_Y = 12.70`, which allows `OUTSIDE_WINDOW_SLACK_TICKS = 60`
+steps of Playwright round trips outside the sampled 30). No physics bound moved: `1e-3`,
+`toBeCloseTo(PLAYER_REST_Y, 2)`, `|vy| < 0.05` and `expectFell`'s one-step slack are unchanged, and
+`playwright.config.ts` still runs `workers: 1` with `retries: 0` — the repeats below are evidence, never
+retries. The battery was then re-run on that tree: lint and typecheck exit `0`, unit **56 files / 1,233
+tests**, integration **10 files / 66 tests**, `content:validate` **12 files / 446 records / 0 errors / 13
+warnings**, build `✓ built in 4.64s` at the same chunk sizes as above, and `pnpm test:e2e` **7/7 three times
+in a row** (13.5 s, 13.1 s, 12.4 s) — six consecutive green runs across the two batteries, against four green
+and one red before the fix.
+
+no-touch deviations, and approval.
+

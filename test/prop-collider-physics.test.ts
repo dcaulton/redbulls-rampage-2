@@ -250,9 +250,11 @@ describe("WRLD-001 — the shipped pack's props as bodies in a real Rapier world
 
     // Derived from the records, not typed in: the line stays true when Content tags another prop, and a
     // prop that silently lost its collider cannot keep the file green by a hard-coded total happening to
-    // match. 25 of the 26 shipped records are blockable; pinning the plan's own size here is what turns
-    // "the pack changed" into a message rather than a mystery further down.
-    expect(PLAN.colliders.length).toBe(25);
+    // match. WRLD-003 took the pack from 26 records to 52 by authoring both zones' floor slabs, perimeter
+    // walls and wall-band strips; 51 of the 52 are blockable — the bus stop is still the one `decoration`
+    // — and pinning the plan's own size here is what turns "the pack changed" into a message rather than a
+    // mystery further down.
+    expect(PLAN.colliders.length).toBe(51);
     expect(PLAN.skipped).toEqual([DECORATION_ID]);
     expect(bodyCount(scene)).toBe(1 + PLAN.colliders.length);
 
@@ -288,10 +290,11 @@ describe("WRLD-001 — the shipped pack's props as bodies in a real Rapier world
 
     expect(probeUnder(scene, boundsCentre(TROPHY))).toBe(TROPHY_ID);
 
-    // The case is 0.5 m across (bounds x 1.5…2.0), so 2 m east of its centre is well past its face. The
-    // pack's two zones author no floor geometry yet — that is WRLD-003's containment props — so the ray
-    // finds nothing at all rather than a slab. The `null` is the point: it fails if the box is centred on
-    // `position`, if it is sized from the wrong pair of corners, or if it was inflated to hide a gap.
+    // The case is 0.5 m across (bounds x 1.5…2.0), so 2 m east of its centre is well past its face — and
+    // it is also 1.75 m outside the hallway's east face (x 2), which is where WRLD-003's containment
+    // geometry stops: neither the trophy nor any authored floor is out there. The `null` is the point: it
+    // fails if the box is centred on `position`, if it is sized from the wrong pair of corners, or if it
+    // was inflated to hide a gap.
     expect(probeUnder(scene, { x: boundsCentre(TROPHY).x + 2, z: boundsCentre(TROPHY).z })).toBeNull();
   });
 
@@ -328,11 +331,17 @@ describe("WRLD-001 — the shipped pack's props as bodies in a real Rapier world
 
     // D-724: no `kind`-based rule would have caught this. A bus shelter is scenery in a way the gameplay
     // taxonomy has no word for, and its 6 × 0.2 × 3 m bounds read as a low platform to any geometry-only
-    // heuristic. Standing where it is drawn, a query reaches nothing: no body, so no obstacle, so no
-    // player wedged behind a shelter the art pass will draw flat on the ground.
+    // heuristic. Standing where it is drawn, a query reaches the plaza floor under it and not the shelter:
+    // no body, so no obstacle, so no player wedged behind a shelter the art pass will draw flat on the
+    // ground.
     expect(busStop.semanticTag).toBe("decoration");
     expect(PLAN.colliders.map((collider) => collider.id)).not.toContain(DECORATION_ID);
-    expect(probeUnder(scene, boundsCentre(busStop))).toBeNull();
+    // WRLD-003 ran a floor slab under the whole plaza, so this ray now ends on the walking surface instead
+    // of on nothing. The claim is unchanged and still needs the id: the ray passes through the shelter and
+    // reaches the authored floor, never a body built from the shelter's bounds.
+    const underBusStop = probeUnder(scene, boundsCentre(busStop));
+    expect(underBusStop).not.toBe(DECORATION_ID);
+    expect(underBusStop).toMatch(/^prop\.floor\./);
   });
 
   it("kept every prop where the pack put it once the loop had been running", async () => {
@@ -394,7 +403,7 @@ describe("WRLD-001 — the shipped pack's props as bodies in a real Rapier world
     );
 
     // The overlay gets its own segment, on the same line as the pack line WRLD-002 pinned, so a playtest
-    // report with `colliders: 0 of 26 props` is legible as "props never reached physics" without a debugger.
+    // report with `colliders: 0 of 48 props` is legible as "props never reached physics" without a debugger.
     expect(scene.overlay.textContent).toContain(
       `colliders: ${String(PLAN.colliders.length)} of ${String(total)} props`,
     );
@@ -451,7 +460,13 @@ describe("WRLD-001 — the tags D-723 keeps out of the blocker set", () => {
     expect(scene.plan.skipped).toContain(TRIGGER_ID);
     expect(scene.plan.colliders.map((collider) => collider.id)).not.toContain(TRIGGER_ID);
     expect(bodyCount(scene)).toBe(1 + PLAN.colliders.length);
-    expect(probeUnder(scene, { x: 10, z: 10 })).toBeNull();
+    // WRLD-003 authored a floor under every point of this zone, so the cast down the volume's centre now
+    // answers with the entrance slab instead of nothing. What this case owns is that the answer is never
+    // the volume, and that a cast at walking height straight through the volume's own 2.5 m of height
+    // still reaches nothing — that pair is the "cannot stop the player" claim, and neither half of it
+    // depends on what happens to be under it.
+    expect(probeUnder(scene, { x: 10, z: 10 })).not.toBe(TRIGGER_ID);
+    expect(cast(scene, { x: 6, y: 1, z: 10 }, { x: 1, y: 0, z: 0 }, 8)).toBeNull();
   });
 
   it("answered a semantic-tag query with the class the record actually carried", async () => {

@@ -41,30 +41,38 @@ const GATES: readonly Gate[] = [
     // CONTENT-001's pack rules demand a manifest that owns every declared zone, a `zoneId` that
     // resolves, and a reverse edge for every connection (05: connections are bidirectional). XWR-1
     // grants this fixture edit only; the assertions below are untouched.
+    //
+    // WRLD-003 is the second reason this fixture has to change rather than the assertions: its
+    // containment pass is keyed to a named list of zones the shipped pack must hold a player inside
+    // (`CONTAINMENT_REQUIRED_ZONE_IDS`). The ids here were picked to look like the real thing, which
+    // quietly enrolled this fragment in that policy — a fixture whose whole job is schema/id grammar
+    // then failed with "floor coverage gap" over a zone that was never meant to be walkable. Renaming
+    // them keeps the fragment out of the list; the real pack, with its real ids and real slabs, is
+    // still driven through the same CLI by the repo-default case below.
     clean: {
       "manifest.json": JSON.stringify({
         schemaVersion: 1,
-        bootZoneId: "zone.north_entrance",
-        packs: [{ name: "tooling_gate", zones: ["zone.north_entrance", "zone.bleachers_field"] }],
+        bootZoneId: "zone.tooling_gate_north",
+        packs: [{ name: "tooling_gate", zones: ["zone.tooling_gate_north", "zone.tooling_gate_field"] }],
       }),
       "zones.json": JSON.stringify({
         zones: [
           {
-            id: "zone.north_entrance",
-            displayName: "North Entrance",
-            debugLabel: "NORTH_ENTRANCE",
+            id: "zone.tooling_gate_north",
+            displayName: "Tooling Gate North",
+            debugLabel: "TOOLING_GATE_NORTH",
             floor: 1,
             bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 12, y: 4, z: 8 } },
-            connections: [{ toZoneId: "zone.bleachers_field", position: { x: 11, y: 0, z: 4 } }],
+            connections: [{ toZoneId: "zone.tooling_gate_field", position: { x: 11, y: 0, z: 4 } }],
             spawnPoints: [{ name: "front_walk", position: { x: 6, y: 0, z: 4 }, yawRadians: 3.14 }],
           },
           {
-            id: "zone.bleachers_field",
-            displayName: "Bleachers Field",
-            debugLabel: "BLEACHERS_FIELD",
+            id: "zone.tooling_gate_field",
+            displayName: "Tooling Gate Field",
+            debugLabel: "TOOLING_GATE_FIELD",
             floor: 1,
             bounds: { min: { x: 12, y: 0, z: 0 }, max: { x: 40, y: 4, z: 30 } },
-            connections: [{ toZoneId: "zone.north_entrance", position: { x: 13, y: 0, z: 4 } }],
+            connections: [{ toZoneId: "zone.tooling_gate_north", position: { x: 13, y: 0, z: 4 } }],
             spawnPoints: [{ name: "field_gate", position: { x: 20, y: 0, z: 10 }, yawRadians: 0 }],
           },
         ],
@@ -80,7 +88,7 @@ const GATES: readonly Gate[] = [
             // becomes a collider, so this fixture stays a pure schema/id-grammar case and does not
             // trip the blockable-needs-bounds rule (D-724) on a record with no `bounds`.
             semanticTag: "decoration",
-            zoneId: "zone.bleachers_field",
+            zoneId: "zone.tooling_gate_field",
             floor: 1,
             position: { x: 22, y: 0, z: 12 },
             interactable: false,

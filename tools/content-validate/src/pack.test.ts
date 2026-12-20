@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { repoDefaultSchemaDir } from "./schemas.ts";
 import {
+  CONTAINMENT_REQUIRED_ZONE_IDS,
   errorsOf,
   validateContentRoot as validateRootWithSchemas,
   warningsOf,
@@ -752,9 +753,23 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       "cutscene.": 1,
       "flag.": 1,
       "prank.": 2,
-      "prop.": 26,
+      // 26 → 52 in WRLD-003: both zones' floor slabs and perimeter walls landed as records, which is
+      // what the containment pass in `validate.ts` probes. The split is 14 `floor` + 12 `wall` plus the
+      // 26 the pack already shipped; `world-colliders.ts` turns 51 of them into bodies — the bus stop is
+      // still the pack's only `decoration`.
+      "prop.": 52,
       "zone.": 2,
     });
+  });
+
+  it("keeps the validator's contained-zone list equal to the shipped zones (WRLD-003)", () => {
+    // The floor-coverage and edge probes are keyed on `CONTAINMENT_REQUIRED_ZONE_IDS` rather than on
+    // "every zone that exists", which makes that list load-bearing: a third zone that ships contained
+    // but is not listed would never be probed, and a zone demoted to open-air would still be held to a
+    // promise nobody means to keep. Today both shipped zones are contained — 03 D-301 boots the player
+    // in the north entrance and D-305 streams the hallway beside it — so plain equality is the
+    // assertion, and a zone arriving or leaving it has to be a decision rather than an oversight.
+    expect([...CONTAINMENT_REQUIRED_ZONE_IDS].sort()).toEqual(allZones.map((zone) => zone.id).sort());
   });
 
   it("ships the two prank records 08:436 names, scoped to zones that exist", () => {
@@ -803,7 +818,10 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     const labels = [...allZones, ...allProps, ...shippedFlags, ...shippedCharacters].map((r) => r.debugLabel);
     // 30 → 34 in CHAR-004: the four generic records join Roger, and the count is the packet's own
     // arithmetic ("Debug labels ... uniqueness grows to 34"), so a fifth generic would trip it.
-    expect(labels).toHaveLength(34); // 2 zones + 26 props + 1 flag + 5 characters
+    // 34 → 60 in WRLD-003: the twenty-six containment records (floor slabs, perimeter walls, strip
+    // floors) each need their own label, so the arithmetic is now 2 zones + 52 props + 1 flag + 5
+    // characters.
+    expect(labels).toHaveLength(60); // 2 zones + 52 props + 1 flag + 5 characters
     for (const label of labels) expect(label).toMatch(/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/);
     expect(new Set(labels).size).toBe(labels.length);
   });
@@ -1549,10 +1567,15 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
   // future schema tightening cannot quietly make every pack unmergeable.
   const v = (x: number, y: number, z: number): Record<string, number> => ({ x, y, z });
 
-  const northEntrance = {
-    id: "zone.north_entrance",
-    displayName: "North Entrance",
-    debugLabel: "NORTH_ENTRANCE",
+  // Named for what it is: a stand-in, not the shipped zone. `zone.north_entrance` would drop this
+  // twelve-record teaching pack into the validator's contained-zone set (`CONTAINMENT_REQUIRED_ZONE_IDS`),
+  // where it has no floor slabs or perimeter walls to answer the floor-coverage and edge probes — and the
+  // tests below are about *their* rules, not containment's. The contained geometry is asserted against
+  // `packages/content/json` in the block above, and against a broken contained pack at the end of this one.
+  const frontSteps = {
+    id: "zone.front_steps",
+    displayName: "Front Steps",
+    debugLabel: "FRONT_STEPS",
     floor: 1,
     bounds: { min: v(0, 0, 0), max: v(12, 4, 8) },
     connections: [{ toZoneId: "zone.lobby", position: v(6, 0, 0) }],
@@ -1565,7 +1588,7 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
     debugLabel: "LOBBY",
     floor: 1,
     bounds: { min: v(0, 0, 0), max: v(24, 4, 20) },
-    connections: [{ toZoneId: "zone.north_entrance", position: v(6, 0, 1) }],
+    connections: [{ toZoneId: "zone.front_steps", position: v(6, 0, 1) }],
     spawnPoints: [{ name: "under_the_chandelier", position: v(12, 0, 10), yawRadians: 0 }],
   };
 
@@ -1578,7 +1601,7 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
     // set is a promise that a fixed collider can be built, so the fixtures that carry one now carry
     // `bounds` too. `bank` below is the same story on the locker side.
     semanticTag: "door",
-    zoneId: "zone.north_entrance",
+    zoneId: "zone.front_steps",
     floor: 1,
     position: v(6, 0, 6),
     bounds: { min: v(5.6, 0, 5.8), max: v(6.4, 2.2, 6.2) },
@@ -1589,10 +1612,10 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
   const packFiles = (over: Record<string, string> = {}): Record<string, string> => ({
     "manifest.json": json({
       schemaVersion: 1,
-      bootZoneId: "zone.north_entrance",
-      packs: [{ name: "north_entrance_v0", zones: ["zone.north_entrance", "zone.lobby"] }],
+      bootZoneId: "zone.front_steps",
+      packs: [{ name: "north_entrance_v0", zones: ["zone.front_steps", "zone.lobby"] }],
     }),
-    "zones/north_entrance.json": json(northEntrance),
+    "zones/front_steps.json": json(frontSteps),
     "zones/lobby.json": json(lobby),
     "props/front_doors.json": json(frontDoors),
     ...over,
@@ -1692,13 +1715,69 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
   it("rejects a spawn or doorway outside its own zone's bounds", () => {
     const skewed = {
       ...lobby,
-      connections: [{ toZoneId: "zone.north_entrance", position: v(-4, 0, 1) }],
+      connections: [{ toZoneId: "zone.front_steps", position: v(-4, 0, 1) }],
       spawnPoints: [{ name: "in_the_wall", position: v(12, 0, 26), yawRadians: 0 }],
     };
     const report = packWith({ "zones/lobby.json": json(skewed) });
     const messages = errorsOf(report).map((issue) => issue.message);
     expect(messages).toHaveLength(2);
     expect(messages[0]).toContain('spawn point "in_the_wall" at (12, 0, 26) is outside bounds');
-    expect(messages[1]).toContain('connection to "zone.north_entrance" at (-4, 0, 1) is outside bounds');
+    expect(messages[1]).toContain('connection to "zone.front_steps" at (-4, 0, 1) is outside bounds');
+  });
+
+  it("errors on a contained zone with no floor and no walls, and stays quiet at its mouth (WRLD-003)", () => {
+    // The other half of the rename above: `zone.north_entrance` is in `CONTAINMENT_REQUIRED_ZONE_IDS`, so
+    // here the two containment rules get shown firing on a pack small enough to read in one screen — which
+    // is what keeps them from becoming a rule that only ever passes. A 4 × 4 footprint, one 4 m-wide
+    // doorway in the middle of its north edge, and nothing else authored.
+    const openAir = {
+      id: "zone.north_entrance",
+      displayName: "North Entrance",
+      debugLabel: "NORTH_ENTRANCE",
+      floor: 1,
+      bounds: { min: v(0, 0, 0), max: v(4, 4, 4) },
+      connections: [{ toZoneId: "zone.front_steps", position: v(2, 0, 0) }],
+      spawnPoints: [{ name: "on_the_steps", position: v(2, 0, 2), yawRadians: Math.PI }],
+    };
+    // Both halves of the edge, so the bidirectional-connection rule stays satisfied and the only errors
+    // left for this zone to answer for are containment's.
+    const stepped = {
+      ...frontSteps,
+      connections: [
+        { toZoneId: "zone.lobby", position: v(6, 0, 0) },
+        { toZoneId: "zone.north_entrance", position: v(2, 0, 0) },
+      ],
+    };
+    const report = packWith({
+      "manifest.json": json({
+        schemaVersion: 1,
+        bootZoneId: "zone.front_steps",
+        packs: [
+          { name: "north_entrance_v0", zones: ["zone.front_steps", "zone.lobby", "zone.north_entrance"] },
+        ],
+      }),
+      "zones/front_steps.json": json(stepped),
+      "zones/north_entrance.json": json(openAir),
+    });
+    const messages = errorsOf(report)
+      .filter((issue) => issue.id === "zone.north_entrance")
+      .map((issue) => issue.message);
+
+    const floorGaps = messages.filter((message) => message.startsWith("floor coverage gap"));
+    expect(floorGaps).toHaveLength(1);
+    expect(floorGaps[0]).toContain("reach no blockable prop in zone.north_entrance");
+    expect(floorGaps[0]).toContain("falls out of the level (D-301, D-305)");
+
+    // Two edges, not four: the mouth exemption is measured along the edge's running axis — validate.ts
+    // compares a probe's x with the connection's x for every edge that runs along x — and this door is
+    // centred at x 2 in a zone 4 m wide, so every probe of BOTH x-running edges falls inside
+    // CONNECTION_MOUTH_EXEMPTION_M and both go quiet. The z-running edges report the stretch beyond 2 m of
+    // the mouth's z 0. Flagged, not decided: a parallel edge inherits a mouth's window, so in a zone no
+    // wider than twice the exemption a hole on the wall opposite a doorway passes the perimeter rule.
+    const openEdges = messages
+      .filter((message) => message.startsWith("uncontained"))
+      .map((message) => message.split(" ")[1] ?? "")
+      .sort();
+    expect(openEdges).toEqual(["east", "west"]);
   });
 });
