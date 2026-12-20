@@ -47,7 +47,13 @@ import {
   playerRenderEntity,
   recoveryCapability,
   withContentSegment,
+  withOverlaySegment,
 } from "./renderer-setup";
+import {
+  collidersFromPropRecords,
+  installPropColliders,
+  type PropColliderPlan,
+} from "./world-colliders";
 
 /**
  * Boot sequence.
@@ -367,6 +373,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const contentCharacters = deps.contentCharacters ?? [];
   const zoneIds = packZoneIds(contentZones);
   const propPlan = planPropEntities(contentProps);
+  // WRLD-001 (D-723, D-734): which of those props become fixed collider bodies, planned next to the
+  // render planning so both readings of the same pack are decided and reported on one stage.
+  // A blockable record without `bounds` is a throw — `content:validate` owns that case (D-724) — but
+  // arriving here with one must not be a fatal boot: the game comes up with no prop colliders and
+  // says why, the way an unparseable cutscene record is dropped rather than killing the sim.
+  let propColliders: PropColliderPlan;
+  try {
+    propColliders = collidersFromPropRecords(contentProps);
+  } catch (cause) {
+    propColliders = { colliders: [], skipped: [] };
+    messages.push(
+      `prop-colliders: no bodies created — ${cause instanceof Error ? cause.message : String(cause)}; ` +
+        "this pack should have been refused by content:validate (D-724)",
+    );
+  }
   const usingFallback = zoneIds.length === 0;
   const bootZones = bootActiveZones(contentZones, save.current().progress.currentZoneId);
   const contentSegment = usingFallback
@@ -523,11 +544,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   }
 
   physics.world.createCharacter(PLAYER_ENTITY_ID, PLAYER_CHARACTER);
+  // WRLD-001: the blocking props become fixed bodies here — after the world exists, before the
+  // status line below reads its count and before the loop takes a tick. Reading `bodies` *after* the
+  // install is what turns the overlay number into evidence that content reached physics.
+  installPropColliders(physics.world, propColliders);
   const physicsStatus = physics.world.status();
   record(
     "physics-loaded",
     `${physics.backend} · bodies ${physicsStatus.bodyCount} · ${physicsStatus.stepHz} Hz`,
   );
+  if (contentProps.length > 0) {
+    messages.push(
+      `prop-colliders: ${String(propColliders.colliders.length)} of ${String(contentProps.length)} props ` +
+        `are fixed bodies, ${String(propColliders.skipped.length)} tagged non-blocking (D-723)`,
+    );
+  }
 
   reached = "loop-started";
 
@@ -616,6 +647,17 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // second one. The swap is per segment on purpose — a regex over the line erases everything
     // from `content:` to the end of it, `save:` included (see `withContentSegment`).
     overlayText = withContentSegment(overlayText, contentSegment);
+    // WRLD-001: the collider count gets its own segment rather than being folded into `content:`, so
+    // the pack line keeps the shape WRLD-002 pinned and `bodies` (physics' answer) can be read
+    // against `colliders` (content's answer) on the same line. Suppressed for a pack with nothing in
+    // it: `colliders: 0 of 0 props` on the fallback path would imply a mapping had run.
+    if (contentProps.length > 0) {
+      overlayText = withOverlaySegment(
+        overlayText,
+        "colliders:",
+        `colliders: ${String(propColliders.colliders.length)} of ${String(contentProps.length)} props`,
+      );
+    }
     deps.debugRoot.textContent = overlayText;
     if (deps.debugErrorRoot) {
       deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);

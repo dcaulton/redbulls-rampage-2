@@ -5,7 +5,7 @@
   "description": "One flat record kind. 05's vehicle.* / food.* / sign.* / pa.speaker.* example IDs are not representable in @rbr2/shared's CONTENT_ID_PREFIXES, so those categories are prop records discriminated by `kind` (packet note 2).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["id", "displayName", "debugLabel", "kind", "zoneId", "floor", "position", "interactable"],
+  "required": ["id", "displayName", "debugLabel", "kind", "semanticTag", "zoneId", "floor", "position", "interactable"],
   "properties": {
     "id": { "$ref": "#/definitions/propId" },
     "displayName": { "type": "string", "minLength": 1 },
@@ -30,6 +30,25 @@
         "generic"
       ],
       "description": "Canon categories from 05 \"Canon prop categories\" plus the three the north entrance card needs (05:58: doors, bus stop, notice boards) and the stairwell the hallway card needs (05:63)."
+    },
+    "semanticTag": {
+      "type": "string",
+      "enum": [
+        "wall",
+        "floor",
+        "stair",
+        "rail",
+        "door",
+        "locker",
+        "furniture",
+        "glass",
+        "sign",
+        "equipment",
+        "decoration",
+        "trigger",
+        "generic"
+      ],
+      "description": "Collider class, not gameplay category (WRLD-001, D-723/D-724). The first ten - wall, floor, stair, rail, door, locker, furniture, glass, sign, equipment - are the blockable set: apps/web maps each one to a fixed cuboid body built from `bounds`, and its content id becomes the body id (D-734). `decoration`, `trigger` and `generic` never block movement, so a prop nobody tagged reads as \"no collider\" (a gap you can see) rather than \"invisible wall\" (D-211). Never inferred from `kind`: a kind \"stairwell\" set piece can be decoration while a kind \"generic\" crate is a blocker."
     },
     "zoneId": { "$ref": "#/definitions/zoneId" },
     "floor": { "type": "integer", "minimum": -1, "maximum": 3 },

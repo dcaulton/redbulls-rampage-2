@@ -259,21 +259,28 @@ export function planPropEntities(
 const OVERLAY_SEGMENT_SEPARATOR = "  ";
 
 /**
- * Swap the `content:` segment of a formatted overlay line for the shell's own.
+ * Swap one `key:` segment of a formatted overlay line for the shell's own.
  *
  * The line is one string, so the substitution has to be per segment. A regex sweep over it is not
  * a substitution, it is an erasure: a pattern of `content:` plus "everything after" runs to the end
  * of the line and takes the `save:` segment with it — measured, not theorised, when this packet's
  * first draft turned CORE-001b's `save: ok · empty` and `save: error` assertions red. game-core
  * owns the formatter and its segments (`packages/game-core/**` is no-touch here), so the shell
- * replaces the one segment the formatter has no producer for (`contentErrors` is `null` at boot
- * today, printed as `none`) and leaves every other segment exactly as formatted. If the segment is
- * ever absent the shell's is appended rather than dropped.
+ * replaces only the segments the formatter has no producer for, and leaves every other segment
+ * exactly as formatted. If a segment is absent the shell's is appended rather than dropped.
+ *
+ * WRLD-001 generalised what started as `withContentSegment` so the collider count could get a
+ * segment of its own instead of being folded into the pack line.
  */
-export function withContentSegment(overlay: string, contentSegment: string): string {
+export function withOverlaySegment(overlay: string, prefix: string, segment: string): string {
   const segments = overlay.split(OVERLAY_SEGMENT_SEPARATOR);
-  const index = segments.findIndex((segment) => segment.startsWith("content:"));
-  if (index === -1) segments.push(contentSegment);
-  else segments[index] = contentSegment;
+  const index = segments.findIndex((candidate) => candidate.startsWith(prefix));
+  if (index === -1) segments.push(segment);
+  else segments[index] = segment;
   return segments.join(OVERLAY_SEGMENT_SEPARATOR);
+}
+
+/** {@link withOverlaySegment} pinned to the `content:` slot — the name WRLD-002 shipped with. */
+export function withContentSegment(overlay: string, contentSegment: string): string {
+  return withOverlaySegment(overlay, "content:", contentSegment);
 }

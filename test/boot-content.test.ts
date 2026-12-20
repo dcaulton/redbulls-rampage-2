@@ -15,9 +15,10 @@
  * Content record added tomorrow moves the expectation and the code together; a hard-coded zone
  * list here would be the exact thing this packet exists to delete.
  *
- * Physics is the real Rapier binding (`createPhysics` is deliberately not passed): "props became
- * render entities, not bodies yet" is only evidence while the body count is the real one —
- * WRLD-001 is what changes that number, and it will change these assertions on purpose.
+ * Physics is the real Rapier binding (`createPhysics` is deliberately not passed): the body count is
+ * only evidence while it is the real one. WRLD-001 landed that change — props with a blockable
+ * `semanticTag` are bodies now — so the counts below are derived from the pack rather than hard-coded,
+ * which is the same rule that keeps the zone and prop assertions honest.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
@@ -25,6 +26,7 @@ import type { ActiveZone, SaveEnvelope } from "@rbr2/shared";
 import { SAVE_STORAGE_KEY, type StorageLike } from "@rbr2/game-core";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, PLAYER_ENTITY_ID, type GameHandle } from "../apps/web/src/boot";
+import { BLOCKABLE_SEMANTIC_TAGS } from "../apps/web/src/world-colliders";
 import type { CapabilityProbe } from "../apps/web/src/capability";
 
 /** The default fixed step (DEFAULT_FIXED_STEP_HZ = 60) in milliseconds. */
@@ -50,6 +52,17 @@ const SHIPPED: Pack = {
   props: SHIPPED_PROPS,
   characters: SHIPPED_CHARACTERS,
 };
+
+/**
+ * How many shipped prop records are declared blockable (D-723), so how many bodies `boot()` should
+ * add to the player capsule. Read from the pack and the shell's own blockable set rather than typed as
+ * a literal: when Content tags another prop, this number and the assertion move together, and the
+ * disagreement that matters — a tag in the schema the mapping does not honour — is pinned by
+ * `test/content-physics-contract.test.ts`, not by a constant here.
+ */
+const BLOCKABLE_SHIPPED_PROPS = SHIPPED_PROPS.filter((record) =>
+  BLOCKABLE_SEMANTIC_TAGS.includes(String(record.semanticTag)),
+).length;
 
 /** A one-zone pack whose prop has a ground anchor that is *not* its bounds centre. */
 const ONE_ZONE: Pack = {
@@ -224,19 +237,26 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
     expect(zones.find((zone) => String(zone.zoneId) === first)?.weight).toBe(0);
   });
 
-  it("creates one render entity per shipped prop record, and no bodies", async () => {
+  it("creates one render entity per shipped prop record, and one body per blockable record", async () => {
     const rig = await bootPack(SHIPPED);
     rig.run(1);
 
     expect(propEntities(rig.renderer)).toEqual(SHIPPED_PROPS.map((record) => String(record.id)));
-    // The player capsule is still the only non-prop entity, and props are still not bodies.
+    // Every render entity is a prop or the player: colliders are bodies, not render entities, so the
+    // two lists stay distinguishable (`propEntities` reads renderer calls only, never the world).
     expect(
       rig.renderer.calls.entities.every(
         (entity) =>
           (entity.entityId as string).startsWith("prop.") || entity.entityId === PLAYER_ENTITY_ID,
       ),
     ).toBe(true);
-    expect(rig.handle.physics.world.status().bodyCount).toBe(1);
+    // WRLD-001: the capsule plus one fixed body per blockable record. The one record that is not
+    // counted here is the bus stop, tagged `decoration` — paint, and meant to stay paint (D-723).
+    expect(BLOCKABLE_SHIPPED_PROPS).toBe(SHIPPED_PROPS.length - 1);
+    expect(rig.handle.physics.world.status().bodyCount).toBe(1 + BLOCKABLE_SHIPPED_PROPS);
+    expect(rig.overlay.textContent).toContain(
+      `colliders: ${String(BLOCKABLE_SHIPPED_PROPS)} of ${String(SHIPPED_PROPS.length)} props`,
+    );
   });
 
   it("names the pack on the overlay without eating the segments that follow it", async () => {
@@ -312,9 +332,11 @@ describe("WRLD-002 — a pack that supplies nothing", () => {
     expect(
       rig.handle.report.messages.some((m) => m.startsWith("content-loaded: FALLBACK:")),
     ).toBe(true);
-    // Nothing to place, so the player capsule is the only entity in the world.
+    // Nothing to place and nothing blockable, so the player capsule is the world's only body — the
+    // fallback path creates no colliders (WRLD-001), and no `colliders:` segment either.
     expect(propEntities(rig.renderer)).toEqual([]);
     expect(rig.handle.physics.world.status().bodyCount).toBe(1);
+    expect(rig.overlay.textContent).not.toContain("colliders:");
   });
 
   it("reaches the loop on both paths — a content failure never kills boot", async () => {

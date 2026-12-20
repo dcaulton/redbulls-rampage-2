@@ -76,6 +76,10 @@ const GATES: readonly Gate[] = [
             displayName: "Bleachers",
             debugLabel: "BLEACHERS",
             kind: "generic",
+            // WRLD-001 made `semanticTag` a required prop field. `decoration` is the tag that never
+            // becomes a collider, so this fixture stays a pure schema/id-grammar case and does not
+            // trip the blockable-needs-bounds rule (D-724) on a record with no `bounds`.
+            semanticTag: "decoration",
             zoneId: "zone.bleachers_field",
             floor: 1,
             position: { x: 22, y: 0, z: 12 },

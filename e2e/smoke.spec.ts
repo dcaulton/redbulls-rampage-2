@@ -258,9 +258,12 @@ test("boots to a WebGL2 frame backed by a real Rapier world", async ({ page, con
   expect(await readPhysics(page)()).toEqual({
     initialised: true,
     wasmLoaded: true,
-    // One body, and it is the player capsule. Reported as F-1 in the packet rather than papered
-    // over: the zone blockout ships no colliders yet.
-    bodyCount: 1,
+    // One body per blockable prop plus the player capsule. WRLD-001 put the shipped pack's colliders
+    // into this world: 26 shipped prop records, 25 of them blockable (`prop.bus_stop.north_01` is
+    // `decoration`), so 26 bodies is the whole world at boot — the number is pinned from the pack by
+    // `test/prop-collider-physics.test.ts`, and this line is the same claim through the real bundle.
+    // It used to read `bodyCount: 1` ("no colliders yet", SMOKE-001 F-1); there is still no floor slab.
+    bodyCount: 26,
     stepHz: 60,
   });
 
@@ -361,15 +364,16 @@ test("Roger is simulated by real Rapier: gravity integrates on the fixed step", 
       `${to.droppedTicks} tick(s) dropped by the loop's backlog guard up to this point.`,
   });
 
-  // Asserted as a finding, not encoded as correct: nothing in apps/web or the shipped content gives
-  // the hallway blockout colliders, so the world holds exactly one body and the capsule falls
-  // forever. docs/packets/SMOKE-001.md finding F-1 owes that to Map/Content (08:436).
+  // Asserted as a finding, not encoded as correct: the props have colliders since WRLD-001 but nothing
+  // in the shipped content gives the blockout a floor, so the capsule still falls forever.
+  // docs/packets/SMOKE-001.md finding F-1 owes the floor to `WRLD-003` (08:436).
   test.info().annotations.push({
     type: "issue",
     description:
-      "The zone blockout carries no physics colliders (bodyCount 1 = the player capsule), so the " +
-      "player free-falls through the floor indefinitely. 08:435-436 ('Roger spawns at north " +
-      "entrance', 'one hallway zone streams') is not met by the real world yet. See SMOKE-001 F-1.",
+      "No floor slab exists, so the player free-falls through the world indefinitely (bodyCount 26 = " +
+      "the player capsule plus the 25 blockable prop colliders WRLD-001 installed). 08:435-436 ('Roger " +
+      "spawns at north entrance', 'one hallway zone streams') is not met by the real world yet. See " +
+      "SMOKE-001 F-1 and WRLD-003.",
   });
 });
 
@@ -418,7 +422,10 @@ test("the debug overlay carries backend and quality identity when asked for", as
   // GPU this line is the acceptance record for which backend and which tier actually came up.
   expect(text).toMatch(/webgl2\/(high|medium|low)/);
   expect(text).toContain("physics: rapier");
-  expect(text).toContain("bodies 1");
+  // `bodies` was 1 ("no colliders yet") until WRLD-001 built a fixed body for every blockable prop
+  // record; `colliders:` is that packet's own segment. Both counts come from the 26-record pack.
+  expect(text).toContain("bodies 26");
+  expect(text).toContain("colliders: 25 of 26 props");
   expect(text).toMatch(/ticks \d+/);
 });
 
