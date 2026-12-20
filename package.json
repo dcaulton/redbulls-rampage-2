@@ -36,6 +36,7 @@
     "@rbr2/content": "workspace:*",
     "@rbr2/cutscene": "workspace:*",
     "@rbr2/game-core": "workspace:*",
+    "@rbr2/input": "workspace:*",
     "@rbr2/shared": "workspace:*",
     "@rbr2/testing": "workspace:*",
     "@rbr2/ui": "workspace:*",
