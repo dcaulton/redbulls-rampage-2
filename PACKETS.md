@@ -11,25 +11,38 @@ Everything else a newcomer needs starts at [`README.md`](README.md). The archite
 
 ## Current packet
 
-**INP-001 — `IN PROGRESS`** (Wave 3, sub-wave 3A, order 5, and the last packet of 3A; see
-[Wave 3](#wave-3--third-person-control--world-containment-planning)). Branch
-`task/INP-001-input-action-layer` — two commits on `main` at `d461c45`: the binding table, the
-keyboard/mouse adapter and their tests plus the boot lifecycle and the integration parity gate, then this
-packet's verification record with the tracker and state rows. Pushed. **PR not opened yet** — this box has no
-`gh` CLI and no `GITHUB_TOKEN`, so the compare link and the finished PR body are in the agent's delivery
-reply; opening it is a five-second human action. `PAL-2`, 3A's exit gate, is measured on `main` once it lands.
+**PLY-002 — `READY`** (Wave 3, sub-wave **3B**, order **6**, and the first packet of 3B; see
+[Wave 3](#wave-3--third-person-control--world-containment-planning)). Physics (`packages/physics-rapier`):
+replace `applyMovementIntent`'s velocity write with a real grounded character controller —
+`computeColliderMovement` → `setNextKinematicTranslation`, grounded state, step-up, slope limit, and jump
+only from grounded — so the capsule stops at the walls `WRLD-003` authored instead of being a falling dynamic
+body. It re-points two shipped gates that currently assert the *falling* behaviour
+(`test/boot-rapier-physics.test.ts:153-154`, `e2e/smoke.spec.ts:195`), and
+[`PLY-002.md`](docs/packets/PLY-002.md) carries the line-by-line grounding, including the rule that
+`CharacterDesc` and `MovementIntent` gain **no** controller parameters in this packet. No branch is open for
+it yet.
 
-Everything the previous version of this section was waiting on has landed. **`WRLD-003` merged on
-2026-12-20** as PR #37 (`d461c45`) — that is why row 4 below now reads `MERGED`; this branch reconciled the
-row, and its sign-off and No-touch debts are recorded on it. **`SMOKE-002`, `ARCH-004`, `WRLD-002` and
-`WRLD-001` merged on 2026-12-19** as PRs #34 (`878d5a4`), #33 (`1f54d74`), #35 (`7b8f376`) and #36
-(`6d25b12`). The rows in the Wave 3 table below are reconciled to that; the "Baseline to beat" table at the
-bottom is **not** — it still measures `fcce371`, and every count in it is now four merges low.
+**INP-001 — `MERGED`** as PR #38 (`30ed8ff`, 2026-12-20), which closes **sub-wave 3A**: all five of its
+packets are in — `ARCH-004` #33 (`1f54d74`), `WRLD-002` #35 (`7b8f376`), `WRLD-001` #36 (`6d25b12`),
+`WRLD-003` #37 (`d461c45`) and `INP-001` #38. **Exit gate 3A** (`01_sequence.md` §2) is green on `main` for
+its command half: `pnpm content:validate` 12 files / 446 records / 0 errors, the
+`pnpm test packages/physics-rapier packages/content packages/input` → **5 files / 109 tests**,
+`pnpm test:integration` including `boot-rapier-physics.test.ts`'s `bodyCount > 1` case, and
+`pnpm lint && pnpm typecheck`. Its manual half —
+read the `?debug=1` overlay, then hold `W` and see a non-zero `move` vector under the canonical action name —
+still needs a human's eyes, as do the pointer-lock `movementX/Y` path and the alt-tab check. Finding 1 also
+stays open: the packet's own sub-frame press/release acceptance line is unachievable as written, and amending
+it is Architecture's call, not a branch's.
 
-What is left on `INP-001` is not code: the manual `?debug=1` keyboard check and the pointer-lock
-`movementX/Y` path need a human's eyes, and finding 1 says this packet's own sub-frame acceptance line is
-unachievable as written — amending it is Architecture's call, not this branch's. D-721 keeps the rest of the
-wave serial, so `PLY-002` (3B order 6) may not start beside it.
+One wording correction this branch carries, because it was wrong where it was written: this file's own
+current-packet section called `PAL-2` "3A's exit gate". It is not. `PAL-2`'s walk — WASD walks, facing
+follows, wheel zooms, left button orbits — is **Exit gate 3B** (`01_sequence.md` line 101, "the first
+genuinely playable build") and needs `PLY-002`, `PLY-004`, `RNDR-004` and `PLY-003` on top of 3A. Gate 3A only
+requires the overlay's input segment to show a `move` vector while the capsule may still drift.
+
+**`main` is re-measured.** `fcce371`'s figures are retired; the "Baseline to beat" table at the bottom now
+measures `30ed8ff` — nine gates, all green, 2026-12-20. A new branch starts there. D-721 keeps the wave
+serial, so `PLY-002` is picked up alone.
 
 ## How to tell what is happening right now
 
@@ -113,11 +126,11 @@ because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/r
 (camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
 is the only packet allowed to lag its sub-wave.
 
-**Four Wave 3 packets are merged and a fifth is on a branch.** `ARCH-004` landed as PR #33 (`1f54d74`),
-`WRLD-002` as PR #35 (`7b8f376`), `WRLD-001` as PR #36 (`6d25b12`) and `WRLD-003` as PR #37 (`d461c45`,
-2026-12-20); `INP-001` sits on `task/INP-001-input-action-layer` with every gate green and its verification
-record written. The other eleven are drafted packets or specified-but-undrafted slots, and none of those is a
-claim about `main`.
+**Five Wave 3 packets are merged; sub-wave 3A is closed.** `ARCH-004` landed as PR #33 (`1f54d74`),
+`WRLD-002` as PR #35 (`7b8f376`), `WRLD-001` as PR #36 (`6d25b12`), `WRLD-003` as PR #37 (`d461c45`) and
+`INP-001` as PR #38 (`30ed8ff`, both 2026-12-20), with every gate green on `main` after the last of them. The
+other ten are drafted packets or specified-but-undrafted slots, and none of those is a claim about `main`;
+`PLY-002` (3B order 6) is the next one picked up.
 Eight packets are drafted, all written against `e82eb3c`; the other seven are fully specified in
 `01_sequence.md` §§2–4 and get their packet file written immediately before pickup — the rule Wave 2
 used. `ARCH-004` was the first thing to land, and everything `RNDR-004`, `PLY-003` and `PLY-005` were
@@ -129,8 +142,8 @@ blocked on it for is now in `packages/shared`.
 | 2 | WRLD-002 | Boot consumes the content pack instead of hard-coded world arrays; the hallway stub demoted to fallback | Architecture (shell) + Content | **MERGED** — PR #35, `7b8f376` (2026-12-19), from branch `task/WRLD-002-boot-content`; gates green (unit 54 files / 1,197 tests · integration 7 / 47 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors / 13 warnings); real-Chrome probe reads `content: zones 2 / props 26 / chars 5` off the `?debug=1` overlay with `save:` intact; [`WRLD-002.md`](docs/packets/WRLD-002.md) carries the verification record and five findings; its `semanticTag` acceptance line was not met on that branch — no schema declared the field then; `WRLD-001` (PR #36) added it |
 | 3 | WRLD-001 | Prop records → fixed collider bodies; `semanticTag` carried through, added to the prop schema | Physics + Architecture | **MERGED** — PR #36, `6d25b12` (2026-12-19), from branch `task/WRLD-001-prop-colliders`; gates green (unit 56 files / 1,231 tests · integration 9 / 63 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors / 13 warnings · assets 1 / 2 / 0 errors); **25 of 26** shipped props are fixed bodies, `prop.bus_stop.north_01` stays paint as `decoration`, and a lateral torso-height raycast stops on the record it was aimed at; real-Chrome probe reads `bodies 26` and `colliders: 25 of 26 props` off the `?debug=1` overlay; [`WRLD-001.md`](docs/packets/WRLD-001.md) has the verification record and six findings; Content's sign-off on the required-`semanticTag` schema borrow was never recorded on this row and is still owed if it went uncollected; six paths outside its owned list changed — `e2e/smoke.spec.ts` among them, which its own No-touch list names |
 | 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **MERGED** — PR #37, `d461c45` (2026-12-20), from branch `task/WRLD-003-north-entrance-containment`; **row reconciled by the `INP-001` branch, which found it still saying IN PROGRESS after the merge** — gates as recorded there (unit 56 files / 1,233 tests · integration 10 / 66 · lint · typecheck · build · e2e 7 / 7 **×6 consecutive** after finding 7 · content 12 / 446 / 0 errors / 13 warnings); **26 new `floor`/`wall` records** take the shipped pack **26 → 52 props** with both zone records untouched, so both contained zones now have floor coverage and a perimeter, and the `?debug=1` overlay reads `bodies 52` / `colliders: 51 of 52 props`; the new `test/zone-containment-physics.test.ts` walks the real capsule at every wall, door and case and checks containment **every tick**, then pins each stop to the authored face of the record that stopped it; [`WRLD-003.md`](docs/packets/WRLD-003.md) has the verification record and seven findings; **Content sign-off on both declared borrows is still owed if it went uncollected, and five paths outside its owned list moved — `e2e/smoke.spec.ts`, named by its own No-touch list, among them, because the authored floors ended the floor-less world three of its oracles were written against** |
-| 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **IN PROGRESS** — implemented and pushed on `task/INP-001-input-action-layer` (PR pending, opened by hand — no `gh` on this box), gates green (unit 59 files / 1,291 tests · integration 11 / 68 · lint · typecheck · build · e2e 7 / 7); `@rbr2/input` stopped being a stub: **7 of the 14** `ALL_INPUT_ACTIONS` bound on **14 sources** (WASD + arrow aliases, `Space`/`KeyE`/`KeyF`/`ShiftLeft`/`Escape`, left button as the `look` orbit gate), per-tick `look` and wheel deltas, `pressed`/`released` retired by `beginTick()`, 9 listeners including `blur`/`visibilitychange` so an alt-tab cannot leave a key down; boot owns construct/attach/tick/detach and its `input` fixed-loop system sits **outside** the cutscene gate on purpose; the `MockInput` parity gate is `test/input-mock-parity.test.ts` because nowhere else in the repo may `@rbr2/input` and `@rbr2/testing` be named together; [`INP-001.md`](docs/packets/INP-001.md) has the verification record and six findings; **its own sub-frame acceptance line is unachievable as written (finding 1) and needs Architecture to amend the text; the manual `?debug=1` keyboard check and the pointer-lock `movementX/Y` path still need a human; `test/**` is on its No-touch list and moved anyway, for that parity gate** |
-| 6 | PLY-002 | Grounded character controller — step-up, slope limit, jump only from grounded — plus the five `physics-rapier` read-backs it owns | Physics | **DRAFTED** — [`PLY-002.md`](docs/packets/PLY-002.md); no branch |
+| 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **MERGED** — PR #38, `30ed8ff` (2026-12-20), from branch `task/INP-001-input-action-layer`; gates green on the branch and **re-measured on `main` after the merge** (unit 59 files / 1,291 tests · integration 11 / 68 · lint · typecheck · build · e2e 7 / 7); `@rbr2/input` stopped being a stub: **7 of the 14** `ALL_INPUT_ACTIONS` bound on **14 sources** (WASD + arrow aliases, `Space`/`KeyE`/`KeyF`/`ShiftLeft`/`Escape`, left button as the `look` orbit gate), per-tick `look` and wheel deltas, `pressed`/`released` retired by `beginTick()`, 9 listeners including `blur`/`visibilitychange` so an alt-tab cannot leave a key down; boot owns construct/attach/tick/detach and its `input` fixed-loop system sits **outside** the cutscene gate on purpose; the `MockInput` parity gate is `test/input-mock-parity.test.ts` because nowhere else in the repo may `@rbr2/input` and `@rbr2/testing` be named together; [`INP-001.md`](docs/packets/INP-001.md) has the verification record and six findings; **its own sub-frame acceptance line is unachievable as written (finding 1) and needs Architecture to amend the text; the manual `?debug=1` keyboard check and the pointer-lock `movementX/Y` path still need a human; `test/**` is on its No-touch list and moved anyway, for that parity gate** |
+| 6 | PLY-002 | Grounded character controller — step-up, slope limit, jump only from grounded — plus the five `physics-rapier` read-backs it owns | Physics | **DRAFTED — the current packet** (`IN PROGRESS` waits for its branch, which is not open yet); [`PLY-002.md`](docs/packets/PLY-002.md); it starts from `main` at `30ed8ff` and must re-point two shipped gates that assert the *falling* behaviour — `test/boot-rapier-physics.test.ts:153-154` and `e2e/smoke.spec.ts:195` — while `CharacterDesc` / `MovementIntent` gain no controller parameters |
 | 7 | PLY-004 | The first movement system: `IInput` actions + camera yaw → world-space `MovementIntent`; character facing | Game core + Architecture (shell) | **DRAFTED** — [`PLY-004.md`](docs/packets/PLY-004.md); its Notes 1 (where the yaw comes from) must be answered before pickup |
 | 8 | RNDR-004 | The renderer owns the camera: preset table, yaw/pitch/distance clamps, 5-ray occlusion via `raycastScene`, render-side follow spring, `?cam=` | Render | **DRAFTED** — [`RNDR-004.md`](docs/packets/RNDR-004.md); **BLOCKED on `ARCH-004`** |
 | 9 | PLY-003 | LMB / pointer-lock drag sends `yaw` / `pitch`, wheel sends `zoom` inside the preset clamp; nothing else sends camera commands | Render + Input | Specified in `01_sequence.md` §3 — packet file written just before pickup |
@@ -218,25 +231,23 @@ measured against, and which acceptance figures had gone stale when the packet wa
 ## Baseline to beat
 
 A new branch starts here. If a number drops without the row explaining why, that is a regression.
-Measured on `fcce371` (CHRP-004's merge) and recorded in the CHRP-004 row above. **Stale by five merges** —
-trunk is `d461c45` (`WRLD-003`, PR #37), and nobody has measured trunk itself since. The nearest
-re-measurement on hand is `task/INP-001-input-action-layer` (= `d461c45` + `INP-001`, 2026-12-20): unit
-**59 files / 1,291 tests**, integration **11 files / 68 tests**, `pnpm lint` and `pnpm typecheck` both exit
-`0`, content **12 files / 446 records / 0 errors / 13 warnings**, build `index` **883.80 kB** raw /
-232.04 kB gzip with `rapier` 4,336.73 kB, `pnpm test:e2e` **7/7**. Treat those as the floor until someone
-measures `main` directly.
+**Measured on `main` at `30ed8ff` (`INP-001`'s merge, which closes sub-wave 3A) on 2026-12-20**, after
+`pnpm install --frozen-lockfile` exited `0`. This replaces the `fcce371` figures CHRP-004 recorded, which were
+six merges stale by the time they were finally re-measured — every row below is that single run, and the
+Exit-gate-3A command half (`pnpm test packages/physics-rapier packages/content packages/input`) was run green
+on top of it.
 
 | Gate | Command | On trunk |
 | --- | --- | --- |
-| Lint | `pnpm lint` | clean |
-| Typecheck | `pnpm typecheck` | 16 workspace projects + `tsconfig.tests.json`, clean |
-| Unit | `pnpm test` | 53 files / 1137 tests |
-| Integration | `pnpm test:integration` | 6 files / 39 tests |
-| Content | `pnpm content:validate` | 12 files / 316 records / 0 errors / 13 warnings (a named debt ledger, not tolerance) |
+| Lint | `pnpm lint` | clean (exit `0`) |
+| Typecheck | `pnpm typecheck` | 16 workspace projects + `tsconfig.tests.json`, clean (exit `0`) |
+| Unit | `pnpm test` | 59 files / 1,291 tests |
+| Integration | `pnpm test:integration` | 11 files / 68 tests — `INP-001`'s `test/input-mock-parity.test.ts` is one of them |
+| Content | `pnpm content:validate` | 12 files / 446 records / 0 errors / 13 warnings (a named debt ledger, not tolerance) |
 | Assets | `pnpm assets:validate` | 1 manifest / 2 entries / 0 errors |
-| Build | `pnpm build` | 78 modules → `rapier-*.js` 4,336.73 kB, `index-*.js` 831.84 kB, `gltf-loader-*.js` 47.05 kB, `index-*.css` 1.21 kB |
-| Container | `pnpm docker:build` | not re-measured lately; no docker daemon on the current box |
-| Browser smoke | `pnpm test:e2e` | 7/7 against `vite preview` of `apps/web/dist` |
+| Build | `pnpm build` | 90 modules → `rapier-*.js` 4,336.73 kB, `index-*.js` 887.37 kB raw / 234.07 kB gzip, `three.webgpu-*.js` 744.41 kB, `gltf-loader-*.js` 47.05 kB, `index-*.css` 1.21 kB |
+| Container | `pnpm docker:build` | **not run — unmeasured, not passing.** This box has no `docker` CLI at all (`command -v docker` returns nothing), so the row has been carried unmeasured since `fcce371`; the first machine with a daemon should close it |
+| Browser smoke | `pnpm test:e2e` | 7/7 in 10.4 s against `vite preview` of `apps/web/dist` |
 
 Gates still allowed to skip, and only with a printed reason: `perf` and `assets`
 (`tools/ci/skip-gate.mjs`). `e2e` and `docker:build` were deleted from that ledger by SMOKE-001 and

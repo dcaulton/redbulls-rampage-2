@@ -4,19 +4,22 @@ Measured on `main` at `fcce371` (CHRP-004's merge, 2026-12-18). Every verdict be
 line you can open. This is what the running page contains, scored against what the canon says v0.1
 must contain — not an opinion about what should have been done.
 
-> **Amended for INP-001** (`task/INP-001-input-action-layer`, not yet merged). The input rows are the only
-> ones refreshed: v0.1 scorecard row 3, the `boot()` composition table, "What closing the gap takes" step 3,
-> and the two places that said no input adapter exists. Everything else still measures `fcce371` and is now
-> stale in the world's favour — `WRLD-001`/`WRLD-002`/`WRLD-003` have merged collision and containment work
-> that this page has not absorbed. Re-measuring those rows is a docs packet, not a side effect.
+> **Amended for INP-001, now merged** (PR #38, `30ed8ff`, 2026-12-20 — it closed sub-wave 3A). The input rows
+> are the only ones refreshed: v0.1 scorecard row 3, the `boot()` composition table, "What closing the gap
+> takes" step 3, and the two places that said no input adapter exists. Everything else still measures
+> `fcce371` and is now stale in the world's favour — `WRLD-001`/`WRLD-002`/`WRLD-003` have merged collision and
+> containment work that this page has not absorbed. Re-measuring those rows is a docs packet, not a side
+> effect. What *was* re-measured is the gate battery: `PACKETS.md` "Baseline to beat" now carries `30ed8ff`
+> itself, nine gates, not `fcce371`.
 
 ## The short version
 
 Thirty PRs in one week built an engine, a content pipeline, a model converter, a designer tool and
 20,143 lines of tests. **`pnpm dev` runs none of the gameplay**, because nothing in `apps/web`
-constructs it. The game page is still the boot harness ARCH-001 created, and the last commit to touch `apps/web/src` was
-CUT-001 on 2026-12-15 — fifteen merges ago. `task/INP-001-input-action-layer` is the first change since: the
-harness now owns a real keyboard/mouse adapter instead of a stub, and it still runs no gameplay.
+constructs it. The game page is still the boot harness ARCH-001 created, and before `INP-001` the last commit
+to touch `apps/web/src` was CUT-001 on 2026-12-15 — fifteen merges back. `INP-001` (PR #38, 2026-12-20) is the
+change since: the harness now owns a real keyboard/mouse adapter instead of a stub, and it still runs no
+gameplay.
 
 The parts are good. They are not assembled.
 

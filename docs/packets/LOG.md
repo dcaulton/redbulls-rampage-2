@@ -594,7 +594,7 @@ and one red before the fix.
 no-touch deviations, and approval.
 
 
-## INP-001 — the keyboard finally reaches an `InputState` (branch `task/INP-001-input-action-layer`, not merged)
+## INP-001 — the keyboard finally reaches an `InputState` (PR #38, merged 2026-12-20 at `30ed8ff`)
 
 `packages/input` was one `createInput()` returning a permanently empty state, and `boot()` called it under
 `if (!deps.input)` and threw the result away. Both are gone. `DEFAULT_BINDINGS` binds **7 of the 14**
@@ -664,3 +664,21 @@ plus the `WRLD-003` row, which this branch found still reading `IN PROGRESS` aft
 text and belongs to the shell's docs, not that page. No `packages/shared/**` file and no
 `docs/context/**` file changed; the two shared-adjacent asks are the `IInput` doc-strings (finding 3) and the
 acceptance text (finding 1), both flagged, neither decided here.
+
+**Merged 2026-12-20 as PR #38 (`30ed8ff`) — that closes sub-wave 3A.** A follow-up docs branch then measured
+trunk itself for the first time since `fcce371`, six merges back. On `30ed8ff`, after
+`pnpm install --frozen-lockfile`: `pnpm lint` and `pnpm typecheck` both exit `0` (16 workspace projects plus
+`tsconfig.tests.json`), `pnpm test` **59 files / 1,291 tests**, `pnpm test:integration` **11 files / 68
+tests**, `pnpm content:validate` **12 files / 446 records / 0 errors / 13 warnings**, `pnpm assets:validate`
+**1 manifest / 2 entries / 0 errors**, `pnpm build` `✓ built in 2.81s` at **90 modules** with `index-*.js`
+**887.37 kB** raw / 234.07 kB gzip and `rapier-*.js` unchanged at 4,336.73 kB, and `pnpm test:e2e` **7/7 in
+10.4 s**. The command half of **Exit gate 3A** was run on top of it —
+`pnpm test packages/physics-rapier packages/content packages/input` → **5 files / 109 tests**, with
+`boot-rapier-physics.test.ts`'s `bodyCount > 1` case among the 68 integration tests. `pnpm docker:build` is the
+one gate still unmeasured: this box has no `docker` CLI at all, so the row has now been carried unmeasured
+across all six of those merges rather than quietly marked green. One correction rode along, and it is this
+tracker's own words: `PAL-2` is **Exit gate 3B**, not "3A's exit gate" as `PACKETS.md`'s current-packet section
+first called it (`01_sequence.md` line 101 puts the walk after `PLY-002`, `PLY-004`, `RNDR-004` and
+`PLY-003`; the packet file's "PAL-2 starts here" was always right). And nothing merged away the open items —
+the manual `?debug=1` walk, the `movementX/Y` path and finding 1 are still owed, by a human and by
+Architecture respectively.
