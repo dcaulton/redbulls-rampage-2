@@ -568,5 +568,28 @@ thirteen warnings are WRLD-001's and WRLD-002's thirteen, unchanged, none of the
 twenty-six more content records riding in the bundle, since this packet adds no runtime code), e2e **7 passed
 (9.5s)**. Bars left for humans: Content's sign-off on both declared borrows (`packages/content/json/props/**`
 and `tools/content-validate/`), the `?debug=1` four-direction walk with one screenshot per zone, the two
+
+A second pass had to happen, because `pnpm test:e2e` went machine-dependent on this branch's world — not
+physics-dependent (finding 7 in the packet file). Two windows in `e2e/smoke.spec.ts` were anchored to *when
+the runner polled* rather than *how far the simulation had stepped*. The containment pair was sampling
+Rapier's 44-step depenetration of a capsule that spawns inside its own new slab, so the same commit of the
+same build read 1.79e-3 m of drift on one box and 1.35e-3 m on another against a `1e-3` m bound — green where
+the window happened to open near tick 20, red near tick 17. And the cutscene case's resumed fall still guarded
+on `PROBE_REARM_Y − 5`, a margin priced back when the probe started its drop at 12 m: at `−24 m/s²` the
+window's own 30 steps spend 3.10 m of it, so 5 m bought about eight steps, and the second of three
+consecutive runs opened 40.6 steps after the re-arm (≈10 of them outside the window) and failed as
+`probe reached y=34.36 mid-window — it found the floor`. The suite now settles `CONTAINMENT_SETTLE_TICKS =
+120` fixed steps — the same 2 s `test/zone-containment-physics.test.ts` asks for — before either read,
+re-arms the probe immediately before the window it samples, and derives the airborne guard from the same
+closed form the assertion uses (`MIN_AIRBORNE_Y = 12.70`, which allows `OUTSIDE_WINDOW_SLACK_TICKS = 60`
+steps of Playwright round trips outside the sampled 30). No physics bound moved: `1e-3`,
+`toBeCloseTo(PLAYER_REST_Y, 2)`, `|vy| < 0.05` and `expectFell`'s one-step slack are unchanged, and
+`playwright.config.ts` still runs `workers: 1` with `retries: 0` — the repeats below are evidence, never
+retries. The battery was then re-run on that tree: lint and typecheck exit `0`, unit **56 files / 1,233
+tests**, integration **10 files / 66 tests**, `content:validate` **12 files / 446 records / 0 errors / 13
+warnings**, build `✓ built in 4.64s` at the same chunk sizes as above, and `pnpm test:e2e` **7/7 three times
+in a row** (13.5 s, 13.1 s, 12.4 s) — six consecutive green runs across the two batteries, against four green
+and one red before the fix.
+
 no-touch deviations, and approval.
 
