@@ -24,7 +24,9 @@
  *     lists packs"),
  *   - blockout geometry: every prop's bounds inside its own zone's bounds, and no two props
  *     in one zone claiming the same volume (CONTENT-002 — the hallway's locker banks only
- *     work as authored partitioning if nothing else is authored into the same cubic metres).
+ *     work as authored partitioning if nothing else is authored into the same cubic metres),
+ *   - every prop whose `semanticTag` blocks movement declaring `bounds` to build a collider from
+ *     (WRLD-001 — D-724 puts this rule here rather than in the runtime that would otherwise drop it).
  *
  * A namespaced reference into content that has not shipped yet stays a *warning*
  * (ARCH-001), which is what let CONTENT-001 land an edge into `zone.hallway_north_1` a
@@ -36,6 +38,7 @@
 import { CONTENT_ID_PREFIXES, contentIdPrefixOf } from "@rbr2/shared";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
+import { isBlockableSemanticTag } from "./prop-semantics.ts";
 import {
   formatSchemaErrors,
   loadContentSchemas,
@@ -481,6 +484,27 @@ export function validateContentRoot(root: string, options: ContentValidateOption
     if (!allIds.has(zoneId)) {
       issues.push({ file: prop.file, id: prop.id, severity: "error", message: `zoneId "${zoneId}" names no declared zone` });
     }
+  }
+
+  // WRLD-001 (D-724): a prop whose `semanticTag` blocks movement has to say how big it is. `bounds`
+  // are the only extents a collider can be derived from (D-204), and the derivation lives in the
+  // composition root (`apps/web/src/world-colliders.ts`), which is nowhere a designer can see. So
+  // the missing-extents case is an error here rather than a body the runtime quietly never makes —
+  // D-211's "no invisible walls" is a content rule, and this is the half of it that is enforceable.
+  // Tags outside the blockable set are exempt: `decoration`, `trigger` and `generic` never become
+  // bodies, so they never need extents. A missing or unadmitted tag is the schema pass's to report.
+  for (const prop of props) {
+    const tag = prop.record.semanticTag;
+    if (!isBlockableSemanticTag(tag)) continue;
+    if (boundsOf(prop.record) !== null) continue;
+    issues.push({
+      file: prop.file,
+      id: prop.id,
+      severity: "error",
+      message:
+        `semanticTag "${String(tag)}" blocks movement but the record carries no usable bounds — ` +
+        "a fixed collider cannot be derived from nothing (D-204, D-724; WRLD-001)",
+    });
   }
 
   for (const zone of zones) {

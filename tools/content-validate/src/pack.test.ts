@@ -1574,9 +1574,14 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
     displayName: "Front Doors",
     debugLabel: "FRONT_DOORS",
     kind: "door",
+    // WRLD-001 made `semanticTag` required and D-724 made it load-bearing: a tag from the blockable
+    // set is a promise that a fixed collider can be built, so the fixtures that carry one now carry
+    // `bounds` too. `bank` below is the same story on the locker side.
+    semanticTag: "door",
     zoneId: "zone.north_entrance",
     floor: 1,
     position: v(6, 0, 6),
+    bounds: { min: v(5.6, 0, 5.8), max: v(6.4, 2.2, 6.2) },
     interactable: true,
     requiredVerb: "E",
   };
@@ -1626,6 +1631,7 @@ describe("validateContentRoot — a small pack against the shipped schemas", () 
     displayName: "Locker Bank A",
     debugLabel: "LOCKER_BANK_A",
     kind: "locker",
+    semanticTag: "locker",
     zoneId: "zone.lobby",
     floor: 1,
     position: v(0.25, 0.5, 10),

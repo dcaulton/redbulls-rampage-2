@@ -131,9 +131,10 @@ because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/r
 (camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
 is the only packet allowed to lag its sub-wave.
 
-**One Wave 3 packet is implemented; no Wave 3 code is merged.** `ARCH-004` sits on
-`task/ARCH-004-camera-contract` with every gate green and its verification record written; the other
-fourteen are drafted packets or specified-but-undrafted slots, and neither is a claim about `main`.
+**Three Wave 3 packets are implemented; no Wave 3 code is merged.** `ARCH-004` sits on
+`task/ARCH-004-camera-contract`, `WRLD-002` on `task/WRLD-002-boot-content` and `WRLD-001` on
+`task/WRLD-001-prop-colliders`, each with every gate green and its verification record written; the other
+twelve are drafted packets or specified-but-undrafted slots, and none is a claim about `main`.
 Eight packets are drafted, all written against `e82eb3c`; the other seven are fully specified in
 `01_sequence.md` §§2–4 and get their packet file written immediately before pickup — the rule Wave 2
 used. `ARCH-004` is the first thing to land and still needs human approval before it merges, because
@@ -143,7 +144,7 @@ it changes `packages/shared`.
 | --- | --- | --- | --- | --- |
 | 1 | ARCH-004 | `CameraCommand` + `sendCameraCommand`, optional `IRenderer.raycastScene`, the `IPhysics` read-back trio, four optional `CameraState` fields | Architecture (shared) | **IMPLEMENTED** — branch `task/ARCH-004-camera-contract`, gates green (unit 54 files / 1,194 tests · integration 6 / 39 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors); [`ARCH-004.md`](docs/packets/ARCH-004.md) has the verification record and six findings; **do not merge until a human ticks the approval** (08:417) |
 | 2 | WRLD-002 | Boot consumes the content pack instead of hard-coded world arrays; the hallway stub demoted to fallback | Architecture (shell) + Content | **IMPLEMENTED** — branch `task/WRLD-002-boot-content`, gates green (unit 54 files / 1,197 tests · integration 7 / 47 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors / 13 warnings); real-Chrome probe reads `content: zones 2 / props 26 / chars 5` off the `?debug=1` overlay with `save:` intact; [`WRLD-002.md`](docs/packets/WRLD-002.md) carries the verification record and five findings; **its `semanticTag` acceptance line is not met** — no content schema or record declares the field, WRLD-001 owns adding it |
-| 3 | WRLD-001 | Prop records → fixed collider bodies; `semanticTag` carried through, added to the prop schema | Physics + Architecture | **DRAFTED** — [`WRLD-001.md`](docs/packets/WRLD-001.md); needs Content sign-off for the schema; no branch |
+| 3 | WRLD-001 | Prop records → fixed collider bodies; `semanticTag` carried through, added to the prop schema | Physics + Architecture | **IMPLEMENTED** — branch `task/WRLD-001-prop-colliders`, gates green (unit 56 files / 1,231 tests · integration 9 / 63 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors / 13 warnings · assets 1 / 2 / 0 errors); **25 of 26** shipped props are fixed bodies, `prop.bus_stop.north_01` stays paint as `decoration`, and a lateral torso-height raycast stops on the record it was aimed at; real-Chrome probe reads `bodies 26` and `colliders: 25 of 26 props` off the `?debug=1` overlay; [`WRLD-001.md`](docs/packets/WRLD-001.md) has the verification record and six findings; **needs Content sign-off on the required-`semanticTag` schema borrow, and six paths outside its owned list had to change — `e2e/smoke.spec.ts` among them, which its own No-touch list names** |
 | 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **DRAFTED** — [`WRLD-003.md`](docs/packets/WRLD-003.md); 3A's world exit gate; needs Content sign-off |
 | 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **DRAFTED** — [`INP-001.md`](docs/packets/INP-001.md); no branch; last in 3A on purpose |
 | 6 | PLY-002 | Grounded character controller — step-up, slope limit, jump only from grounded — plus the five `physics-rapier` read-backs it owns | Physics | **DRAFTED** — [`PLY-002.md`](docs/packets/PLY-002.md); no branch |

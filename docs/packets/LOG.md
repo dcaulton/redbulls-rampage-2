@@ -425,3 +425,68 @@ Gates on the branch: lint, typecheck, unit (**54 files / 1,197 tests**, +3 acces
 Two bars stay open for humans: the `?debug=1` screenshot (PNG at `/tmp/rbr2-debug-overlay.png`, agents
 cannot attach files to a PR) and approval.
 
+Two bars stay open for humans: the `?debug=1` screenshot (PNG at `/tmp/rbr2-debug-overlay.png`, agents
+cannot attach files to a PR) and approval.
+
+---
+
+## WRLD-001 — props became colliders (branch `task/WRLD-001-prop-colliders`, not merged)
+
+The pack WRLD-002 booted is now the thing that decides what the player can walk through.
+`apps/web/src/world-colliders.ts` maps records → collider plans (tag decides, `bounds` sizes, bounds centre
+places, yaw is deliberately ignored), `apps/web/src/boot.ts` installs them at the existing seam, and the
+prop schema gained **required** `semanticTag` with D-723's thirteen values so the tag exists on every
+record before it reaches the mapping. 25 of the 26 shipped props are fixed bodies; the bus stop is the one
+`decoration` and stays paint. Boot's census is `bodies 26` — capsule plus 25 — and the overlay got its own
+segment, `colliders: 25 of 26 props`.
+
+Things that only showed up while running it:
+
+- **The blockable vocabulary is unavoidably a copy of the schema's enum, three times over.**
+  `packages/content` is behaviour-free (D-005), and the import boundaries let a root test see
+  `apps/**` + `packages/**` but not `tools/**`, and let `tools/**` see `packages/**` but not `apps/**` —
+  so the gate's list (`tools/content-validate/src/prop-semantics.ts`) and the runtime's list
+  (`apps/web/src/world-colliders.ts`) cannot be one module. What makes the copies safe is
+  `test/content-physics-contract.test.ts`: it imports `packages/content/src/content-package.json` directly
+  — the schema, not a hand-written list — and asserts the runtime set equals the enum's blockers, the
+  gate's predicate equals the runtime's, and `decoration` / `trigger` / `generic` are the only three
+  outside both. `content-package.json` is no longer a build artifact nobody imports.
+- **`trigger` is absent from the runtime list on purpose.** `rapier-physics.ts:252` already makes a
+  `trigger` body a sensor; a fixed collider here would have un-sensored it. The pack has no trigger volume,
+  so that line of the acceptance table is covered by a synthetic record through the boot seam rather than by
+  authoring content this packet does not own.
+- **A prop that should have blocked and did not is a thrown error, but not a dead game.** The mapping
+  throws with the content id; `boot()` catches at the composition root, prints `prop-colliders: no bodies
+  created — …; this pack should have been refused by content:validate (D-724)` and boots the capsule alone.
+  Deviation from the packet's "throws" wording, deliberate: `content:validate` owns the case.
+- **Downward probes were not enough.** Ten of the eleven integration cases centre a ray on a body, which
+  cannot tell a solid cuboid from a shell. The added case fires *laterally* at torso height (`y = 1`) north
+  into `prop.door.north_entrance_main` and west into the locker bank — the axis the player actually walks —
+  and re-fires the same rays with `QueryFilter { onlySemanticTags: ["glass"] }`, which must return `null`,
+  so the tags on the bodies are proven to be load-bearing and not decoration on a record.
+- **Six paths outside the packet's owned list had to move, one onto its No-touch list.** Adding the overlay
+  segment to `apps/web/src/renderer-setup.ts` meant generalising WRLD-002's whole-tail substitution
+  (`withContentSegment` → `withOverlaySegment(overlay, prefix, segment)`) or it would have erased
+  `save: ok · empty`; `e2e/smoke.spec.ts` — under the packet's own `e2e/**` No-touch entry — froze three
+  assertions onto a collider-less world (`bodyCount: 1`, `bodies 1`, and a free-fall annotation blaming
+  missing colliders when the missing thing is the floor slab). `test/boot-content.test.ts` and
+  `test/tooling-gates.test.ts` read the same overlay and report and moved with them, the two new root-level
+  integration tests sit in a `test/**` the packet never claimed, and `docs/packets/LOG.md` (this paragraph)
+  is not in WRLD-001's owned paths either. WRLD-002's own row already says `bodies 1` is honest "colliders
+  are WRLD-001's" — that is the number this branch made false.
+- **There is still no floor.** `floor` is in the enum and no shipped record uses it, so the capsule still
+  free-falls; the e2e annotation now says so and points at WRLD-003. Nobody walked the capsule into a
+  locker bank — the lateral raycast is the substitute evidence, and it proves geometry blocks, not that the
+  controller feels it (`PLY-002`).
+
+Gates on the branch, measured by running each command in turn: lint and typecheck exit `0`, unit **56 files
+/ 1,231 tests** (+2 files / +34 tests over WRLD-002's 54 / 1,197), integration **9 files / 63 tests**
+(11 in the new `test/prop-collider-physics.test.ts`, 5 in the new `test/content-physics-contract.test.ts`),
+`content:validate` **12 files / 316 records / 0 errors / 13 warnings** (records and warnings unchanged),
+`assets:validate` 1 / 2 / 0 / 0, build `✓ built in 2.28s` with `index` 862.67 → **866.14 kB** raw
+(228.48 → **229.53 kB** gzip — +3.47 raw is the new module, not new pack bytes), e2e **7 passed (9.0s)**.
+Real-Chrome probe over `vite preview` at `?renderer=webgl2&debug=1`: 28 ticks, zero page errors, PNG at
+`artifacts/WRLD-001/wrld001_debug_overlay.png`. Bars left for humans: Content's sign-off on the required-tag
+schema borrow, the two no-touch deviations, the screenshot attachment (agents cannot attach files to a PR),
+and approval.
+

@@ -23,6 +23,7 @@ import {
   schemaForContentId,
   schemaKindForPrefix,
 } from "./schemas.ts";
+import { PROP_SEMANTIC_TAGS } from "./prop-semantics.ts";
 
 const tempDirs: string[] = [];
 
@@ -157,12 +158,15 @@ describe("schemaKindForPrefix", () => {
 describe("schema error reporting", () => {
   const shipped = loadContentSchemas(repoDefaultSchemaDir());
 
-  /** The smallest record `prop.schema.json` accepts — the required list is nine fields deep. */
+  /** The smallest record `prop.schema.json` accepts — the required list is ten fields deep. */
   const propRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
     id: "prop.front_doors",
     displayName: "Front Doors",
     debugLabel: "FRONT_DOORS",
     kind: "door",
+    // WRLD-001: the collider class, required alongside `kind` (the gameplay category). Both are "door"
+    // here by coincidence — one is what the prop *is*, the other what stops the player.
+    semanticTag: "door",
     zoneId: "zone.north_entrance",
     floor: 1,
     position: { x: 0, y: 0, z: 0 },
@@ -195,12 +199,47 @@ describe("schema error reporting", () => {
         propRecord({
           id: "prop.stairwell.north_1",
           kind: "stairwell",
+          // The distinction D-724 exists to keep: this record's class is a stair to the collider
+          // mapping and a stairwell to the gameplay systems. Tagging it `decoration` is legal too —
+          // a purely visual staircase — which is exactly why `kind` may not decide.
+          semanticTag: "stair",
           interactable: false,
           requiredVerb: undefined,
         }),
       ),
     ).toBe(true);
     expect(validate?.(propRecord({ kind: "elevator" }))).toBe(false);
+  });
+
+  it("requires a `semanticTag` on every prop (WRLD-001, D-724)", () => {
+    // Required, not defaulted. An optional field defaults in practice to whatever the author forgot,
+    // and the failure mode this one guards is invisible: a designed wall that ships as paint. Making
+    // it required turns that into a red gate line (`docs/packets/WRLD-001.md` Notes 2 records the
+    // fallback if Content ever reverses the call — optional field defaulting to `decoration`, with the
+    // blockable-needs-bounds rule flipping to a warning).
+    const validate = schemaForContentId(shipped, "prop.front_doors")?.validate;
+    expect(validate?.(propRecord({ semanticTag: undefined }))).toBe(false);
+    expect(formatSchemaErrors(validate?.errors)).toContain(
+      "semanticTag: must have required property 'semanticTag'",
+    );
+  });
+
+  it("admits exactly the thirteen collider classes, and no gameplay category that looks like one", () => {
+    const validate = schemaForContentId(shipped, "prop.front_doors")?.validate;
+    // Every value the tooling's list admits has to be one the schema admits, or `apps/web` would build
+    // a body for a record the gate refuses. `test/content-physics-contract.test.ts` closes the loop.
+    for (const tag of PROP_SEMANTIC_TAGS) {
+      expect(validate?.(propRecord({ semanticTag: tag })), `semanticTag ${tag}`).toBe(true);
+    }
+    expect(validate?.(propRecord({ semanticTag: "stairwell" }))).toBe(false);
+    expect(formatSchemaErrors(validate?.errors)).toContain(
+      "semanticTag: must be equal to one of the allowed values",
+    );
+    // `stairwell`, `bus_stop` and `notice_board` are kinds with no collider-class equivalent: a
+    // stairwell is a `stair` or a `decoration`, a bus stop is a `wall`, `rail` or `decoration`.
+    expect(PROP_SEMANTIC_TAGS).not.toContain("stairwell");
+    expect(PROP_SEMANTIC_TAGS).not.toContain("bus_stop");
+    expect(PROP_SEMANTIC_TAGS).not.toContain("notice_board");
   });
 
   it("demands `requiredVerb` only of an interactable prop", () => {

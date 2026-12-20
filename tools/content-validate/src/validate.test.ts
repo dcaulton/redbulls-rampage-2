@@ -262,6 +262,101 @@ describe("validateContentRoot — references", () => {
   });
 });
 
+describe("validateContentRoot — a blockable semanticTag implies bounds (WRLD-001, D-724)", () => {
+  /**
+   * One props file, no zones: the pack rules that need a zone stay silent. The schemas are permissive on
+   * purpose — the schema pass has its own tests, and a schema complaint here would mask the cross-field
+   * one under test. These fixtures deliberately carry no manifest, which does add the manifest rule's own
+   * complaint to every report, so the helper filters to the rule under test rather than pretending the
+   * rest of the gate is quiet (`validate.ts`'s "pack declares N record(s) but has no manifest.json").
+   */
+  const BLOCKS_MOVEMENT = /^semanticTag "(.*)" blocks movement but the record carries no usable bounds/;
+
+  const blockingErrors = (props: readonly Record<string, unknown>[]): readonly string[] =>
+    errorsIn(validateContentRoot(fixtureRoot({ "props.json": JSON.stringify({ props }) }))).filter((message) =>
+      BLOCKS_MOVEMENT.test(message),
+    );
+
+  it("errors on a blockable tag with no bounds, naming the tag", () => {
+    const errors = blockingErrors([
+      { id: "prop.wall.test_a", semanticTag: "wall", position: { x: 0, y: 0, z: 0 } },
+    ]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('"wall"');
+    expect(errors[0]).toContain("D-724");
+  });
+
+  it("attributes the error to the record that carries it", () => {
+    const report = validateContentRoot(
+      fixtureRoot({
+        "props/lockers.json": JSON.stringify({
+          props: [{ id: "prop.locker.test_b", semanticTag: "locker", position: { x: 0, y: 0, z: 0 } }],
+        }),
+      }),
+    );
+    const issue = report.issues.find((candidate) => BLOCKS_MOVEMENT.test(candidate.message));
+    expect(issue).toMatchObject({ file: "props/lockers.json", id: "prop.locker.test_b", severity: "error" });
+  });
+
+  it("accepts a blockable tag that carries usable bounds, including a zero-span slab", () => {
+    // A wall authored as a slab (zero x span) is a legitimate thin collider — the same tolerance
+    // `boundsOf` gives the geometry rules — so the rule asks for extents, not for volume.
+    const errors = blockingErrors([
+      {
+        id: "prop.wall.test_c",
+        semanticTag: "wall",
+        position: { x: 0, y: 0, z: 0 },
+        bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 3, z: 4 } },
+      },
+      {
+        id: "prop.equipment.test_d",
+        semanticTag: "equipment",
+        position: { x: 1, y: 1, z: 1 },
+        bounds: { min: { x: 0.9, y: 0, z: 0.9 }, max: { x: 1.1, y: 1.2, z: 1.1 } },
+      },
+    ]);
+    expect(errors).toEqual([]);
+  });
+
+  it("catches bounds that are present but unusable", () => {
+    // Inverted min/max is not a box any collider can be built from, and Rapier would take the
+    // negative half-extents and produce something no author drew.
+    const errors = blockingErrors([
+      {
+        id: "prop.door.test_e",
+        semanticTag: "door",
+        position: { x: 0, y: 0, z: 0 },
+        bounds: { min: { x: 2, y: 0, z: 0 }, max: { x: 1, y: 2, z: 1 } },
+      },
+    ]);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]).toContain('"door"');
+  });
+
+  it("leaves the never-blocking tags alone, because they never need extents", () => {
+    // `decoration` is paint, `trigger` becomes a sensor in the adapter, `generic` is unclassified
+    // (D-723). Requiring bounds of them would be the gate inventing a wall that has to be collidable.
+    const errors = blockingErrors(
+      ["decoration", "trigger", "generic"].map((tag, index) => ({
+        id: `prop.poster.test_${String(index)}`,
+        semanticTag: tag,
+        position: { x: index, y: 0, z: 0 },
+      })),
+    );
+    expect(errors).toEqual([]);
+  });
+
+  it("does not report a missing or unadmitted tag — that is the schema pass's to own", () => {
+    // One rule, one owner. `prop.schema.json` requires the field and constrains it to the enum; a
+    // second error here for the same mistake would send the author to the wrong document.
+    const errors = blockingErrors([
+      { id: "prop.poster.test_f", position: { x: 0, y: 0, z: 0 } },
+      { id: "prop.poster.test_g", semanticTag: "walls", position: { x: 1, y: 0, z: 0 } },
+    ]);
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("formatReport", () => {
   it("summarises counts then lists each issue with its id", () => {
     const report = validateContentRoot(fixtureRoot({ "bad.json": JSON.stringify({ id: "bleachers" }) }));
