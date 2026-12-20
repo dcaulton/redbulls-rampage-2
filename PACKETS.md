@@ -11,26 +11,25 @@ Everything else a newcomer needs starts at [`README.md`](README.md). The archite
 
 ## Current packet
 
-**WRLD-003 — `IN PROGRESS`** (Wave 3, sub-wave 3A, order 4; see
+**INP-001 — `IN PROGRESS`** (Wave 3, sub-wave 3A, order 5, and the last packet of 3A; see
 [Wave 3](#wave-3--third-person-control--world-containment-planning)). Branch
-`task/WRLD-003-north-entrance-containment` (three commits on `main` at `6d25b12` — the 26 containment
-records and validator rules, the packet's verification record, and the smoke-suite window fixes of its
-finding 7), pushed. **PR not opened yet** — this box has no `gh`
-CLI and no `GITHUB_TOKEN`, so the compare link and the finished PR body are in the agent's delivery reply;
-opening it is a five-second human action. It is the wave's **world exit gate**, and it is the last thing
-standing between 3A and `INP-001`.
+`task/INP-001-input-action-layer` — two commits on `main` at `d461c45`: the binding table, the
+keyboard/mouse adapter and their tests plus the boot lifecycle and the integration parity gate, then this
+packet's verification record with the tracker and state rows. Pushed. **PR not opened yet** — this box has no
+`gh` CLI and no `GITHUB_TOKEN`, so the compare link and the finished PR body are in the agent's delivery
+reply; opening it is a five-second human action. `PAL-2`, 3A's exit gate, is measured on `main` once it lands.
 
-Everything the previous version of this section was waiting on has landed. **`SMOKE-002`, `ARCH-004`,
-`WRLD-002` and `WRLD-001` merged on 2026-12-19** as PRs #34 (`878d5a4`), #33 (`1f54d74`), #35 (`7b8f376`)
-and #36 (`6d25b12`): the camera contract is in `packages/shared`, the game boots the content pack, and the
-26 props WRLD-001 turned into bodies are the ones WRLD-003 had to build a world around. The rows in the Wave
-3 table below are reconciled to that; the "Baseline to beat" table at the bottom is **not** — it still
-measures `fcce371`, and every count in it is now three merges low.
+Everything the previous version of this section was waiting on has landed. **`WRLD-003` merged on
+2026-12-20** as PR #37 (`d461c45`) — that is why row 4 below now reads `MERGED`; this branch reconciled the
+row, and its sign-off and No-touch debts are recorded on it. **`SMOKE-002`, `ARCH-004`, `WRLD-002` and
+`WRLD-001` merged on 2026-12-19** as PRs #34 (`878d5a4`), #33 (`1f54d74`), #35 (`7b8f376`) and #36
+(`6d25b12`). The rows in the Wave 3 table below are reconciled to that; the "Baseline to beat" table at the
+bottom is **not** — it still measures `fcce371`, and every count in it is now four merges low.
 
-The next move in build order is `INP-001` (3A order 5, exit gate `PAL-2`), and D-721 keeps the rest of the
-wave serial, so nothing else in `docs/ws3/01_sequence.md` may start beside it. The next move by a human is
-on `WRLD-003`'s PR: Content's sign-off on its two declared borrows (`packages/content/json/props/**`,
-`tools/content-validate/`) and the manual `?debug=1` walk, which is a screenshot an agent cannot attach.
+What is left on `INP-001` is not code: the manual `?debug=1` keyboard check and the pointer-lock
+`movementX/Y` path need a human's eyes, and finding 1 says this packet's own sub-frame acceptance line is
+unachievable as written — amending it is Architecture's call, not this branch's. D-721 keeps the rest of the
+wave serial, so `PLY-002` (3B order 6) may not start beside it.
 
 ## How to tell what is happening right now
 
@@ -114,10 +113,11 @@ because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/r
 (camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
 is the only packet allowed to lag its sub-wave.
 
-**Three Wave 3 packets are merged and a fourth is on a branch.** `ARCH-004` landed as PR #33 (`1f54d74`),
-`WRLD-002` as PR #35 (`7b8f376`) and `WRLD-001` as PR #36 (`6d25b12`); `WRLD-003` sits on
-`task/WRLD-003-north-entrance-containment` with every gate green and its verification record written. The
-other eleven are drafted packets or specified-but-undrafted slots, and none of those is a claim about `main`.
+**Four Wave 3 packets are merged and a fifth is on a branch.** `ARCH-004` landed as PR #33 (`1f54d74`),
+`WRLD-002` as PR #35 (`7b8f376`), `WRLD-001` as PR #36 (`6d25b12`) and `WRLD-003` as PR #37 (`d461c45`,
+2026-12-20); `INP-001` sits on `task/INP-001-input-action-layer` with every gate green and its verification
+record written. The other eleven are drafted packets or specified-but-undrafted slots, and none of those is a
+claim about `main`.
 Eight packets are drafted, all written against `e82eb3c`; the other seven are fully specified in
 `01_sequence.md` §§2–4 and get their packet file written immediately before pickup — the rule Wave 2
 used. `ARCH-004` was the first thing to land, and everything `RNDR-004`, `PLY-003` and `PLY-005` were
@@ -128,8 +128,8 @@ blocked on it for is now in `packages/shared`.
 | 1 | ARCH-004 | `CameraCommand` + `sendCameraCommand`, optional `IRenderer.raycastScene`, the `IPhysics` read-back trio, four optional `CameraState` fields | Architecture (shared) | **MERGED** — PR #33, `1f54d74` (2026-12-19), from branch `task/ARCH-004-camera-contract`; gates green (unit 54 files / 1,194 tests · integration 6 / 39 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors); [`ARCH-004.md`](docs/packets/ARCH-004.md) has the verification record and six findings; its 08:417 approval bar is what gated that merge |
 | 2 | WRLD-002 | Boot consumes the content pack instead of hard-coded world arrays; the hallway stub demoted to fallback | Architecture (shell) + Content | **MERGED** — PR #35, `7b8f376` (2026-12-19), from branch `task/WRLD-002-boot-content`; gates green (unit 54 files / 1,197 tests · integration 7 / 47 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors / 13 warnings); real-Chrome probe reads `content: zones 2 / props 26 / chars 5` off the `?debug=1` overlay with `save:` intact; [`WRLD-002.md`](docs/packets/WRLD-002.md) carries the verification record and five findings; its `semanticTag` acceptance line was not met on that branch — no schema declared the field then; `WRLD-001` (PR #36) added it |
 | 3 | WRLD-001 | Prop records → fixed collider bodies; `semanticTag` carried through, added to the prop schema | Physics + Architecture | **MERGED** — PR #36, `6d25b12` (2026-12-19), from branch `task/WRLD-001-prop-colliders`; gates green (unit 56 files / 1,231 tests · integration 9 / 63 · lint · typecheck · build · e2e 7 / 7 · content 12 / 316 / 0 errors / 13 warnings · assets 1 / 2 / 0 errors); **25 of 26** shipped props are fixed bodies, `prop.bus_stop.north_01` stays paint as `decoration`, and a lateral torso-height raycast stops on the record it was aimed at; real-Chrome probe reads `bodies 26` and `colliders: 25 of 26 props` off the `?debug=1` overlay; [`WRLD-001.md`](docs/packets/WRLD-001.md) has the verification record and six findings; Content's sign-off on the required-`semanticTag` schema borrow was never recorded on this row and is still owed if it went uncollected; six paths outside its owned list changed — `e2e/smoke.spec.ts` among them, which its own No-touch list names |
-| 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **IN PROGRESS** — implemented and pushed on `task/WRLD-003-north-entrance-containment` (PR pending, opened by hand — no `gh` on this box), gates green (unit 56 files / 1,233 tests · integration 10 / 66 · lint · typecheck · build · e2e 7 / 7 **×6 consecutive** after finding 7 · content 12 / 446 / 0 errors / 13 warnings); **26 new `floor`/`wall` records** take the shipped pack **26 → 52 props** with both zone records untouched, so both contained zones now have floor coverage and a perimeter, and the `?debug=1` overlay reads `bodies 52` / `colliders: 51 of 52 props`; the new `test/zone-containment-physics.test.ts` walks the real capsule at every wall, door and case and checks containment **every tick**, then pins each stop to the authored face of the record that stopped it; [`WRLD-003.md`](docs/packets/WRLD-003.md) has the verification record and seven findings; **needs Content sign-off on both declared borrows, and five paths outside its owned list moved — `e2e/smoke.spec.ts`, named by its own No-touch list, among them, because the authored floors ended the floor-less world three of its oracles were written against** |
-| 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **DRAFTED** — [`INP-001.md`](docs/packets/INP-001.md); no branch; last in 3A on purpose |
+| 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **MERGED** — PR #37, `d461c45` (2026-12-20), from branch `task/WRLD-003-north-entrance-containment`; **row reconciled by the `INP-001` branch, which found it still saying IN PROGRESS after the merge** — gates as recorded there (unit 56 files / 1,233 tests · integration 10 / 66 · lint · typecheck · build · e2e 7 / 7 **×6 consecutive** after finding 7 · content 12 / 446 / 0 errors / 13 warnings); **26 new `floor`/`wall` records** take the shipped pack **26 → 52 props** with both zone records untouched, so both contained zones now have floor coverage and a perimeter, and the `?debug=1` overlay reads `bodies 52` / `colliders: 51 of 52 props`; the new `test/zone-containment-physics.test.ts` walks the real capsule at every wall, door and case and checks containment **every tick**, then pins each stop to the authored face of the record that stopped it; [`WRLD-003.md`](docs/packets/WRLD-003.md) has the verification record and seven findings; **Content sign-off on both declared borrows is still owed if it went uncollected, and five paths outside its owned list moved — `e2e/smoke.spec.ts`, named by its own No-touch list, among them, because the authored floors ended the floor-less world three of its oracles were written against** |
+| 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **IN PROGRESS** — implemented and pushed on `task/INP-001-input-action-layer` (PR pending, opened by hand — no `gh` on this box), gates green (unit 59 files / 1,291 tests · integration 11 / 68 · lint · typecheck · build · e2e 7 / 7); `@rbr2/input` stopped being a stub: **7 of the 14** `ALL_INPUT_ACTIONS` bound on **14 sources** (WASD + arrow aliases, `Space`/`KeyE`/`KeyF`/`ShiftLeft`/`Escape`, left button as the `look` orbit gate), per-tick `look` and wheel deltas, `pressed`/`released` retired by `beginTick()`, 9 listeners including `blur`/`visibilitychange` so an alt-tab cannot leave a key down; boot owns construct/attach/tick/detach and its `input` fixed-loop system sits **outside** the cutscene gate on purpose; the `MockInput` parity gate is `test/input-mock-parity.test.ts` because nowhere else in the repo may `@rbr2/input` and `@rbr2/testing` be named together; [`INP-001.md`](docs/packets/INP-001.md) has the verification record and six findings; **its own sub-frame acceptance line is unachievable as written (finding 1) and needs Architecture to amend the text; the manual `?debug=1` keyboard check and the pointer-lock `movementX/Y` path still need a human; `test/**` is on its No-touch list and moved anyway, for that parity gate** |
 | 6 | PLY-002 | Grounded character controller — step-up, slope limit, jump only from grounded — plus the five `physics-rapier` read-backs it owns | Physics | **DRAFTED** — [`PLY-002.md`](docs/packets/PLY-002.md); no branch |
 | 7 | PLY-004 | The first movement system: `IInput` actions + camera yaw → world-space `MovementIntent`; character facing | Game core + Architecture (shell) | **DRAFTED** — [`PLY-004.md`](docs/packets/PLY-004.md); its Notes 1 (where the yaw comes from) must be answered before pickup |
 | 8 | RNDR-004 | The renderer owns the camera: preset table, yaw/pitch/distance clamps, 5-ray occlusion via `raycastScene`, render-side follow spring, `?cam=` | Render | **DRAFTED** — [`RNDR-004.md`](docs/packets/RNDR-004.md); **BLOCKED on `ARCH-004`** |
@@ -218,12 +218,13 @@ measured against, and which acceptance figures had gone stale when the packet wa
 ## Baseline to beat
 
 A new branch starts here. If a number drops without the row explaining why, that is a regression.
-Measured on `fcce371` (CHRP-004's merge) and recorded in the CHRP-004 row above. **Stale by four merges** —
-trunk is `6d25b12` (`WRLD-001`), and nobody has measured trunk since. The nearest re-measurement on hand is
-`task/WRLD-003-north-entrance-containment` (= `6d25b12` + `WRLD-003`, 2026-12-20): unit **56 files / 1,233
-tests**, integration **10 files / 66 tests**, content **12 files / 446 records / 0 errors / 13 warnings**,
-build `index` **877.65 kB** raw / 230.90 kB gzip with `rapier` 4,336.73 kB, `pnpm test:e2e` **7/7**. Treat
-those as the floor until someone measures `main` directly.
+Measured on `fcce371` (CHRP-004's merge) and recorded in the CHRP-004 row above. **Stale by five merges** —
+trunk is `d461c45` (`WRLD-003`, PR #37), and nobody has measured trunk itself since. The nearest
+re-measurement on hand is `task/INP-001-input-action-layer` (= `d461c45` + `INP-001`, 2026-12-20): unit
+**59 files / 1,291 tests**, integration **11 files / 68 tests**, `pnpm lint` and `pnpm typecheck` both exit
+`0`, content **12 files / 446 records / 0 errors / 13 warnings**, build `index` **883.80 kB** raw /
+232.04 kB gzip with `rapier` 4,336.73 kB, `pnpm test:e2e` **7/7**. Treat those as the floor until someone
+measures `main` directly.
 
 | Gate | Command | On trunk |
 | --- | --- | --- |
