@@ -122,6 +122,168 @@
       "requiredVerb": "E",
       "states": ["idle"],
       "tags": ["morning_arrival", "announcement_context"]
+    },
+    {
+      "id": "prop.floor.north_entrance_slab_west",
+      "displayName": "Entrance Floor (west of the entry door)",
+      "debugLabel": "NORTH_ENTRANCE_SLAB_WEST",
+      "kind": "generic",
+      "semanticTag": "floor",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -7.8, "y": 0, "z": -7 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -14, "y": 0, "z": -24 },
+        "max": { "x": -1.6, "y": 0.2, "z": 10 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["floor", "containment"]
+    },
+    {
+      "id": "prop.floor.north_entrance_slab_east",
+      "displayName": "Entrance Floor (east of the entry door)",
+      "debugLabel": "NORTH_ENTRANCE_SLAB_EAST",
+      "kind": "generic",
+      "semanticTag": "floor",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 7.8, "y": 0, "z": -7 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 1.6, "y": 0, "z": -24 },
+        "max": { "x": 14, "y": 0.2, "z": 10 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["floor", "containment"]
+    },
+    {
+      "id": "prop.floor.north_entrance_slab_north",
+      "displayName": "Entrance Floor (outside the entry door)",
+      "debugLabel": "NORTH_ENTRANCE_SLAB_NORTH",
+      "kind": "generic",
+      "semanticTag": "floor",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 0, "y": 0, "z": -16.1 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -1.6, "y": 0, "z": -24 },
+        "max": { "x": 1.6, "y": 0.2, "z": -8.2 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["floor", "containment"]
+    },
+    {
+      "id": "prop.floor.north_entrance_slab_south",
+      "displayName": "Entrance Floor (inside the entry door)",
+      "debugLabel": "NORTH_ENTRANCE_SLAB_SOUTH",
+      "kind": "generic",
+      "semanticTag": "floor",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 0, "y": 0, "z": 1.1 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -1.6, "y": 0, "z": -7.8 },
+        "max": { "x": 1.6, "y": 0.2, "z": 10 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["floor", "containment"]
+    },
+    {
+      "id": "prop.wall.north_entrance_perimeter_north",
+      "displayName": "Entrance Perimeter Wall (north line)",
+      "debugLabel": "NORTH_ENTRANCE_PERIMETER_NORTH",
+      "kind": "generic",
+      "semanticTag": "wall",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 0, "y": 0.2, "z": -23.9 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -13.8, "y": 0.2, "z": -24 },
+        "max": { "x": 13.8, "y": 3, "z": -23.8 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["wall", "containment"]
+    },
+    {
+      "id": "prop.wall.north_entrance_perimeter_west",
+      "displayName": "Entrance Perimeter Wall (west line)",
+      "debugLabel": "NORTH_ENTRANCE_PERIMETER_WEST",
+      "kind": "generic",
+      "semanticTag": "wall",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -13.9, "y": 0.2, "z": -7.1 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -14, "y": 0.2, "z": -24 },
+        "max": { "x": -13.8, "y": 3, "z": 9.8 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["wall", "containment"]
+    },
+    {
+      "id": "prop.wall.north_entrance_perimeter_east",
+      "displayName": "Entrance Perimeter Wall (east line)",
+      "debugLabel": "NORTH_ENTRANCE_PERIMETER_EAST",
+      "kind": "generic",
+      "semanticTag": "wall",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 13.9, "y": 0.2, "z": -7.1 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 13.8, "y": 0.2, "z": -24 },
+        "max": { "x": 14, "y": 3, "z": 9.8 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["wall", "containment"]
+    },
+    {
+      "id": "prop.wall.north_entrance_perimeter_south_west",
+      "displayName": "Entrance Perimeter Wall (south line, west of the corridor mouth)",
+      "debugLabel": "NORTH_ENTRANCE_PERIMETER_SOUTH_WEST",
+      "kind": "generic",
+      "semanticTag": "wall",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -8, "y": 0.2, "z": 9.9 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -14, "y": 0.2, "z": 9.8 },
+        "max": { "x": -2, "y": 3, "z": 10 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["wall", "containment"]
+    },
+    {
+      "id": "prop.wall.north_entrance_perimeter_south_east",
+      "displayName": "Entrance Perimeter Wall (south line, east of the corridor mouth)",
+      "debugLabel": "NORTH_ENTRANCE_PERIMETER_SOUTH_EAST",
+      "kind": "generic",
+      "semanticTag": "wall",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 8, "y": 0.2, "z": 9.9 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 2, "y": 0.2, "z": 9.8 },
+        "max": { "x": 14, "y": 3, "z": 10 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["wall", "containment"]
     }
   ]
 }

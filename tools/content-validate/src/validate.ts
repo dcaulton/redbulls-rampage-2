@@ -26,7 +26,11 @@
  *     in one zone claiming the same volume (CONTENT-002 — the hallway's locker banks only
  *     work as authored partitioning if nothing else is authored into the same cubic metres),
  *   - every prop whose `semanticTag` blocks movement declaring `bounds` to build a collider from
- *     (WRLD-001 — D-724 puts this rule here rather than in the runtime that would otherwise drop it).
+ *     (WRLD-001 — D-724 puts this rule here rather than in the runtime that would otherwise drop it),
+ *   - containment for the zones the rules are declared to cover: floor coverage across the whole
+ *     footprint and doorway structure at every declared connection (WRLD-003 — D-301, D-305: the player
+ *     spawns at the north entrance and the hallway streams beside it, so an open edge is a free-fall out
+ *     of the level, and only content lives inside a streaming volume).
  *
  * A namespaced reference into content that has not shipped yet stays a *warning*
  * (ARCH-001), which is what let CONTENT-001 land an edge into `zone.hallway_north_1` a
@@ -172,6 +176,160 @@ function boxesOverlap(left: Aabb, right: Aabb): boolean {
 const fmtVec = (point: Vec3): string => `(${point.x}, ${point.y}, ${point.z})`;
 
 const fmtBox = (box: Aabb): string => `${fmtVec(box.min)}..${fmtVec(box.max)}`;
+
+/**
+ * The zones the containment rules below are asserted on, and nothing else (WRLD-003).
+ *
+ * This is a set the validator *owns*, and it is allowed to name content: this tool exists for the
+ * shipped pack alone — its default root is `packages/content/json`, it hard-fails when that root has
+ * no `manifest.json` ("content:validate SKIPPED is not a pass"), and every other geometry rule in
+ * this file is phrased around this pack's blockout (the locker-bank partitioning note above). A rule
+ * aimed at "whatever zones exist" would fire on a future zone that streams separately from gameplay
+ * (07 "Zone streaming") and would have been written in the abstract.
+ *
+ * What makes it a rule rather than a fixture is that the two named zones are read for everything it
+ * checks: bounds, `connections[]` positions and prop records all come from the JSON. Re-authoring the
+ * north entrance on different numbers moves the probes with it — and forgetting one of the two (or
+ * authoring a third contained zone and not listing it) is what `pack.test.ts`'s "the pack's contained
+ * set is exactly this list" case is for.
+ */
+export const CONTAINMENT_REQUIRED_ZONE_IDS: readonly string[] = [
+  "zone.north_entrance",
+  "zone.hallway_north_1",
+];
+
+/**
+ * Metres between floor probes along each footprint axis. One metre is finer than the capsule (0.7 m
+ * across, `shared/physics.ts`), so a gap a capsule could fall through cannot slip between two probes.
+ */
+export const FOOTPRINT_PROBE_SPACING_M = 1;
+
+/**
+ * Metres above the zone's floor datum (`bounds.min.y`) the floor probes are sampled.
+ *
+ * Just inside the surface, because of how a walkable floor has to be authored here. Rule 1 of this pass
+ * keeps every prop inside its zone's `bounds`, and both zones' bounds start at the walking plane
+ * (`bounds.min.y` is 0, and so is every spawn `y`) — so a slab cannot hang *below* the datum, it stands
+ * on it, 0.2 m thick (`prop.floor.*_slab`). A prop standing on that slab — the locker banks, the
+ * perimeter walls — therefore starts at `y 0.2` and a probe at capsule-centre height (0.25) would read
+ * the whole floor as missing. 0.1 m is inside every slab and below everything that stands on one.
+ *
+ * The probe is a point, not a volume: what it asks is "is something solid where the sole of a capsule
+ * would be", which is the free-fall question D-301 asks.
+ */
+export const FOOTPRINT_PROBE_INSET_M = 0.1;
+
+/**
+ * Metres a non-floor blockable prop has to be from a declared connection position for that edge to count
+ * as a doorway rather than a hole.
+ *
+ * 2.25 m is half the width of the widest corridor this pack joins (the hallway is 4 m across) plus the
+ * 0.2 m a jamb is thick. A connection position sits at the *centre* of its mouth, so the wall standing
+ * either side of it is half a corridor away by construction; a radius smaller than that — the capsule's
+ * diameter, say — would demand a prop in the middle of a walkable corridor, which is an obstacle rather
+ * than a doorway. What the rule can honestly assert, and must, is that the mouth is *built*: an edge
+ * with a `connections[]` entry and nothing standing near it is a hole the player leaves through. Bounds
+ * arithmetic cannot tell a door from a wall from a hole, so no tag is required and no threshold frame is
+ * promised. A `floor` slab does not satisfy it — a floor running across a boundary is the drop, not the
+ * doorframe. Floor continuity across the mouth is asserted separately, by footprint coverage on *both*
+ * zones the connection joins.
+ */
+export const CONNECTION_MOUTH_RADIUS_M = 2.25;
+
+/**
+ * Metres inward from a zone boundary that the perimeter rule looks.
+ *
+ * Shallow on purpose: this pack's wall-standing props are 0.15–0.25 m deep (the classroom doors are
+ * 0.15, the trophy case 0.5), and a rule that demanded a half-metre of structure at every edge would
+ * reject the blockout as authored for no gameplay reason. What a capsule needs to be stopped is *some*
+ * obstacle in the strip it walks into, and one probe line in the first 0.2 m asks exactly that.
+ */
+export const BOUNDARY_BAND_DEPTH_M = 0.2;
+
+/** Metres between perimeter probes along an edge — half the capsule's diameter. */
+export const BOUNDARY_PROBE_SPACING_M = 0.5;
+
+/**
+ * Metres above the zone floor datum the top of a perimeter probe reaches — the capsule's height
+ * (`CAPSULE_HEIGHT_M` in `shared/physics.ts`; this tool deliberately depends on no runtime package).
+ *
+ * A perimeter probe is a vertical segment from the datum to here, and it counts as closed if any
+ * blockable box crosses it. That is the physics: a 1.55 m capsule with nothing to crouch behind cannot
+ * get through a doorway whose only obstacle is a 1.2 m sill, so the fire alarm standing y1.2–1.6 closes
+ * that metre of the west wall as surely as a floor-to-ceiling wall does. A box that starts above
+ * `CAPSULE_HEIGHT_M` — a soffit, a sign over a lintel — crosses nothing and closes nothing.
+ */
+export const BOUNDARY_PROBE_HEIGHT_M = 1.9;
+
+/**
+ * Metres along a boundary, each side of a declared connection position, where the perimeter rule does
+ * not require structure.
+ *
+ * No rule can tell a doorway from a hole from bounds alone — a door and a missing wall are both an
+ * absence of boxes. The exemption is therefore bounded by content rather than by taste: 2 m is half
+ * the width of `zone.hallway_north_1`, the widest thing any connection in this pack joins, so the
+ * opening at a mouth may be as wide as the volume it leads into and no wider. Widen a corridor and
+ * this constant is the line to argue about; the north entrance is authored with its south line closed
+ * to x ±2.25 (walls) and its opening at x -2..2, which is the hallway to the centimetre.
+ */
+export const CONNECTION_MOUTH_EXEMPTION_M = 2;
+
+/** Shortest distance from a point to a box; 0 when the point is inside it. */
+function distanceToBox(point: Vec3, box: Aabb): number {
+  const delta = (from: number, lo: number, hi: number): number =>
+    from < lo ? lo - from : from > hi ? from - hi : 0;
+  const dx = delta(point.x, box.min.x, box.max.x);
+  const dy = delta(point.y, box.min.y, box.max.y);
+  const dz = delta(point.z, box.min.z, box.max.z);
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+/** Does this box's footprint contain `x`/`z` *and* cross the probe height? Boundary counts. */
+function boxCoversProbe(
+  box: Aabb,
+  x: number,
+  z: number,
+  spanLowY: number,
+  spanHighY: number = spanLowY,
+): boolean {
+  return (
+    x >= box.min.x && x <= box.max.x
+    && z >= box.min.z && z <= box.max.z
+    && box.min.y <= spanHighY && box.max.y >= spanLowY
+  );
+}
+
+/**
+ * Probe coordinates across one axis, inclusive of both ends, at `FOOTPRINT_PROBE_SPACING_M`.
+ *
+ * The far boundary is a probe of its own even when the span is not a whole number of spacings: the
+ * zone's edge is exactly where an uncontained capsule leaves the level.
+ */
+function axisProbes(min: number, max: number): number[] {
+  const round = (value: number): number => Math.round(value * 1e6) / 1e6;
+  const points: number[] = [];
+  for (let value = min; value < max - 1e-9; value += FOOTPRINT_PROBE_SPACING_M) {
+    points.push(round(value));
+  }
+  points.push(round(max));
+  return points;
+}
+
+/**
+ * Probe coordinates along one boundary edge, offset half a spacing inward from the edge's start.
+ *
+ * Unlike {@link axisProbes} the ends are not probes: the perimeter rule's probe line already sits half
+ * a band inside the zone, and its corners belong to the two edges that meet there, not to either one.
+ */
+function bandProbes(min: number, max: number): number[] {
+  const round = (value: number): number => Math.round(value * 1e6) / 1e6;
+  const points: number[] = [];
+  const first = min + BOUNDARY_PROBE_SPACING_M / 2;
+  for (let value = first; value < max - 1e-9; value += BOUNDARY_PROBE_SPACING_M) {
+    points.push(round(value));
+  }
+  return points;
+}
 
 /** A record that declared a well-formed content id, kept so pack checks can read its shape. */
 interface DeclaredRecord {
@@ -645,10 +803,22 @@ export function validateContentRoot(root: string, options: ContentValidateOption
     }
   }
 
+  // Rule 4 of the blockout contract (CONTENT-002): no two prop AABBs in a zone intersect. WRLD-003
+  // narrowed which pairs are compared, to pairs of *blockable* props. The rule exists because one volume
+  // cannot hold two solid things — it is what keeps the locker banks from running through the fire alarm
+  // — and a non-blockable record (`decoration`, per D-723) is not a thing the player can collide with at
+  // all: `prop.bus_stop.north_01` is a 0.2 m curb that stands on the walking plane, and the entrance
+  // floor now runs under it because a capsule that falls there falls out of the level. Volumes may
+  // coincide with a decoration; they may not coincide with each other.
   const boxedProps = props
-    .map((prop) => ({ prop, zoneId: prop.record.zoneId, box: boundsOf(prop.record) }))
+    .map((prop) => ({
+      prop,
+      zoneId: prop.record.zoneId,
+      box: boundsOf(prop.record),
+      blockable: isBlockableSemanticTag(prop.record.semanticTag),
+    }))
     .filter(
-      (entry): entry is { prop: DeclaredRecord; zoneId: string; box: Aabb } =>
+      (entry): entry is { prop: DeclaredRecord; zoneId: string; box: Aabb; blockable: boolean } =>
         typeof entry.zoneId === "string" && entry.box !== null && zoneBoxes.has(entry.zoneId),
     );
   for (let left = 0; left < boxedProps.length; left += 1) {
@@ -656,6 +826,7 @@ export function validateContentRoot(root: string, options: ContentValidateOption
       const a = boxedProps[left];
       const b = boxedProps[right];
       if (a === undefined || b === undefined || a.zoneId !== b.zoneId) continue;
+      if (!a.blockable || !b.blockable) continue;
       if (!boxesOverlap(a.box, b.box)) continue;
       issues.push({
         file: b.prop.file,
@@ -664,6 +835,144 @@ export function validateContentRoot(root: string, options: ContentValidateOption
         message:
           `bounds ${fmtBox(b.box)} overlap ${a.prop.id}'s bounds ${fmtBox(a.box)} in ${a.zoneId} — `
           + "one volume cannot hold two props; partition the blockout (touching faces are allowed)",
+      });
+    }
+  }
+
+  // Pass 3c (WRLD-003): containment, for the zones the rules are declared to cover.
+  //
+  // CONTENT-002 fixed where the props stand and WRLD-001 gave them colliders; neither authored the
+  // surface Roger stands on or the walls behind him, which is why the boot report could claim a loaded
+  // world while the smoke test found a capsule falling through it forever (SMOKE-001 F-1) and why
+  // 08:435-436 ("Roger spawns at north entrance", "one hallway zone streams") still has no world to
+  // stand in (D-301, D-305). Streaming only loads a zone's volume (07 "Zone streaming"), so the
+  // geometry that keeps the player inside has to be *inside the zone* — props here, no engine wall.
+  //
+  // Two assertions, both pure bounds arithmetic, matching the precision of the rules above:
+  //   1. floor coverage — a blockable prop crosses a probe at capsule-centre height at every point of
+  //      the zone's x/z footprint, probed on a one-metre lattice including its boundaries;
+  //   2. doorway structure — every `connections[]` position has a blockable prop within
+  //      `CONNECTION_MOUTH_RADIUS_M` of it, so a walking edge is a doorway and not a drop.
+  // Anything with a `bounds` and a blockable `semanticTag` can satisfy either: the pack happens to use
+  // one `floor` slab per zone and `door` leaves across each mouth (which is what keeps a capsule from
+  // walking off at z 10), but no rule here names a tag, so an author may partition a floor, hang rails
+  // or turn a mouth into a `wall` without the gate caring how the containment is spelled. The capsule
+  // itself never enters the arithmetic — see `FOOTPRINT_PROBE_INSET_M` for why the probe stands at
+  // capsule-centre height instead.
+  const blockableBoxes = new Map<string, { box: Aabb; isFloor: boolean }>();
+  for (const prop of props) {
+    const semanticTag = prop.record.semanticTag;
+    if (!isBlockableSemanticTag(semanticTag)) continue;
+    const box = boundsOf(prop.record);
+    if (box !== null) blockableBoxes.set(prop.id, { box, isFloor: semanticTag === "floor" });
+  }
+
+  for (const containedId of CONTAINMENT_REQUIRED_ZONE_IDS) {
+    const zone = zones.find((entry) => entry.id === containedId);
+    const zoneBox = zoneBoxes.get(containedId);
+    // A zone this list names but the pack does not declare, or declares without usable bounds, is
+    // already an error in the schema and bounds passes above; do not restate it here.
+    if (zone === undefined || zoneBox === undefined) continue;
+
+    // Containment is the owning zone's job: a neighbouring zone's floor, however well placed, streams
+    // separately (07 "Zone streaming") and is not what holds a player inside this one.
+    const ownBoxes = [...blockableBoxes.entries()]
+      .filter(([id]) => declared.get(id)?.record.zoneId === containedId)
+      .map(([, entry]) => entry);
+    // Everything that can stop a walk. A `floor` prop is excluded: 0.2 m of slab is not an obstacle, and
+    // an edge with a slab and nothing across it is exactly the drop this rule exists to find.
+    const blockers = ownBoxes.filter((entry) => !entry.isFloor).map((entry) => entry.box);
+
+    const connections: { position: Vec3; target: string }[] = [];
+    for (const connection of isRecordArray(zone.record.connections) ? zone.record.connections : []) {
+      const position = vec3Of(connection.position);
+      if (position === null) continue; // the bounds pass above reports a malformed connection position
+      connections.push({
+        position,
+        target: typeof connection.toZoneId === "string" ? connection.toZoneId : "(unknown zone)",
+      });
+    }
+
+    const xProbes = axisProbes(zoneBox.min.x, zoneBox.max.x);
+    const zProbes = axisProbes(zoneBox.min.z, zoneBox.max.z);
+    const probeY = zoneBox.min.y + FOOTPRINT_PROBE_INSET_M;
+    let uncovered = 0;
+    let firstGapX = 0;
+    let firstGapZ = 0;
+    for (const x of xProbes) {
+      for (const z of zProbes) {
+        if (ownBoxes.some((entry) => boxCoversProbe(entry.box, x, z, probeY))) continue;
+        uncovered += 1;
+        if (uncovered === 1) {
+          firstGapX = x;
+          firstGapZ = z;
+        }
+      }
+    }
+    if (uncovered > 0) {
+      issues.push({
+        file: zone.file,
+        id: zone.id,
+        severity: "error",
+        message:
+          `floor coverage gap: ${uncovered} of ${xProbes.length * zProbes.length} footprint probes `
+          + `(every ${FOOTPRINT_PROBE_SPACING_M} m over x ${zoneBox.min.x}..${zoneBox.max.x}, `
+          + `z ${zoneBox.min.z}..${zoneBox.max.z}) at y ${probeY} reach no blockable prop in ${containedId}; `
+          + `first uncovered probe (${firstGapX}, ${firstGapZ}) — a capsule standing `
+          + "there falls out of the level (D-301, D-305)",
+      });
+    }
+
+    // Perimeter. One probe line `BOUNDARY_BAND_DEPTH_M` inside each edge, at walking height: the strip
+    // a capsule enters as it walks toward the edge, so an obstacle anywhere in it stops the walk. The
+    // mouth of a declared connection is exempt for `CONNECTION_MOUTH_EXEMPTION_M` each side of the
+    // connection position — see that constant for why an opening is unavoidable and how wide one may be.
+    const edges = [
+      { name: "north edge", along: "x" as const, fixed: zoneBox.min.z + BOUNDARY_BAND_DEPTH_M / 2, from: zoneBox.min.x, to: zoneBox.max.x },
+      { name: "south edge", along: "x" as const, fixed: zoneBox.max.z - BOUNDARY_BAND_DEPTH_M / 2, from: zoneBox.min.x, to: zoneBox.max.x },
+      { name: "west edge", along: "z" as const, fixed: zoneBox.min.x + BOUNDARY_BAND_DEPTH_M / 2, from: zoneBox.min.z, to: zoneBox.max.z },
+      { name: "east edge", along: "z" as const, fixed: zoneBox.max.x - BOUNDARY_BAND_DEPTH_M / 2, from: zoneBox.min.z, to: zoneBox.max.z },
+    ];
+    for (const edge of edges) {
+      const open: number[] = [];
+      for (const along of bandProbes(edge.from, edge.to)) {
+        const x = edge.along === "x" ? along : edge.fixed;
+        const z = edge.along === "x" ? edge.fixed : along;
+        if (blockers.some((box) => boxCoversProbe(box, x, z, zoneBox.min.y, BOUNDARY_PROBE_HEIGHT_M))) continue;
+        const atMouth = connections.some((connection) => {
+          const connectionAlong = edge.along === "x" ? connection.position.x : connection.position.z;
+          return Math.abs(along - connectionAlong) <= CONNECTION_MOUTH_EXEMPTION_M;
+        });
+        if (atMouth) continue;
+        open.push(along);
+      }
+      if (open.length === 0) continue;
+      issues.push({
+        file: zone.file,
+        id: zone.id,
+        severity: "error",
+        message:
+          `uncontained ${edge.name}: ${open.length} probe point(s) along it `
+          + `(${open.slice(0, 4).join(", ")}${open.length > 4 ? ", …" : ""}) at y ${BOUNDARY_PROBE_HEIGHT_M}, `
+          + `${BOUNDARY_BAND_DEPTH_M} m inside the boundary of ${containedId}, reach no blockable prop and `
+          + `no connection within ${CONNECTION_MOUTH_EXEMPTION_M} m — the capsule walks off the level here `
+          + "(D-301, D-305)",
+      });
+    }
+
+    for (const connection of connections) {
+      const near = ownBoxes.filter(
+        (entry) => !entry.isFloor && distanceToBox(connection.position, entry.box) <= CONNECTION_MOUTH_RADIUS_M,
+      );
+      if (near.length > 0) continue;
+      issues.push({
+        file: zone.file,
+        id: zone.id,
+        severity: "error",
+        message:
+          `connection to "${connection.target}" at ${fmtVec(connection.position)} has no blockable prop within `
+          + `${CONNECTION_MOUTH_RADIUS_M} m of it — a zone edge with a walking connection and no `
+          + "doorway structure is the hole a player leaves the level through (D-301, D-305)",
       });
     }
   }
