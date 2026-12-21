@@ -682,3 +682,89 @@ first called it (`01_sequence.md` line 101 puts the walk after `PLY-002`, `PLY-0
 `PLY-003`; the packet file's "PAL-2 starts here" was always right). And nothing merged away the open items —
 the manual `?debug=1` walk, the `movementX/Y` path and finding 1 are still owed, by a human and by
 Architecture respectively.
+
+## PLY-004 — the first thing that makes Roger walk (PR #42, merged 2026-12-20 at `4d81f56`)
+
+Before this branch a keypress reached an `InputState` and stopped there: `INP-001` had wired the keyboard, and
+no system in the loop read it. `packages/game-core/src/player/movement.ts` is that system, and `boot.ts`
+registers it on the fixed loop **before** `physics` — the order is a correctness call, not a preference: the
+intent applies in the tick it was read, so PAL-2 is never a frame-latency argument. On every gated tick it
+turns `IInput`'s `move` / `jump` edges plus the yaw **read back off the renderer** into one `MovementIntent`
+and writes it to `world.applyMovementIntent(PLAYER_ENTITY_ID, …)` — zero-wish included, because the Rapier
+adapter overwrites horizontal velocity rather than accumulating it, so "no key held" has to be *said*. Facing
+follows the wish direction at `turnRatePerSecond` and is exposed as `GameHandle.playerMovement`
+(`getFacingYaw()` / `lastIntent()`); a requested cutscene freezes facing, position and the intent stream.
+`packages/game-core/src/player/tuning.ts` carries the only three numbers the system can emit — `walkSpeedMps`
+**3.2**, `turnRatePerSecond` **12**, `airControl` **0.65** — each labelled **not canon** with its derivation
+written down, frozen rather than merely `readonly`. `packages/game-core/src` reads **13 files / 295 tests**,
+and nothing in it names Three, Rapier or `@rbr2/testing`.
+
+The packet's own gate was Notes 1, and the architecture owner answered it **yes** on 2026-12-20 — but with
+`CameraState`, not the `CameraRigSnapshot` the note named: `IRenderer.getCameraState?(): CameraState | null`,
+optional and additive, promoting the `currentCameraState()` that already existed on the concrete class rather
+than minting a second spelling of one number. Movement reads `yaw` and nothing else (reading the `pitch`
+sitting beside it is off-contract under D-731), and falls back to yaw `0` with **one** `reportDegradation`
+call when there is no camera to read — `reportDegradation` keys by reason, which is why the two fallback tests
+assert one appearance rather than sixty a second. That amendment is also the whole reason four paths outside
+the owned list moved, each declared in the packet's Verification V-1: `packages/shared/src/renderer.ts` and
+its contract test, `packages/render-three/src/render-three.ts` (the delegating `getCameraState()` — the rig
+itself untouched), `packages/testing/src/mock-renderer.ts` (`stagedCameraState`, which `RNDR-004:130` had
+already forecast), and `test/zone-containment-physics.test.ts` for finding 4 below.
+
+What running it turned up, in the packet's own findings:
+
+- **The read-back shape was not the shape the note asked for** (finding 1) — approved as `CameraState`, and
+  `renderer.test.ts`'s optional-member enumeration had to grow a line before the first optional `IRenderer`
+  member since `ARCH-004` would typecheck (finding 5). `RNDR-004`'s next optional member hits the same wall.
+- **`input.beginTick()` runs before every consumer in the same tick, so `pressed()` is never true
+  downstream.** `boot.ts` assembles `loopSystems = [inputSystem, ...gatedSystems]` and `beginTick()` is what
+  copies current into previous, so a keydown between frames reads `held = true, pressed = false` forever
+  after. Measured through a real fixed loop. The shipped workaround is narrow: the system takes
+  `pressed("jump")` **or** its own rising edge off `held("jump")`, and the first tick *adopts* an
+  already-held key rather than firing, so holding `Space` through loading does not launch the character.
+  **Flagged, not fixed** — moving `inputSystem` after the gated systems would also move `beginTick()` after
+  `onFrame()`, which zeroes the wheel and `look` deltas `RNDR-004` reads there. That is an Architecture
+  decision about the input phase (finding 2).
+- **In the shipped build the yaw this system reads is `0`**, because nothing in `apps/web` yet turns `look`
+  into a `CameraCommand` (`grep -rn sendCameraCommand apps/web` finds no caller). The wiring points at the
+  real source, so the basis follows the camera the moment `PLY-003` lands — and it is why the integration
+  suite *stages* a non-zero yaw for the turn case: a test that only ever drives yaw 0 passes happily with a
+  world-relative basis, which is the exact bug worth having (finding 3).
+- **A fixed-loop system that always emits invalidates any test that wrote the same port by hand** (finding 4).
+  `WRLD-003`'s containment probes called `world.applyMovementIntent(...)` in their per-tick callback; the new
+  system overwrote each probe's intent one step before the step consumed it, and two of three cases went red
+  with no change to content, physics or geometry — stashing `boot.ts` alone turned them green, which is what
+  proved the cause. The file now **presses keys** on the `EventTarget` boot's adapter listens to, which makes
+  its own header claim literally true. Consequence stated plainly: the probes no longer choose a speed, so
+  `desiredSpeedMps` 4.8 gave way to `walkSpeedMps` 3.2 and every tick budget grew 1.5× (`PROBE_TICKS`
+  400 → 600, the stairwell probe 700 → 1,050); stop coordinates, zone bounds, the every-tick containment
+  check, `SETTLE_TICKS` and the stopper-prop-id assertions are untouched. `bootWorld` pins that the renderer
+  answers yaw 0, so a mock that grows a real camera turns these probes red instead of strafing them into the
+  wrong wall.
+- **`walkSpeedMps` has just become load-bearing for another packet's gate** (finding 6): any change request
+  that retunes it must re-price `WRLD-003`'s tick budgets by the inverse ratio.
+- **Facing and the wish direction differ by π, and that is right** (finding 7) — facing is where he looks,
+  camera yaw is where the eye looks *from*; both are in the repo's +Z→+X convention. Whoever "fixes" it
+  inverts the character for `PLY-005` / `RNDR-005`.
+
+Gate battery on the branch tip: `pnpm lint` exit `0`, `pnpm typecheck` exit `0` (16 projects +
+`tsconfig.tests.json`), `pnpm test` **60 files / 1,337 tests**, `pnpm test:integration` **12 files / 77
+tests**, `pnpm content:validate` **12 / 446 / 0 errors / 13 warnings** (the pack is untouched),
+`pnpm assets:validate` **1 manifest / 2 entries / 0 errors**, `pnpm build` `✓ built in 5.60 s` at
+**93 modules** with `index-*.js` **893.41 kB** raw / 236.01 kB gzip and `rapier-*.js` unchanged at
+4,336.73 kB, `pnpm test:e2e` **7 / 7 in 10.8 s** with no assertion, bound or case changed — the only change
+under `e2e/` is the header comment Deliverable 7 asked for, which had gone stale twice over. Targeted runs on
+top: movement unit **26 / 26**, movement integration **9 / 9**, zone containment **3 / 3**, boot **47 / 47**,
+renderer contract **30 / 30**, `packages/game-core/src` **13 files / 295 tests**. The **container gate is the
+ninth and was not run**: this box has no `docker` CLI at all, no `deploy/**` file and no build config moved,
+so the row is carried unmeasured as it has been since `fcce371` rather than marked green. It is one of the two
+Definition-of-done boxes left unticked; the other is the attached smoke media, and **nobody has watched Roger
+walk yet** — `docs/STATE_OF_THE_GAME.md`'s movement rows, the manual `?debug=1` hold-`W` clip, and exit gate
+3B's "hold `W` while dragging" line all wait on a human and on `PLY-003`'s orbit respectively.
+
+**`main` was re-measured on this merge** (`4d81f56`; the branch tip `c0ddc3c` is byte-identical to it —
+`git diff 4d81f56 c0ddc3c` is empty), and the "Baseline to beat" table now carries those figures: lint and
+typecheck exit `0`, unit **60 / 1,337**, integration **12 / 77**, content **12 / 446 / 0 / 13**, assets
+**1 / 2 / 0**, build `✓ 5.23 s` at 93 modules with `index` **893.41 kB** / 236.01 kB gzip, e2e **7 / 7 in
+13.6 s**, container still **not run**. The `30ed8ff` figures `INP-001` set are retired.
+
