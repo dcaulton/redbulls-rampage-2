@@ -769,7 +769,7 @@ typecheck exit `0`, unit **60 / 1,337**, integration **12 / 77**, content **12 /
 13.6 s**, container still **not run**. The `30ed8ff` figures `INP-001` set are retired.
 
 
-## RNDR-004 — the renderer, not the shell, owns the camera (branch `task/RNDR-004-camera-ownership`, PR pending tooling, 2026-12-21)
+## RNDR-004 — the renderer, not the shell, owns the camera (PR #43, merged 2026-12-21 at `fd88551`; the heading said "PR pending tooling" — reconciled by `PLY-003`, which is cut from that merge, and the PR itself had to be opened by hand because this box still has no `gh` and no token)
 
 On `main` the shell owned the numbers: `DEFAULT_CHASE_CAMERA` was an `Omit<CameraState, "target">` literal in
 `apps/web/src/renderer-setup.ts:93` (distance 6, pitch −0.25, yaw, FOV), `playerCameraState()` spread it over the
@@ -826,5 +826,39 @@ follow module's comment contradicts the per-tier lag table it implements (**F-5*
 Still owed by a human: the `?cam=` boot lines and the pull-in watched by eye with `?debug=1` (with the stills that
 DoD item 6 and the PR both want), and the PR itself — this machine has no `gh` and no `GITHUB_TOKEN`, so the branch
 is pushed and the compare link plus the finished body are handed over rather than opened.
+
+## PLY-003 — the pointer moves the camera, and nothing else does (branch `task/PLY-003-camera-orbit-input`, PR pending tooling, 2026-12-21)
+
+**The player's mouse now steers the view**, and this is the whole sentence: left button down and drag sends
+`yaw` and `pitch`, the wheel sends `zoom`, and no other path in the shell may send a camera command — a rule
+`apps/web/src/boot.test.ts`'s `cameraCommands[]` rig now pins the exact command list per tick — an idle boot
+sends none — because the half of this packet
+that is easy to break is the "nothing else" half.
+
+One new module, `apps/web/src/camera-gestures.ts`: `cameraGestureCommands()` is pure — a `GestureSample` in, a
+`CameraCommand[]` out — and `attachPointerLockRequest()` is the shell's half of the pointer-lock contract that
+INP-001:363 asked for by name. It hangs off the existing `input` fixed-loop system, taking one sample per tick
+immediately before `beginTick()`; an idle player emits nothing at all, and the e2e cases that never touch the
+mouse never enter this code.
+
+**`packages/**` is an empty diff, and that is the finding.** The gesture scales and emits raw deltas; every
+clamp stays in `camera-rig.ts`, where D-730 says camera behaviour belongs. The tempting alternative — a `zoom`
+action key, a gesture type in `packages/shared` — is exactly what D-737 and D-725 forbid, and it is not here.
+What is here instead is one deviation the packet argues rather than hides (**DEV-1**): a `mousedown` listener on
+the canvas, which D-737's letter rules out outside `packages/input`, which INP-001:363 asks for by name, and
+which asks the browser for a capability rather than feeding the sim. A change request is filed, not a
+precedent set.
+
+Gates: unit **67 files / 1 468 tests**, integration **14 / 87**, lint and every typecheck exit 0, build
+907.61 kB raw / 240.06 kB gz, content and assets unchanged, **Playwright 7 / 7 in 12.2 s**. Two boxes stay
+unticked and say why: no `docker` CLI for the container gate, and no browser on this box for the manual PAL-2
+walk — and no e2e case orbits yet either, because that assertion is `RNDR-006`'s at order 14 (**F-5**).
+
+The sharpest finding is not about this branch: **`CameraCommand` has no recenter** (**F-2**), so PAL-2's
+"returns to follow pose after ~1.5 s" cannot be built from the game-code side at all. The packet files it as a
+contract request to Architecture and refuses to invent a fifth variant or stuff a timestamp into a union.
+[`PLY-003.md`](PLY-003.md) carries five deviations and seven findings, including the citation mess four Wave-3
+packets share — four of them cite `D-40x` IDs that belong to pranks (**F-4**), a correction this branch notes
+rather than makes.
 
 

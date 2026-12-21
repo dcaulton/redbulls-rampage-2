@@ -162,6 +162,10 @@ player.
   follow spring to this packet); `docs/packets/PLY-004.md` Notes 1 (the yaw read-back);
   `docs/ARCHITECTURE.md` §6. `PLY-003`, the packet that will send these commands, is still a slot —
   `01_sequence.md` §3 row 9 is its specification, and there is no `docs/packets/PLY-003.md` to read yet.
+  *(Reconciled 2026-12-21 by that packet itself: the file exists, and* `task/PLY-003-camera-orbit-input` *is cut
+  from this packet's merge at `fd88551`. Its gesture module — `apps/web/src/camera-gestures.ts` — sent the first
+  `CameraCommand`s the renderer has had from a player rather than a test fixture, and the loop's command stream
+  is pinned tick by tick in `apps/web/src/boot.test.ts`.)*
 
 ## Canon references
 
