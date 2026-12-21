@@ -69,6 +69,56 @@ export {
   type OrbitPosition,
 } from "./camera-rig";
 
+// RNDR-004: the render-side camera rig. These leave the module-private fence they were written inside
+// because the rig's parts are now the interface — `apps/web` selects an authority and an initial framing,
+// `02_UI_UX.md`'s debug overlay reads a snapshot, and neither may reach past the package for either.
+export {
+  applyCameraEye,
+  CAMERA_SNAPSHOT_HISTORY_LIMIT,
+  type CameraAuthority,
+  type CameraFollowMode,
+  type CameraRigSnapshot,
+} from "./camera-rig";
+
+export {
+  CameraFollowSpring,
+  exponentialFollowAlpha,
+  FOLLOW_TUNING,
+  followTargetFor,
+  type FollowStep,
+  type FollowTuning,
+} from "./camera-follow";
+
+export {
+  CAMERA_HISTORY_LIMIT,
+  CameraStateHistory,
+  fallbackCameraState,
+  initialFramingState,
+  parseCameraModeFlag,
+  parseCameraModePitch,
+  targetEditOf,
+  type CameraEdit,
+  type CameraHistoryEntry,
+  type CameraHistorySnapshot,
+  type CameraInitialFraming,
+  type CameraModeFlag,
+  type DuplicatePresetCommand,
+  type TargetEdit,
+} from "./camera-history";
+
+export {
+  cameraTargetFor,
+  OCCLUSION_TUNING,
+  OcclusionClamp,
+  PLAYER_CAMERA_TARGET_OFFSET_Y,
+  approachArmScale,
+  probeOcclusion,
+  type OcclusionProbe,
+  type OcclusionResolution,
+  type OcclusionTuning,
+  type SceneRayFn,
+} from "./occlusion";
+
 export { clamp01, frameTick, lerpTransform, PoseBuffer, slerpQuaternion } from "./pose-buffer";
 
 export {

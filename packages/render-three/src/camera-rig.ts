@@ -21,6 +21,8 @@ import {
   type CameraCommand,
   type CameraPresetId,
   type CameraState,
+  type QualityTier,
+  type Vector3,
 } from "@rbr2/shared";
 
 export const CAMERA_NEAR = 0.1;
@@ -212,3 +214,128 @@ export function applyCameraCommand(state: CameraState, command: CameraCommand): 
     }
   }
 }
+
+
+/* ── RNDR-004: follow modes and whose turn it is to express framing ───────────────────────────── */
+
+/**
+ * How the rig treats the target it is handed.
+ *
+ * D-432 wants the camera to lag; D-434 wants the pull-in eased; 06 wants tiers that differ in cost. A
+ * follow mode is the dial that reconciles them: the spring is the shipped answer, `rigid` is the same
+ * pipeline with the lag switched off, and `off` is the pre-RNDR-004 camera — the orbit bolted to the
+ * authoritative position, which is still a legitimate framing for a shot that wants it.
+ */
+export type CameraFollowMode = "spring" | "rigid" | "off";
+
+/** Every follow mode, in the order the debug overlay lists them. */
+export const CAMERA_FOLLOW_MODES: readonly CameraFollowMode[] = ["spring", "rigid", "off"];
+
+/**
+ * The follow mode a quality tier runs.
+ *
+ * All three tiers spring. The alternative — dropping to `rigid` on `low` to save the spring's arithmetic —
+ * was considered and rejected: 06 lets a tier give ground on cost, and the spring is a handful of floating
+ * operations per frame, which is not a cost worth spending a legibility feature on. The mode stays a
+ * per-tier dial because `RNDR-005` (characters riding the rig) and any future cutscene lock need the dial
+ * to exist, not because today's tiers differ.
+ */
+export const CAMERA_FOLLOW_MODE_BY_TIER: Record<QualityTier, CameraFollowMode> = {
+  low: "spring",
+  medium: "spring",
+  high: "spring",
+};
+
+/** The follow mode a tier runs. Unknown tiers spring — the same fallback posture as {@link CAMERA_FOV_BY_TIER}. */
+export function cameraFollowModeFor(tier: QualityTier): CameraFollowMode {
+  return CAMERA_FOLLOW_MODE_BY_TIER[tier] ?? "spring";
+}
+
+/**
+ * Whose turn it is to express camera framing (D-730, RNDR-004 Deliverable 1).
+ *
+ * The three values are the three answers a composition root can give when asked who moves the camera, and
+ * the whole point of naming them is that "both of them, and whoever wrote last wins" stops being an
+ * available answer:
+ *
+ *  - `"shell"` — the app owns framing and sends it as {@link CameraCommand}s; a `RenderFrame` carries the
+ *    authoritative *target* and no opinion about distance, yaw, pitch or fov. This is what `apps/web`
+ *    chooses now that `PLY-003`'s orbit and zoom exist, and it is the mode D-730 says the renderer owns.
+ *  - `"renderer"` — the shipped pre-RNDR-004 mode. A frame's whole state wins, per frame, and a command
+ *    lasts until the next frame arrives. Still the constructor default, because booting with no opinion
+ *    must not change the game.
+ *  - `"none"` — the rig applies nothing. It records the target it was given so the camera read-back stays
+ *    honest, and leaves the camera exactly where it is; for a caller that drives the position itself.
+ */
+export type CameraAuthority = "shell" | "renderer" | "none";
+
+/** How much of {@link CameraRigSnapshot.history} is carried. */
+export const CAMERA_SNAPSHOT_HISTORY_LIMIT = 8;
+
+/**
+ * What the rig did for one frame, for the debug overlay's camera segment (`02_UI_UX.md` "Debug overlay").
+ *
+ * This is the read side of "the renderer is the sole owner of camera state" (D-730). Ownership is only
+ * debuggable if the owner says what it honoured: {@link CameraRigSnapshot.targetSource} distinguishes "the
+ * spring followed the player" from "the spring refused to follow, so this is where the camera already was"
+ * — the difference between a working camera and one that has quietly stopped updating. That is the same
+ * class of question D-726 answered for the *yaw* ("did the camera drive it, the character, or the frame?"),
+ * and this snapshot is deliberately shaped like that answer.
+ *
+ * It is deliberately `Vector3`/`CameraState` rather than Three's own types, for the reason
+ * {@link applyCameraEye} has to be exported at all: the overlay lives in `apps/web`, and 07's dependency
+ * rule will not let it import `three`.
+ */
+export interface CameraRigSnapshot {
+  /** The state the rig last put on the camera — the same value `getCameraState` answers. */
+  readonly state: CameraState;
+  /** The follow mode in force for this adapter's tier. */
+  readonly followMode: CameraFollowMode;
+  /** The follow mode actually used this frame — `rigid` when a discontinuity blocked the spring. */
+  readonly followModeApplied: CameraFollowMode;
+  /** Whose framing the rig honoured for this frame. */
+  readonly authority: CameraAuthority;
+  /** What the rig aimed at: the spring's focus, or the authoritative target when the spring is not engaged. */
+  readonly targetSource: "follow-spring" | "authoritative-target";
+  /** Metres the camera's focus is lagging the player by; 0 when the spring is off or not engaged. */
+  readonly followLagMetres: number;
+  /** Elapsed real time the rig eased by, in ms; 0 outside the frame loop. */
+  readonly elapsedMs: number;
+  /** Whether the occlusion clamp currently holds the arm short. */
+  readonly occlusionBlocked: boolean;
+  /** What the arm is resting on, when it is. */
+  readonly occlusionHitEntityId: string | null;
+  /** The arm scale the occlusion clamp settled on — 1 when the view is unobstructed. */
+  readonly occlusionArmScale: number;
+  /** Recent camera state changes, newest last, windowed to {@link CAMERA_SNAPSHOT_HISTORY_LIMIT}. */
+  readonly history: readonly CameraState[];
+}
+
+/**
+ * Places a camera at a resolved eye looking at a resolved focus, applying the state's lens.
+ *
+ * The sibling of {@link applyCameraState} for a rig that has already done its own work: RNDR-004 derives
+ * an eye (`orbitPosition` of a state whose `target` is the head-height focus, then the occlusion pull-in)
+ * and a focus (the follow spring) that are no longer the state's own `target`, so the state can no longer
+ * be handed over whole. The lens half mirrors {@link applyCameraState} exactly — same `fieldOfViewDeg`,
+ * same only-reproject-when-it-changed test — because `near`/`far` belong to {@link createCamera} and a
+ * second copy of that decision would be a second answer to "what does a chase lens cost".
+ *
+ * The floor clamp is already inside {@link orbitPosition}; a caller that resolves its own eye has to
+ * clamp it itself, which is why this function does not do it quietly a second time.
+ */
+export function applyCameraEye(
+  camera: PerspectiveCamera,
+  eye: Vector3,
+  focus: Vector3,
+  state: CameraState,
+): void {
+  camera.position.set(eye.x, eye.y, eye.z);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(focus.x, focus.y, focus.z);
+  if (camera.fov !== state.fieldOfViewDeg) {
+    camera.fov = state.fieldOfViewDeg;
+    camera.updateProjectionMatrix();
+  }
+}
+

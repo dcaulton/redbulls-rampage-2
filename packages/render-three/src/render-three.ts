@@ -73,11 +73,31 @@ import {
 } from "./budgets";
 import {
   applyCameraAspect,
-  applyCameraCommand,
+  applyCameraEye,
   applyCameraState,
+  cameraFollowModeFor,
+  CAMERA_SNAPSHOT_HISTORY_LIMIT,
   createCamera,
   DEFAULT_CAMERA_STATE,
+  orbitPosition,
+  type CameraAuthority,
+  type CameraFollowMode,
+  type CameraRigSnapshot,
 } from "./camera-rig";
+import { CameraFollowSpring, FOLLOW_TUNING } from "./camera-follow";
+import {
+  CameraStateHistory,
+  initialFramingState,
+  targetEditOf,
+  type CameraInitialFraming,
+} from "./camera-history";
+import {
+  cameraTargetFor,
+  OCCLUSION_TUNING,
+  OcclusionClamp,
+  type OcclusionResolution,
+  type SceneRayFn,
+} from "./occlusion";
 import {
   applyEntityVisual,
   applyTransform,
@@ -145,7 +165,41 @@ export interface ThreeRendererOptions {
    * browser implementation; a designer preview can supply bytes with no network at all.
    */
   readonly characterSource?: CharacterAssetSource;
+  /**
+   * The framing the game comes up with, before the sim has said anything (RNDR-004 Boundary 6).
+   *
+   * Boot resolves `?cam=` and `settings.cameraPreset` into this and hands the winner over once; left
+   * unset, the adapter comes up at {@link DEFAULT_CAMERA_STATE}, which is what a bare `new
+   * ThreeRenderer()` in a test has always done.
+   */
+  readonly initialCameraFraming?: CameraInitialFraming;
+  /**
+   * Whose turn it is to express camera framing. Defaults to `"renderer"` — the shipped behaviour, where
+   * a frame's whole state wins and a command lasts until the next frame. `"shell"` is what `apps/web`
+   * selects now that `PLY-003`'s orbit and zoom exist: a frame contributes its `target` only, and
+   * distance/yaw/pitch/fov belong to the rig.
+   */
+  readonly cameraAuthority?: CameraAuthority;
+  /**
+   * How long one simulation tick is, in ms — the camera's clock conversion. Defaults to
+   * {@link CAMERA_FRAME_STEP_MS}.
+   *
+   * The rig's easing advances off `RenderFrame.tick`/`alpha` (RNDR-004 Note 10), which means it needs to
+   * know what a tick costs. Boot is the only party that knows that: `fixedStepMs` is its override. A shell
+   * that runs the loop at 30 Hz without saying so would get a camera that eases at half speed.
+   */
+  readonly cameraStepMs?: number;
 }
+
+/**
+ * How long one simulation tick is, in ms — the camera clock's default conversion.
+ *
+ * Not wall-clock, and deliberately so (RNDR-004 Note 10): the rig advances off the frame's `tick`/`alpha`,
+ * so the pull-in and the follow lag are functions of game time. Wall-clock would make the tuned camera
+ * depend on frame rate and on how fast a test loop spins, and would make the packet's 30 Hz / 60 Hz
+ * equality test impossible to write.
+ */
+export const CAMERA_FRAME_STEP_MS = 1000 / 60;
 
 export interface RendererStats {
   readonly backend: RendererBackend;
@@ -227,7 +281,39 @@ export class ThreeRenderer implements IRenderer {
 
   private backendRenderer: BackendRenderer | null = null;
   private deviceLostHandler: (() => void) | null = null;
-  private cameraState: CameraState = DEFAULT_CAMERA_STATE;
+  private cameraState: CameraState;
+  /** The camera state and the record of what asked for it — RNDR-004's single source of camera truth. */
+  private readonly history: CameraStateHistory;
+  /** Whose turn it is to express framing; see {@link CameraAuthority}. */
+  private readonly authority: CameraAuthority;
+  /** How the rig treats the target it is handed, chosen by tier; see {@link cameraFollowModeFor}. */
+  private readonly followMode: CameraFollowMode;
+  private readonly spring: CameraFollowSpring;
+  private readonly occlusion: OcclusionClamp;
+  /**
+   * The probe door handed to {@link OcclusionClamp}: this adapter's own {@link raycastScene}, which is
+   * the only geometry this renderer knows about (D-728). Physics-backed occlusion is RNDR-006's call.
+   */
+  private readonly sceneRayFn: SceneRayFn = (origin, dir, maxDistance) =>
+    this.raycastScene(origin, dir, maxDistance);
+  /** States the rig has put on the camera recently, oldest first — {@link CameraRigSnapshot.history}. */
+  private readonly recentStates: CameraState[] = [];
+  /** Last occlusion answer, kept for {@link cameraRigSnapshot}. */
+  private occlusionLast: OcclusionResolution | null = null;
+  /** Authoritative target of the last frame that carried one — the last thing the camera chased. */
+  private lastAuthoritativeTarget: Vector3 | null = null;
+  /** Camera clock in ms, read off the frame's tick — {@link CameraRigSnapshot.elapsedMs}. */
+  private cameraClockMs = 0;
+  /** The tick-clock as of the last advance, so the next frame's elapsed ms can be taken from it. */
+  private lastCameraClockMs: number | null = null;
+  /** The point the camera last looked at, resolved through the follow spring. */
+  private lastFocus: Vector3 | null = null;
+  /** The eye the last occlusion resolve produced, or `null` before the pipeline has run. */
+  private lastEye: Vector3 | null = null;
+  /** One tick in ms, for converting `RenderFrame.tick`/`alpha` into camera time. */
+  private readonly cameraStepMs: number;
+  /** False before the first authoritative target, and again when a caller imposes a whole shot. */
+  private focusWasValid = false;
   private lastFrameTick = 0;
   private lastFrameAlpha = 0;
   private surface = { width: 0, height: 0, dpr: 1 };
@@ -242,6 +328,20 @@ export class ThreeRenderer implements IRenderer {
     this.backend = backend;
     this.qualityTier = qualityTier;
     this.backends = options.backends ?? DEFAULT_BACKEND_LOADERS;
+    this.authority = options.cameraAuthority ?? "renderer";
+    this.cameraStepMs =
+      options.cameraStepMs !== undefined && Number.isFinite(options.cameraStepMs)
+        ? options.cameraStepMs
+        : CAMERA_FRAME_STEP_MS;
+    this.history = new CameraStateHistory(
+      initialFramingState(options.initialCameraFraming) ?? DEFAULT_CAMERA_STATE,
+    );
+    // The history holds the one camera state this adapter has; `cameraState` is its mirror, kept because
+    // `currentCameraState()`/`getCameraState()` are documented read-backs of it.
+    this.cameraState = this.history.current;
+    this.followMode = cameraFollowModeFor(qualityTier);
+    this.spring = new CameraFollowSpring(FOLLOW_TUNING[qualityTier] ?? FOLLOW_TUNING.high);
+    this.occlusion = new OcclusionClamp(OCCLUSION_TUNING[qualityTier] ?? OCCLUSION_TUNING.high);
     const warn = options.warn ?? ((message: string) => console.warn(`[render-three] ${message}`));
     this.warn = warn;
 
@@ -369,7 +469,7 @@ export class ThreeRenderer implements IRenderer {
     this.assertUsable("update");
     this.lastFrameTick = frame.tick;
     this.lastFrameAlpha = frame.alpha;
-    this.applyCamera(frame.camera);
+    this.stepCamera(frame, true);
 
     for (const [entityId, entry] of this.entities) {
       const sampled = this.poses.sample(entityId, frame.tick, frame.alpha);
@@ -389,10 +489,14 @@ export class ThreeRenderer implements IRenderer {
    * The camera is applied here as well as in `update`, so a shell that renders without
    * updating (paused, or holding the boot screen) still frames the scene with the camera
    * it was last given. `applyCameraState` is idempotent.
+   *
+   * It re-frames without advancing the camera clock: easing the follow spring or the occlusion pull-in
+   * a second time for one sim step would make camera timing depend on how many times a caller calls
+   * `render` per frame.
    */
   render(frame: RenderFrame): void {
     this.assertUsable("render");
-    this.applyCamera(frame.camera);
+    this.stepCamera(frame, false);
     if (this.backendRenderer) {
       this.backendRenderer.render(this.scene, this.camera);
       this.backendStats = this.backendRenderer.info();
@@ -502,37 +606,45 @@ export class ThreeRenderer implements IRenderer {
   }
 
   /**
-   * Applies a camera state immediately, for callers outside the frame loop (a cutscene
-   * framing a shot, a preview). `update`/`render` re-apply `RenderFrame.camera`, which is
-   * authoritative for anything driven by the loop — last writer wins, per frame.
+   * Applies a camera state immediately, for callers outside the frame loop (a cutscene framing a shot, a
+   * preview).
+   *
+   * It goes through the history as a whole-state override rather than onto a slot the next frame owns: a
+   * caller imposing a shot means the whole framing, and RNDR-004's rule is that a framing input is not
+   * overwritten by the following frame's opinion. The follow spring and the occlusion arm are re-seated
+   * too — a shot is a cut, not a continuation, and easing a cutscene's camera into place from wherever the
+   * chase camera happened to be would be the same teleport-adjacent artefact D-434 exists to remove.
    */
   setCameraState(state: CameraState): void {
     this.assertUsable("setCameraState");
-    this.applyCamera(state);
+    this.history.overrideWithFrame(state);
+    this.cameraState = this.history.current;
+    this.focusWasValid = false;
+    this.reapplyCamera();
   }
 
   /**
    * Applies one camera-control intent to this adapter's own rig (D-730).
    *
-   * The command lands on the state the adapter already holds rather than on a state the caller
-   * supplies — that is the split D-730 draws: the input layer says "yaw by 0.1 rad", the rig decides
-   * what that means against its own clamps. {@link applyCameraCommand} owns the arithmetic, the clamps
-   * and the drop-on-invalid rule, so this stays a delegation and cannot grow policy of its own.
+   * The command lands on the state the rig already holds rather than on one the caller supplies — that is
+   * the split D-730 draws: the input layer says "yaw by 0.1 rad", the rig decides what that means against
+   * its own clamps. {@link CameraStateHistory.applyCommand} owns the arithmetic, the clamps and the
+   * drop-on-invalid rule, so this stays a delegation and cannot grow policy of its own.
    *
-   * **Authority caveat, flagged for `RNDR-004`.** `update` and `render` re-apply `RenderFrame.camera`,
-   * and `apps/web/src/boot.ts` still derives that state from the player transform every frame. A command
-   * sent here is therefore correct until the next frame arrives, and it only *sticks* once the frame
-   * callback stops overwriting what the rig was told. This packet ships the channel, not the ownership
-   * of camera truth — two sources of camera truth is precisely what `RNDR-004` is chartered to resolve
-   * (its packet notes already name the live pitch bug as that failure mode in the wild).
+   * Because the command is folded into the history rather than into a frame-vulnerable slot, it *sticks*:
+   * under `"shell"` authority the frames that follow contribute only their target, so `PLY-003`'s orbit
+   * and zoom survive the loop. Under the legacy `"renderer"` authority a frame's whole state still wins,
+   * which is the shipped behaviour this default preserves.
    */
   sendCameraCommand(command: CameraCommand): void {
     this.assertUsable("sendCameraCommand");
-    const next = applyCameraCommand(this.cameraState, command);
-    // `applyCameraCommand` returns the same object when it drops invalid input; re-applying an
-    // unchanged state would move nothing but would still touch the projection matrix.
-    if (next === this.cameraState) return;
-    this.applyCamera(next);
+    const before = this.history.current;
+    const next = this.history.applyCommand(command, "a camera command");
+    // The history answers with the same object when the rule drops the command; re-applying an unchanged
+    // state would move nothing and still touch the projection matrix.
+    if (next === before) return;
+    this.cameraState = next;
+    this.reapplyCamera();
   }
 
   /**
@@ -725,14 +837,180 @@ export class ThreeRenderer implements IRenderer {
     return this.currentCameraState();
   }
 
+  /**
+   * What the camera rig did for the frames it has just run, for `02_UI_UX.md`'s debug overlay and for tests.
+   *
+   * Derived, never stored twice: every field is read out of the state the camera pipeline already keeps, so
+   * asking for a snapshot cannot perturb the framing. That matters more here than elsewhere in the debug
+   * surface because the camera is the one thing the overlay is likely to be pointed at while the player is
+   * moving, and an overlay that changed the camera by being opened would be indistinguishable from the bug
+   * it was opened to investigate.
+   *
+   * `followModeApplied` is the honest half: with the legacy `"renderer"` authority the spring is built but
+   * not consulted, and reporting `"spring"` there would tell a developer their camera is lagging when the
+   * frame is bolting it to the player every 16 ms.
+   */
+  cameraRigSnapshot(): CameraRigSnapshot {
+    const applied = this.authority === "shell" ? this.followMode : "off";
+    const engaged = applied === "spring" && this.spring.engaged;
+    return {
+      state: this.cameraState,
+      followMode: this.followMode,
+      followModeApplied: applied,
+      authority: this.authority,
+      targetSource: engaged ? "follow-spring" : "authoritative-target",
+      followLagMetres: engaged ? this.spring.lagMetres : 0,
+      elapsedMs: this.cameraClockMs,
+      occlusionBlocked: this.occlusionLast?.blocked ?? false,
+      occlusionHitEntityId: this.occlusionLast?.hitEntityId ?? null,
+      occlusionArmScale: this.occlusionLast?.armScale ?? this.occlusion.armScale,
+      history: [...this.recentStates],
+    };
+  }
+
   /** The scene graph, exposed for tests and an inspector. Mutating it is unsupported. */
   sceneGraph(): Scene {
     return this.scene;
   }
 
-  private applyCamera(state: CameraState): void {
-    this.cameraState = state;
-    applyCameraState(this.camera, state);
+  /**
+   * The camera step: fold this frame's contribution into the rig, then place the camera.
+   *
+   * `"renderer"` authority takes the frame's whole state, which is what the shipped game does and what
+   * every pre-RNDR-004 test asserts. `"shell"` authority takes only `frame.camera.target`: the game owns
+   * where Roger is, the rig owns how far back and at what angle it looks at him — the split RNDR-004
+   * exists to make real, and the reason a `PLY-003` orbit now survives the frames after it. `"none"`
+   * records the target and moves nothing, for a caller that drives the position itself.
+   *
+   * `advance` is the `update`/`render` distinction: only `update` owns the camera clock and the occlusion
+   * probe. `render` may re-place the camera from what was already resolved, and that is what lets a resize
+   * or a `setCameraState` reframe without a second `update` spending the frame's camera time twice.
+   */
+  private stepCamera(frame: RenderFrame, advance: boolean): void {
+    if (this.authority === "renderer") {
+      this.history.overrideWithFrame(frame.camera);
+    } else {
+      const edit = targetEditOf(frame.camera);
+      if (edit !== null) {
+        this.lastAuthoritativeTarget = edit.target;
+        if (this.authority === "shell") this.history.fromTarget(edit.target);
+      }
+    }
+    this.cameraState = this.history.current;
+    this.noteCameraState();
+    if (this.authority === "none") return;
+    if (this.authority === "shell") {
+      const elapsedMs = advance ? this.advanceCameraClock(frame) : 0;
+      if (elapsedMs === 0 && this.lastEye !== null && this.lastFocus !== null) {
+        // Nothing has had time to move: put the last resolved pose back on the camera without spending a
+        // scene probe to rediscover it.
+        this.applyResolved();
+        return;
+      }
+      this.resolveCamera(elapsedMs);
+      return;
+    }
+    applyCameraState(this.camera, this.cameraState);
+  }
+
+  /**
+   * Camera time read off `frame.tick`/`frame.alpha`, answering the ms elapsed since the previous read.
+   *
+   * RNDR-004 Note 10 pins the source: the rig's easing advances from the tick, never from
+   * `performance.now()`, so the same play-through eases identically at 30 Hz and at 120 Hz and the packet's
+   * frame-rate equality test can be written at all. A tick is one {@link cameraStepMs} of game time and
+   * `alpha` is the fraction between ticks a frame is interpolated at, which together give a clock with the
+   * sim's own resolution. A frame that repeats the last tick answers 0 ms — the fact that makes `render`
+   * idempotent and that keeps a doubled call from easing the camera twice.
+   */
+  private advanceCameraClock(frame: RenderFrame): number {
+    if (!Number.isFinite(frame.tick) || !Number.isFinite(frame.alpha)) return 0;
+    const clockMs = (frame.tick + frame.alpha) * this.cameraStepMs;
+    const previous = this.lastCameraClockMs;
+    this.lastCameraClockMs = clockMs;
+    this.cameraClockMs = previous === null ? clockMs : Math.max(previous, clockMs);
+    if (previous === null || !Number.isFinite(clockMs)) return 0;
+    return Math.max(0, clockMs - previous);
+  }
+
+  /**
+   * Framing → authoritative target → follow focus → occlusion arm → eye, in that order.
+   *
+   * Three separations do the work, and each is a rule rather than a taste:
+   *
+   *  - the eye orbits the **authoritative** target, not the lagged focus, so arm length and floor
+   *    clearance stay properties of where the player actually is (D-410's clearance promise would
+   *    otherwise be measured from a point that is deliberately behind him);
+   *  - the camera **looks at** the follow focus, which is the only place lag is allowed to show (D-432);
+   *  - occlusion shortens the arm and nothing else, so Boundary 5's zoom clamp and D-434's easing cannot
+   *    end up fighting over yaw, pitch or lens.
+   *
+   * The target is raised to body height here and nowhere else (D-410): `RenderFrame.camera.target` is the
+   * player's position, and an offset applied by the shell instead would be a framing opinion living in
+   * `apps/web`, where the geometry that consumes it cannot check it.
+   */
+  private resolveCamera(elapsedMs: number): void {
+    const framing = this.cameraState;
+    const player = this.lastAuthoritativeTarget ?? framing.target;
+    const target = cameraTargetFor(player);
+    if (!this.focusWasValid) {
+      this.spring.reset(target);
+      this.occlusion.reset();
+      this.focusWasValid = true;
+    }
+    const step = this.spring.step(target, elapsedMs);
+    if (!step.advanced) {
+      // Either the position was unknowable or it moved further than the spring may chase. `reset` ignores a
+      // non-finite position, so this is the respawn/teleport snap and nothing else.
+      this.spring.reset(target);
+    }
+    const engaged = this.followMode === "spring" && this.spring.engaged;
+    const focus = engaged ? this.spring.currentFocus : target;
+    const desired = orbitPosition({ ...framing, target });
+    const resolution = this.occlusion.resolve(target, desired, this.sceneRayFn, elapsedMs);
+    this.occlusionLast = resolution;
+    this.lastFocus = focus;
+    this.lastEye = resolution.eye;
+    this.applyResolved();
+  }
+
+  /**
+   * Puts the last resolved eye and focus on the camera without spending a probe or any easing time.
+   *
+   * This is what makes `render(frame)` a reframe rather than a second camera step: boot calls `update` and
+   * `render` back to back with the same frame, and a rig that resolved twice per frame would run its follow
+   * lag and its occlusion pull-in at double speed on whichever machine rendered fastest.
+   */
+  private applyResolved(): void {
+    if (this.lastEye === null || this.lastFocus === null) {
+      applyCameraState(this.camera, this.cameraState);
+      return;
+    }
+    applyCameraEye(this.camera, this.lastEye, this.lastFocus, this.cameraState);
+  }
+
+  /** Puts the state the rig holds on the camera by whichever route its authority implies. */
+  private reapplyCamera(): void {
+    this.noteCameraState();
+    if (this.authority === "shell" && this.lastAuthoritativeTarget !== null) {
+      // Elapsed 0: a caller that imposes a shot wants the new framing placed now, not eased into.
+      this.resolveCamera(0);
+      return;
+    }
+    applyCameraState(this.camera, this.cameraState);
+  }
+
+  /**
+   * Records the state for {@link CameraRigSnapshot.history}, windowed, skipping repeats.
+   *
+   * Identity-compared rather than deep-compared: the history hands back the same object when an input was
+   * clamped into the state already in force, and a snapshot of the camera's framing should show one entry
+   * per framing, not one per frame.
+   */
+  private noteCameraState(): void {
+    if (this.recentStates.at(-1) === this.cameraState) return;
+    this.recentStates.push(this.cameraState);
+    if (this.recentStates.length > CAMERA_SNAPSHOT_HISTORY_LIMIT) this.recentStates.shift();
   }
 
   /** Puts a node where its entity's sampled pose says it belongs. */
