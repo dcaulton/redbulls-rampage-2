@@ -706,6 +706,25 @@ export class ThreeRenderer implements IRenderer {
     return this.cameraState;
   }
 
+  /**
+   * The {@link IRenderer.getCameraState} half of the D-731 read-back (`PLY-004`).
+   *
+   * Deliberately nothing but a delegation to {@link currentCameraState}: the rig's own state is the only
+   * camera truth this adapter keeps, so the composition root's yaw thunk and the tests' rig inspection can
+   * not drift apart the way `DEFAULT_CHASE_CAMERA`'s pitch and `camera-rig`'s pitch already have (see
+   * `docs/packets/RNDR-004.md` Notes 1 — two sources of camera truth is that packet's headline bug).
+   *
+   * Never `null` here: this adapter always holds a framed state (`cameraState` starts at
+   * `DEFAULT_CAMERA_STATE`). The contract allows `null` for a renderer with no camera to report.
+   *
+   * It answers after `dispose()` as well. Reading a snapshot is not a GPU call, and `boot.ts`'s yaw thunk
+   * can outlive a D-714 device-loss swap by a tick; failing that read would turn a recovery into an
+   * exception in the movement system.
+   */
+  getCameraState(): CameraState {
+    return this.currentCameraState();
+  }
+
   /** The scene graph, exposed for tests and an inspector. Mutating it is unsupported. */
   sceneGraph(): Scene {
     return this.scene;
