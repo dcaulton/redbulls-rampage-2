@@ -3,6 +3,7 @@ import type {
   BootReport,
   CharacterDesc,
   CutsceneDefinition,
+  EntityId,
   IPhysics,
   IRenderer,
   QualityTier,
@@ -22,6 +23,7 @@ import {
   createFixedLoop,
   createHeatSystem,
   createLocalSaveStore,
+  createPlayerMovementSystem,
   createSaveService,
   debugOverlayIdentity,
   formatDebugOverlay,
@@ -30,6 +32,7 @@ import {
   type FixedLoop,
   type FixedLoopSystem,
   type HeatSystem,
+  type PlayerMovementSystem,
   type SaveService,
   type StorageLike,
 } from "@rbr2/game-core";
@@ -78,6 +81,14 @@ export interface GameHandle {
   readonly physics: PhysicsBinding;
   /** Heat system; registered on the fixed loop by `start()`. */
   readonly heat: HeatSystem;
+  /**
+   * PLY-004: the player movement system, registered on the fixed loop by `start()` behind the cutscene
+   * gate and ahead of physics. Exposed for the same reason `heat` is — the loop only runs it once `start()`
+   * is called, and a test needs to see the system the composition root actually built (its last emitted
+   * `MovementIntent` and damped facing are the observable half of the wiring). A dev-console handle may read
+   * it; nothing outside `apps/web` and `test/` may write it.
+   */
+  readonly playerMovement: PlayerMovementSystem;
   readonly save: SaveService;
 
   /**
@@ -288,6 +299,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const record = (stage: BootReport["reached"], message: string): void => {
     reached = stage;
     messages.push(`${stage}: ${message}`);
+  };
+
+  /**
+   * Adds a boot-report line the first time a degradation is seen, and never again (PLY-004).
+   *
+   * The movement degradations are discovered from inside a system that runs sixty times a second, so an
+   * unguarded `messages.push` would write the same line sixty times a second and bury every other line of
+   * the report — while the degradation itself still has to be *said*, because "the renderer had no camera"
+   * turning into silent world-relative movement is exactly the invisible bug (see {@link movementCameraYaw}).
+   */
+  const reportedDegradations = new Set<string>();
+  const reportDegradation = (key: string, line: string): void => {
+    if (reportedDegradations.has(key)) return;
+    reportedDegradations.add(key);
+    messages.push(line);
   };
 
   record("shell-mounted", "DOM shell mounted");
@@ -632,6 +658,85 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     warn: (message) => messages.push(`cutscene: ${message}`),
   });
 
+  /**
+   * The camera yaw the player's wish direction is measured from — the D-731 read-back PLY-004 asks for.
+   *
+   * The renderer owns the camera (D-730), so the yaw is *read back* through the optional
+   * {@link IRenderer.getCameraState} rather than kept a second time in boot or game-core; that member's own
+   * note in `packages/shared/src/renderer.ts` records why it is optional and why a plain `CameraState`
+   * answers rather than the render package's `CameraRigSnapshot`. It is read through the `renderer` binding
+   * and never a captured local, because {@link recoverFromDeviceLoss} swaps the adapter mid-session.
+   *
+   * A renderer that cannot answer is reported, not quietly assumed. Falling back to yaw `0` is the lesser
+   * failure — a `FixedLoopSystem` that throws is disabled by the loop, and a Roger who cannot walk at all
+   * is worse than one whose basis is briefly the world's — but it must not be a *silent* one: at yaw `0` the
+   * camera looks down -Z, which is also the world's forward, so camera-relative and world-relative movement
+   * are indistinguishable and the fault would never show. Hence the message, and hence
+   * `test/player-movement.test.ts` pinning a staged non-zero yaw as well as zero.
+   *
+   * In today's shipped build the answer is `0` for a different and honest reason: nothing in `apps/web` yet
+   * turns the `look` action into a `CameraCommand` (`grep -rn sendCameraCommand apps/web` finds no caller),
+   * so the rig never rotates and reports the yaw it booted with. The wiring is to the real source, so the
+   * basis follows the camera the moment that gesture lands.
+   */
+  const movementCameraYaw = (): number => {
+    try {
+      const state = renderer.getCameraState?.();
+      if (state !== undefined && state !== null && Number.isFinite(state.yaw)) return state.yaw;
+      reportDegradation(
+        "movement-camera-yaw",
+        "movement: the renderer gave no camera state — the movement basis has fallen back to yaw 0 " +
+          "(world-relative), so camera-relative walking is NOT working",
+      );
+    } catch (cause) {
+      reportDegradation(
+        "movement-camera-yaw",
+        "movement: reading the camera state threw — the movement basis has fallen back to yaw 0 " +
+          `(world-relative) — ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+    return 0;
+  };
+
+  /**
+   * PLY-002's grounded flag, if this world can answer for it — it decides `MovementIntent.airControl`,
+   * which is the only reason this system cares about grounding at all.
+   *
+   * `characterGrounded` is a concrete-class accessor on `RapierPhysics`, deliberately not on `IPhysics`
+   * (`packages/physics-rapier/src/rapier-physics.ts:396-421` — D-737's `wheelDelta` precedent), and the
+   * composition root is the one place allowed to name an adapter. So the structural probe is here, and what
+   * crosses into `game-core` is a plain thunk. A world with no such method (a substituted double) gets
+   * `isGrounded` left off entirely, which game-core documents as "treat the player as grounded".
+   */
+  const groundedWorld = physics.world as Partial<{ characterGrounded: (id: EntityId) => boolean }>;
+  const hasGroundedReader = typeof groundedWorld.characterGrounded === "function";
+  const playerIsGrounded = (): boolean => {
+    try {
+      return groundedWorld.characterGrounded?.(PLAYER_ENTITY_ID) ?? true;
+    } catch (cause) {
+      // The accessor throws `NotImplementedError` for a body the character controller does not drive. The
+      // player body is a character in every shipped path, so this is a substituted-world case, and full air
+      // control is the milder wrong answer.
+      reportDegradation(
+        "movement-grounded",
+        "movement: the world refused grounded state — treating the player as grounded, so air control is " +
+          `full rather than none — ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+      return true;
+    }
+  };
+
+  // PLY-004: player movement — WASD becomes a camera-relative `MovementIntent` and `jump` becomes a pressed
+  // edge. It is built here rather than inside game-core's loop because it needs three adapters: the input
+  // manager, the intent port, and the renderer's camera.
+  const playerMovement = createPlayerMovementSystem({
+    input,
+    intentPort: physics.world,
+    entityId: PLAYER_ENTITY_ID,
+    cameraYaw: movementCameraYaw,
+    ...(hasGroundedReader ? { isGrounded: playerIsGrounded } : {}),
+  });
+
   // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
   // that freeze lands, and it lands by not ticking the systems the loop owns: no gameplay system
   // reads `simulationPaused`, and the cutscene package never learns what Rapier is (07 'Package
@@ -642,6 +747,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // not import game-core — see pause-gate.ts); the two are structurally identical, so these wrappers
   // still satisfy `createFixedLoop`'s `systems` array and keep their `name` for `onSystemError`.
   const gatedSystems = [
+    // PLY-004 ahead of physics: `applyMovementIntent` records the velocity the *next* `step` consumes
+    // (`packages/physics-rapier/src/rapier-physics.ts:595-643` reads the queued intent inside `step`), so a
+    // movement system registered after physics would act one tick late — a frame of input lag, and a jump
+    // that launches a tick after the press.
+    simulationGate.gate(playerMovement),
     simulationGate.gate(physicsSystem),
     simulationGate.gate(heat),
   ];
@@ -753,6 +863,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     },
     physics,
     heat,
+    playerMovement,
     save,
     hud,
     cutscene,
@@ -839,6 +950,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // re-`boot()`s on hot reload — without this every reload stacks a second set of keyboard listeners on
       // the same `window`, which reads as double presses.
       input.detach();
+      // PLY-004: `playerMovement` gets no line here because it has nothing to release — no listener, timer or
+      // DOM node, only a last-intent and a facing value. Both of its ports are torn down by the lines around
+      // it (the input manager above, the Rapier world below), which is what a plain tick system owes.
       // The HUD before the renderer: it holds bus subscriptions, and tearing it down while events
       // could still arrive would leave listeners on a dead overlay (UI-001).
       // The cutscene before the HUD: the manager holds a bus subscription and can be holding the
