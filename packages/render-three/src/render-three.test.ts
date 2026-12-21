@@ -533,15 +533,40 @@ describe("ThreeRenderer.sendCameraCommand", () => {
     expect(state.yaw).toBeCloseTo(1, 12);
   });
 
-  it("is overridden by the next frame's camera, and says so", () => {
-    // The authority caveat ARCH-004 deliberately leaves to RNDR-004: `update` re-applies
-    // `RenderFrame.camera`, and `apps/web/src/boot.ts` still derives that state from the player
-    // transform every tick. This pins today's real behaviour so RNDR-004's fix lands here as a
-    // deliberate edit rather than as a silent regression somewhere else.
-    const { renderer } = rig();
+  it("lets the frame's camera win, per frame, when the shell pins authority to the renderer", () => {
+    // The pre-RNDR-004 behaviour kept reachable on purpose: `apps/character-designer`'s turntable drives the
+    // camera purely through `CameraState` and never sends a command, and any shell that wants the frame to be
+    // the whole truth can still say `cameraAuthority: "renderer"`. This is the case RNDR-004 was expected to
+    // edit rather than regress — it moves here from "what the default does" to "what this mode does".
+    const { renderer } = rig("webgl2", "high", { cameraAuthority: "renderer" });
     renderer.sendCameraCommand({ kind: "yaw", deltaYaw: Math.PI / 2 });
     renderer.update(frame(1, 0, DEFAULT_CAMERA_STATE));
     expect(renderer.currentCameraState().yaw).toBe(DEFAULT_CAMERA_STATE.yaw);
+  });
+
+  it("keeps a command's framing past the frames that follow it, and still follows their target", () => {
+    // RNDR-004 Deliverable 2's ownership pair in one assertion, and the reason the default is `"auto"`: the
+    // angles pass to the rig at the first command, so ten frames that all say `yaw: 0` cannot undo the orbit
+    // — while the `target` inside those same frames keeps carrying the camera with the player, because that
+    // half of the state stayed the sim's (D-732). Before this packet the frame won and the orbit lasted one
+    // tick, which is the bug the packet exists to close.
+    const { renderer } = rig();
+    renderer.sendCameraCommand({ kind: "yaw", deltaYaw: Math.PI / 2 });
+    const yawAfterCommand = renderer.currentCameraState().yaw;
+    expect(yawAfterCommand).not.toBe(DEFAULT_CAMERA_STATE.yaw);
+    let firstX: number | null = null;
+    let lastX = 0;
+    for (let tick = 1; tick <= 10; tick += 1) {
+      renderer.update(frame(tick, 0, { ...DEFAULT_CAMERA_STATE, target: { x: tick, y: 0.95, z: 0 } }));
+      const x = cameraOf(renderer).position.x;
+      if (firstX === null) firstX = x;
+      lastX = x;
+    }
+    expect(renderer.currentCameraState().yaw).toBe(yawAfterCommand);
+    expect(renderer.currentCameraState().target).toEqual({ x: 10, y: 0.95, z: 0 });
+    // The eye orbits the authoritative target, so a player walking +X at one metre a tick carries the eye
+    // with him — nine ticks of travel, spring lag notwithstanding, since lag moves the look-at, not the arm.
+    expect(lastX - (firstX ?? 0)).toBeCloseTo(9, 6);
   });
 });
 

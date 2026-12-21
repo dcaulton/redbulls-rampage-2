@@ -83,6 +83,7 @@ import {
   type CameraAuthority,
   type CameraFollowMode,
   type CameraRigSnapshot,
+  type ResolvedCameraAuthority,
 } from "./camera-rig";
 import { CameraFollowSpring, FOLLOW_TUNING } from "./camera-follow";
 import {
@@ -174,10 +175,12 @@ export interface ThreeRendererOptions {
    */
   readonly initialCameraFraming?: CameraInitialFraming;
   /**
-   * Whose turn it is to express camera framing. Defaults to `"renderer"` — the shipped behaviour, where
-   * a frame's whole state wins and a command lasts until the next frame. `"shell"` is what `apps/web`
-   * selects now that `PLY-003`'s orbit and zoom exist: a frame contributes its `target` only, and
-   * distance/yaw/pitch/fov belong to the rig.
+   * Whose turn it is to express camera framing. Defaults to `"auto"`: the shipped behaviour — the frame's
+   * whole state wins — until the first {@link CameraCommand} or `initialCameraFraming` claims the framing,
+   * after which frames carry the `target` alone and distance/yaw/pitch/fov belong to the rig. That is the
+   * split RNDR-004 Deliverable 2 draws, and it is why `apps/web` need not name an authority at all:
+   * `PLY-003`'s orbit claims it, `apps/character-designer`'s turntable never does.
+   * `"renderer"`, `"shell"` and `"none"` pin one answer for a caller that wants it fixed from construction.
    */
   readonly cameraAuthority?: CameraAuthority;
   /**
@@ -328,14 +331,16 @@ export class ThreeRenderer implements IRenderer {
     this.backend = backend;
     this.qualityTier = qualityTier;
     this.backends = options.backends ?? DEFAULT_BACKEND_LOADERS;
-    this.authority = options.cameraAuthority ?? "renderer";
+    this.authority = options.cameraAuthority ?? "auto";
     this.cameraStepMs =
       options.cameraStepMs !== undefined && Number.isFinite(options.cameraStepMs)
         ? options.cameraStepMs
         : CAMERA_FRAME_STEP_MS;
-    this.history = new CameraStateHistory(
-      initialFramingState(options.initialCameraFraming) ?? DEFAULT_CAMERA_STATE,
-    );
+    const initialFraming = initialFramingState(options.initialCameraFraming);
+    this.history = new CameraStateHistory(initialFraming ?? DEFAULT_CAMERA_STATE);
+    // A preset resolved from `?cam=` or the save *is* a framing claim: without this the first frame's
+    // whole state would overwrite it and `?cam=close` would be indistinguishable from `?cam=wide`.
+    if (initialFraming !== null) this.history.markFramed();
     // The history holds the one camera state this adapter has; `cameraState` is its mirror, kept because
     // `currentCameraState()`/`getCameraState()` are documented read-backs of it.
     this.cameraState = this.history.current;
@@ -617,7 +622,23 @@ export class ThreeRenderer implements IRenderer {
    */
   setCameraState(state: CameraState): void {
     this.assertUsable("setCameraState");
-    this.history.overrideWithFrame(state);
+    if (this.framingMode() === "shell") {
+      // The rig owns the angles, so a state arriving here contributes what the split D-732 reserves for
+      // the sim — the target — plus the one framing opinion a `CameraState` is allowed to carry: a
+      // different `presetId`. Ten frames of `yaw: 0` must not undo an orbit (RNDR-004 Deliverable 2), and
+      // this is the door those frames arrive at.
+      const edit = targetEditOf(state);
+      if (edit !== null) {
+        this.lastAuthoritativeTarget = edit.target;
+        this.history.fromTarget(edit.target);
+      }
+      const presetId = state.presetId;
+      if (typeof presetId === "string" && presetId !== this.history.current.presetId) {
+        this.history.applyPreset(presetId);
+      }
+    } else {
+      this.history.overrideWithFrame(state);
+    }
     this.cameraState = this.history.current;
     this.focusWasValid = false;
     this.reapplyCamera();
@@ -857,7 +878,7 @@ export class ThreeRenderer implements IRenderer {
       state: this.cameraState,
       followMode: this.followMode,
       followModeApplied: applied,
-      authority: this.authority,
+      authority: this.framingMode(),
       targetSource: engaged ? "follow-spring" : "authoritative-target",
       followLagMetres: engaged ? this.spring.lagMetres : 0,
       elapsedMs: this.cameraClockMs,
@@ -887,19 +908,20 @@ export class ThreeRenderer implements IRenderer {
    * or a `setCameraState` reframe without a second `update` spending the frame's camera time twice.
    */
   private stepCamera(frame: RenderFrame, advance: boolean): void {
-    if (this.authority === "renderer") {
+    const mode = this.framingMode();
+    if (mode === "renderer") {
       this.history.overrideWithFrame(frame.camera);
     } else {
       const edit = targetEditOf(frame.camera);
       if (edit !== null) {
         this.lastAuthoritativeTarget = edit.target;
-        if (this.authority === "shell") this.history.fromTarget(edit.target);
+        if (mode === "shell") this.history.fromTarget(edit.target);
       }
     }
     this.cameraState = this.history.current;
     this.noteCameraState();
-    if (this.authority === "none") return;
-    if (this.authority === "shell") {
+    if (mode === "none") return;
+    if (mode === "shell") {
       const elapsedMs = advance ? this.advanceCameraClock(frame) : 0;
       if (elapsedMs === 0 && this.lastEye !== null && this.lastFocus !== null) {
         // Nothing has had time to move: put the last resolved pose back on the camera without spending a
@@ -989,10 +1011,24 @@ export class ThreeRenderer implements IRenderer {
     applyCameraEye(this.camera, this.lastEye, this.lastFocus, this.cameraState);
   }
 
+  /**
+   * The authority in force for this frame, with `"auto"` resolved.
+   *
+   * `"auto"` is not a fourth behaviour — it is `"renderer"` until something claims the framing, and
+   * `"shell"` from then on. The claim is recorded by {@link CameraStateHistory} (a command edits the
+   * history; a frame does not), and an `initialCameraFraming` from `?cam=` / the save claims it at
+   * construction, which is what makes `?cam=close` and `?cam=wide` differ on frame one instead of after
+   * the first orbit.
+   */
+  private framingMode(): ResolvedCameraAuthority {
+    if (this.authority !== "auto") return this.authority;
+    return this.history.hasFraming ? "shell" : "renderer";
+  }
+
   /** Puts the state the rig holds on the camera by whichever route its authority implies. */
   private reapplyCamera(): void {
     this.noteCameraState();
-    if (this.authority === "shell" && this.lastAuthoritativeTarget !== null) {
+    if (this.framingMode() === "shell" && this.lastAuthoritativeTarget !== null) {
       // Elapsed 0: a caller that imposes a shot wants the new framing placed now, not eased into.
       this.resolveCamera(0);
       return;

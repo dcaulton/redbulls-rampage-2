@@ -75,9 +75,12 @@ export {
 export {
   applyCameraEye,
   CAMERA_SNAPSHOT_HISTORY_LIMIT,
+  cameraFrameFor,
+  DEFAULT_CAMERA_PRESET_ID,
   type CameraAuthority,
   type CameraFollowMode,
   type CameraRigSnapshot,
+  type ResolvedCameraAuthority,
 } from "./camera-rig";
 
 export {

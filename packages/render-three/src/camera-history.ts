@@ -172,7 +172,11 @@ export function parseCameraModeFlag(raw: string): CameraModeFlag {
   // `narrow:99` names a preset that does not exist *and* a distance. That is a typo, not a request, and
   // half-applying it would frame the game at a distance nobody asked for.
   if (head.length > 0 && presetId === null && tail.length > 0) return { presetId: null, distance: null };
-  const rawDistance = head.length === 0 ? value : tail;
+  // A bare `?cam=6` carries no separator, so the number is in `head` and `tail` is empty — reading `tail`
+  // unconditionally made the third spelling of the grammar above parse to "no opinion", which is how
+  // `?cam=6` reached boot with no distance. With a separator the distance is always the tail; a bare preset
+  // name has none, and a bare word that is not a preset falls through to the `parseFloat` guard below.
+  const rawDistance = separator === -1 && presetId === null ? value : tail;
   if (rawDistance.length === 0) return { presetId, distance: null };
   const distance = Number.parseFloat(rawDistance);
   if (!Number.isFinite(distance)) return { presetId, distance: null };
@@ -263,6 +267,19 @@ export class CameraStateHistory {
    * records the event and returns the answer. A command that rule drops returns the *same object* the
    * history holds, so a caller can tell "nothing happened" by identity instead of comparing five numbers.
    */
+  /**
+   * Declares the framing claimed without a command — the `?cam=` / saved-preset framing boot hands over at
+   * construction.
+   *
+   * Without this, `?cam=close` would be claimed by frame one: the constructor's state is not an edit, so
+   * nothing would have set {@link CameraStateHistory.hasFraming}, and a frame carrying the default distance
+   * would quietly overwrite the preset the developer asked for. D-1006's "a bad `?cam=` boots framed" cuts
+   * both ways — a *good* one has to boot framed too.
+   */
+  markFramed(): void {
+    this.framed = true;
+  }
+
   applyCommand(
     command: CameraCommand,
     framedAs: DuplicatePresetCommand["framedAs"] = "chase default",
@@ -272,6 +289,22 @@ export class CameraStateHistory {
     if (next === this.state) return this.state;
     this.commit({ kind: "command", command }, next);
     return this.state;
+  }
+
+  /**
+   * Applies a preset by id, ignoring an id that is not one of the four.
+   *
+   * `CameraState.presetId` arrives from a frame or a save, both of which are places a string can be wrong.
+   * D-1006's rule governs it: keep the framing in force rather than fault, and let the caller's own warning
+   * (boot logs the unresolved `?cam=`) be the loud part. This is the same check
+   * {@link applyCameraCommand} makes on `setPreset`, reached from the door that holds a bare string.
+   */
+  applyPreset(
+    presetId: string,
+    framedAs: DuplicatePresetCommand["framedAs"] = "a camera command",
+  ): CameraState {
+    if (!isCameraPresetId(presetId)) return this.state;
+    return this.applyCommand({ kind: "setPreset", presetId }, framedAs);
   }
 
   /**
@@ -387,7 +420,11 @@ export class CameraStateHistory {
 
   private commit(edit: CameraEdit, state: CameraState): void {
     this.state = state;
-    this.framed = true;
+    // Only a player's input claims the framing. A frame's whole state and a frame's target are both the
+    // sim's door, and the sim never wins the angles — under `"auto"` the rig stays unclaimed until a
+    // command arrives, which is what keeps `render-three.test.ts`'s "lets the frame's camera win, per
+    // frame" passing unedited (RNDR-004 Deliverable 2's compatibility proof).
+    if (edit.kind === "command") this.framed = true;
     this.editCount += 1;
     const entry: CameraHistoryEntry = {
       source: edit.kind === "target" ? "frame" : "command",

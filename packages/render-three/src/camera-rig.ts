@@ -17,6 +17,7 @@
 
 import { PerspectiveCamera } from "three";
 import {
+  CAMERA_PRESET_IDS,
   isCameraPresetId,
   type CameraCommand,
   type CameraPresetId,
@@ -146,6 +147,15 @@ export const CAMERA_PRESETS: Readonly<Record<CameraPresetId, CameraPresetFrame>>
   wide: Object.freeze({ distance: 9, pitch: 0.35, fieldOfViewDeg: 66 }),
 });
 
+/**
+ * The framing everything falls back to: D-726 ships `over_shoulder`, and it is the row a save file, a dev
+ * flag or a `cameraFrameFor` call defaults to when the name handed in is not one of the four.
+ *
+ * The name lives here rather than in `@rbr2/shared` because nothing in the contract picks a default — the
+ * shared union is the four names, and "which one boots" is presentation, which this package owns.
+ */
+export const DEFAULT_CAMERA_PRESET_ID: CameraPresetId = "over_shoulder";
+
 /** Folds a pitch into the rig's range. Assumes a finite input — {@link applyCameraCommand} validates. */
 export function clampCameraPitch(pitch: number): number {
   return Math.min(CAMERA_PITCH_MAX, Math.max(CAMERA_PITCH_MIN, pitch));
@@ -154,6 +164,47 @@ export function clampCameraPitch(pitch: number): number {
 /** Folds a distance into the rig's range. Assumes a finite input — see above. */
 export function clampCameraDistance(distance: number): number {
   return Math.min(CAMERA_DISTANCE_MAX, Math.max(CAMERA_DISTANCE_MIN, distance));
+}
+
+/**
+ * Builds the {@link CameraState} a shell puts in {@link RenderFrame.camera} when the rig owns the framing.
+ *
+ * RNDR-004 Deliverable 7 exists because {@link ThreeRenderer.setCameraState} needs a complete `CameraState`
+ * and there was no way to build one without a shell holding camera numbers. `apps/web` previously kept its
+ * own {@code DEFAULT_CHASE_CAMERA} literal and re-derived a full framing every frame, so the shell and the
+ * rig were two sources of truth and the frame always won. This is the only place the preset numbers are
+ * assembled into a state for a shell, which is what lets that literal be deleted rather than moved.
+ *
+ * The framing comes from {@link CAMERA_PRESETS}; the target is the caller's player position. Under the
+ * resolved modes that matter here (`"shell"`, or `"auto"` after a claim) the rig reads only the target off
+ * this state and ignores the angles — so a shell that keeps sending it cannot undo a player's orbit, and a
+ * shell that never claims framing still gets the preset it asked for.
+ *
+ * An unknown `presetId` falls back to `over_shoulder`, D-1006's default-on-unparseable, and says so through
+ * `warn` when given one. A preset name is authored by a human (a save file, a dev flag), so unlike every
+ * other preset lookup in this package it cannot assume it was validated.
+ */
+export function cameraFrameFor(
+  target: Vector3,
+  presetId: CameraPresetId | string,
+  warn: (message: string) => void = () => {},
+): CameraState {
+  const known = isCameraPresetId(presetId);
+  if (!known) {
+    warn(
+      `cameraFrameFor: "${String(presetId)}" is not a camera preset ` +
+        `(${CAMERA_PRESET_IDS.join(", ")}); framing at ${DEFAULT_CAMERA_PRESET_ID}.`,
+    );
+  }
+  const frame = known ? CAMERA_PRESETS[presetId] : CAMERA_PRESETS[DEFAULT_CAMERA_PRESET_ID];
+  return {
+    target: { x: target.x, y: target.y, z: target.z },
+    yaw: DEFAULT_CAMERA_STATE.yaw,
+    pitch: clampCameraPitch(frame.pitch),
+    distance: clampCameraDistance(frame.distance),
+    fieldOfViewDeg: frame.fieldOfViewDeg,
+    presetId: known ? presetId : DEFAULT_CAMERA_PRESET_ID,
+  };
 }
 
 /**
@@ -258,16 +309,28 @@ export function cameraFollowModeFor(tier: QualityTier): CameraFollowMode {
  * the whole point of naming them is that "both of them, and whoever wrote last wins" stops being an
  * available answer:
  *
- *  - `"shell"` — the app owns framing and sends it as {@link CameraCommand}s; a `RenderFrame` carries the
- *    authoritative *target* and no opinion about distance, yaw, pitch or fov. This is what `apps/web`
- *    chooses now that `PLY-003`'s orbit and zoom exist, and it is the mode D-730 says the renderer owns.
- *  - `"renderer"` — the shipped pre-RNDR-004 mode. A frame's whole state wins, per frame, and a command
- *    lasts until the next frame arrives. Still the constructor default, because booting with no opinion
- *    must not change the game.
+ *  - `"auto"` — the constructor default, and the split `RNDR-004` Deliverable 2 asks for: until the first
+ *    framing input (a {@link CameraCommand}, a `setPreset`, or an {@link ThreeRendererOptions.initialCameraFraming}
+ *    resolved from `?cam=` / the save), a frame's whole state wins exactly as it did pre-RNDR-004; after
+ *    it, the mode becomes `"shell"` and frames carry the target alone. One default therefore satisfies both
+ *    halves of the packet's ownership test: `apps/character-designer`'s turntable, which drives the camera
+ *    purely through `CameraState` and never sends a command, is untouched, and `PLY-003`'s orbit survives
+ *    the frames that follow it.
+ *  - `"shell"` — `"auto"` after the framing has been claimed, spelled out: the app owns framing and sends
+ *    it as {@link CameraCommand}s; a `RenderFrame` carries the authoritative *target* and no opinion about
+ *    distance, yaw, pitch or fov. This is the mode D-730 says the renderer owns.
+ *  - `"renderer"` — the shipped pre-RNDR-004 mode, pinned open for a caller that wants it forever: a
+ *    frame's whole state wins, per frame, and a command lasts until the next frame arrives.
  *  - `"none"` — the rig applies nothing. It records the target it was given so the camera read-back stays
  *    honest, and leaves the camera exactly where it is; for a caller that drives the position itself.
+ *
+ * `"both, and whoever wrote last wins"` is deliberately absent — that is the state of the tree before this
+ * packet, and D-730's whole complaint.
  */
-export type CameraAuthority = "shell" | "renderer" | "none";
+export type CameraAuthority = "auto" | "shell" | "renderer" | "none";
+
+/** The authority a {@link CameraAuthority} resolves to once the ambiguity of `"auto"` is settled. */
+export type ResolvedCameraAuthority = Exclude<CameraAuthority, "auto">;
 
 /** How much of {@link CameraRigSnapshot.history} is carried. */
 export const CAMERA_SNAPSHOT_HISTORY_LIMIT = 8;
