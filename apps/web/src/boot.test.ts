@@ -38,7 +38,7 @@ import {
   type PhysicsWorld,
 } from "./boot";
 import type { CapabilityProbe } from "./capability";
-import { DEFAULT_BOOT_ZONE_ID } from "./renderer-setup";
+import { DEFAULT_BOOT_ZONE_ID, playerCameraFraming } from "./renderer-setup";
 
 /**
  * Composition-root contract (GRND-001 / GRND-001b / CORE-001b).
@@ -215,9 +215,10 @@ interface FakeRenderer extends IRenderer {
   readonly entities: Map<string, RenderEntity>;
   readonly frames: RenderFrame[];
   /**
-   * ARCH-004 camera commands the loop sent. Boot derives `RenderFrame.camera` from the player
-   * transform and sends nothing here — the value is expected to stay empty until RNDR-004 hands the
-   * rig to the command channel.
+   * ARCH-004 camera commands the loop sent. Boot sends none, and RNDR-004 is the reason it never will: the
+   * composition root hands the resolved framing to the adapter once, at construction, and afterwards only
+   * re-describes that framing through `RenderFrame.camera`. The command channel is the player's gesture
+   * channel (orbit/pitch/zoom off pointer lock), not a place a shell expresses a preference.
    */
   readonly cameraCommands: CameraCommand[];
   /**
@@ -1012,6 +1013,129 @@ describe("renderer quality decision at the boot seam", () => {
     // not leave a banner up for a scene that never mounted.
     expect(notice.hidden).toBe(true);
     expect(notice.textContent).toBe("");
+  });
+});
+
+describe("camera framing decision at the boot seam (RNDR-004)", () => {
+  // RNDR-004 moved the camera numbers into `packages/render-three`'s preset table, which leaves the
+  // composition root exactly two camera jobs: decide the framing the rig comes up in (`?cam=` >
+  // `settings.cameraPreset` > shipped default — D-726 with D-1006's fallthrough), and keep describing
+  // *that* framing on every pumped frame instead of re-sending one hard-coded literal, which is what the
+  // retired `DEFAULT_CHASE_CAMERA` used to do from `renderer-setup.ts`.
+  //
+  // `@rbr2/render-three` is not importable from an apps/web test (eslint.config.js: "Tests may import
+  // @rbr2/shared, @rbr2/testing, @rbr2/game-core and @rbr2/ui only"), so the shipped preset's name is read
+  // off `playerCameraFraming`'s own default argument and the preset-to-preset comparisons stay relational.
+  // The absolute numbers are pinned in `packages/render-three/src/camera-rig.test.ts`, beside the table.
+
+  const ORIGIN: Transform = {
+    position: { x: 0, y: 0, z: 0 },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+  };
+
+  /** The shipped framing's id, taken from the shell's own helper rather than the render package. */
+  const SHIPPED_PRESET = playerCameraFraming(ORIGIN).presetId;
+
+  /** The boot report's `camera-framing:` line — the only place the deciding source is visible. */
+  const framingLine = (handle: GameHandle): string =>
+    handle.report.messages.find((message) => message.startsWith("camera-framing:")) ?? "";
+
+  it("comes up in the shipped framing and names the source that decided", async () => {
+    const handle = await boot(bootOptions());
+
+    expect(framingLine(handle)).toBe(`camera-framing: ${String(SHIPPED_PRESET)} — the shipped default`);
+    handle.dispose();
+  });
+
+  it("lets the flag decide over a remembered preset, and says so", async () => {
+    const stored = JSON.stringify({
+      ...(JSON.parse(savedEnvelope()) as SaveEnvelope),
+      settings: { showDebugOverlay: true, cameraPreset: "wide" },
+    });
+
+    const handle = await boot(
+      bootOptions({
+        storage: fakeStorage({ [SAVE_STORAGE_KEY]: stored }),
+        requestedCameraFraming: { presetId: "close" },
+      }),
+    );
+
+    expect(framingLine(handle)).toBe("camera-framing: close — ?cam=");
+    handle.dispose();
+  });
+
+  it("falls back to the remembered preset when no flag was passed", async () => {
+    // `SaveSettings` in `packages/shared/src/save.ts` has no `cameraPreset` field yet, so the remembered
+    // preference can only be written from outside the type — see the header of `boot-camera.ts`, which
+    // documents the same inert row. This case pins the half that is live: boot reads the field and lets it
+    // decide, so the day Architecture adds it, the round-trip D-726 asked for needs no change here.
+    const stored = JSON.stringify({
+      ...(JSON.parse(savedEnvelope()) as SaveEnvelope),
+      settings: { showDebugOverlay: true, cameraPreset: "wide" },
+    });
+
+    const handle = await boot(bootOptions({ storage: fakeStorage({ [SAVE_STORAGE_KEY]: stored }) }));
+
+    expect(framingLine(handle)).toBe("camera-framing: wide — the saved setting");
+    handle.dispose();
+  });
+
+  it("pumps the framing it resolved, and keeps it on every frame", async () => {
+    const scene = await rig({ boot: { requestedCameraFraming: { presetId: "wide" } } });
+    scene.pump(4);
+
+    const frames = scene.renderers[0]?.frames ?? [];
+    expect(frames.length).toBeGreaterThanOrEqual(4);
+    const framings = new Set(
+      frames.map((frame) => `${String(frame.camera.presetId)}@${String(frame.camera.distance)}`),
+    );
+    // One entry, and it is the requested one: the pump re-describes the resolved framing rather than
+    // re-claiming a different one every 16 ms, which is how a boot-time preset would visibly jump.
+    expect(framings.size).toBe(1);
+    expect([...framings][0]?.startsWith("wide@")).toBe(true);
+
+    scene.stop();
+    scene.handle.dispose();
+  });
+
+  it("keeps two requested framings apart at the frame seam", async () => {
+    const close = await rig({ boot: { requestedCameraFraming: { presetId: "close" } } });
+    const wide = await rig({ boot: { requestedCameraFraming: { presetId: "wide" } } });
+    close.pump(2);
+    wide.pump(2);
+
+    const closeCamera = close.renderers[0]?.frames.at(-1)?.camera;
+    const wideCamera = wide.renderers[0]?.frames.at(-1)?.camera;
+    if (closeCamera === undefined || wideCamera === undefined) {
+      throw new Error("the loop never sent a frame to the substituted renderer");
+    }
+
+    expect(closeCamera.presetId).toBe("close");
+    expect(wideCamera.presetId).toBe("wide");
+    // Relational on purpose: the ordering is the promise (`?cam=close` is nearer than `?cam=wide`), and it
+    // holds without restating the render package's numbers, which this project may not import.
+    expect(closeCamera.distance).toBeLessThan(wideCamera.distance);
+    expect(closeCamera.pitch).not.toBe(wideCamera.pitch);
+    expect(closeCamera.fieldOfViewDeg).not.toBe(wideCamera.fieldOfViewDeg);
+
+    close.stop();
+    wide.stop();
+    close.handle.dispose();
+    wide.handle.dispose();
+  });
+
+  it("frames at the shipped preset when the requested framing is not one of the four", async () => {
+    // `dev-flags.ts` already noted an unrecognised `?cam=` and left `requestedCameraFraming` unset; boot's
+    // chain then answers with the default rather than throwing — D-1006's "unparseable loads defaults",
+    // which at this seam means the game comes up framed instead of black.
+    const scene = await rig({ boot: { requestedCameraFraming: { presetId: "not_a_preset" } } });
+    scene.pump(2);
+
+    const camera = scene.renderers[0]?.frames.at(-1)?.camera;
+    expect(camera?.presetId).toBe(SHIPPED_PRESET);
+
+    scene.stop();
+    scene.handle.dispose();
   });
 });
 

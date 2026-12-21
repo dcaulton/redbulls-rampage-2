@@ -1,4 +1,10 @@
 import type { QualityTier, RendererBackend } from "@rbr2/shared";
+import {
+  DEFAULT_CAMERA_PRESET_ID,
+  parseCameraModeFlag,
+  parseCameraModePitch,
+  type CameraInitialFraming,
+} from "@rbr2/render-three";
 
 /**
  * Dev-page boot flags (RNDR-001b) — `?renderer=`, `?quality=`, `?debug=`.
@@ -42,6 +48,15 @@ export interface DevFlags {
    * (07:131 step 4 gives the saved setting precedence — see `resolveShowDebugOverlay`).
    */
   readonly showDebugDefault: boolean;
+  /**
+   * The framing `?cam=` asked the rig to come up in (RNDR-004, D-726), in the render package's own
+   * `CameraInitialFraming` shape so it needs no translation on the way into `createRendererAdapter`.
+   *
+   * Set only when the flag names a preset (`?cam=close`) or an arm length (`?cam=6`, which frames the
+   * shipped preset at that distance). The grammar is `parseCameraModeFlag`'s — this module deliberately
+   * does not have its own, because a flag the render package also parses is a flag with one meaning.
+   */
+  readonly requestedCameraFraming?: CameraInitialFraming;
   /** Human-readable notes about unusable flag values; printed, never swallowed. */
   readonly notes: readonly string[];
   /** Every flag this parse understood, for the boot log's dev-flags line. */
@@ -72,7 +87,12 @@ export function parseDevFlags(search: string): DevFlags {
   const applied: string[] = [];
   const flags: Pick<
     FlagDraft,
-    "forceBackend" | "backendSource" | "requestedQualityTier" | "qualityAuto" | "showDebugDefault"
+    | "forceBackend"
+    | "backendSource"
+    | "requestedQualityTier"
+    | "requestedCameraFraming"
+    | "qualityAuto"
+    | "showDebugDefault"
   > = {
     qualityAuto: false,
     showDebugDefault: true,
@@ -136,10 +156,52 @@ export function parseDevFlags(search: string): DevFlags {
     notes.push(`?debug=${debugValue} is not recognised (use 0 or 1); leaving the panel on.`);
   }
 
+  // 4. Camera framing (RNDR-004, D-726). `?cam=` is the dev handle on the rig's initial framing, and it is
+  // the only camera input this parser understands on purpose — the flag names a *framing*, and the numbers
+  // behind a framing are the render package's. `parseCameraModeFlag` owns the grammar; this block only
+  // decides what a dev who typed something unrecognisable gets, which is a note and the default, never a
+  // boot failure and never a guess.
+  const cameraFlag = params.get("cam");
+  if (cameraFlag !== null && cameraFlag !== "") {
+    const mode = parseCameraModeFlag(cameraFlag);
+    if (mode.presetId !== null) {
+      flags.requestedCameraFraming = {
+        presetId: mode.presetId,
+        ...(mode.distance !== null ? { distance: mode.distance } : {}),
+      };
+      applied.push(`cam ${mode.presetId}${mode.distance !== null ? `:${String(mode.distance)}` : ""}`);
+    } else if (mode.distance !== null) {
+      // A bare `?cam=6` asks for an arm length and no opinion on framing. `over_shoulder` is the framing
+      // D-726 ships, so this is "the shipped camera, at 6 m" — and it has to name *some* preset, because
+      // `CameraInitialFraming` frames a preset rather than a bare distance.
+      flags.requestedCameraFraming = {
+        presetId: DEFAULT_CAMERA_PRESET_ID,
+        distance: mode.distance,
+      };
+      applied.push(`cam ${DEFAULT_CAMERA_PRESET_ID}@${String(mode.distance)}`);
+    } else if (parseCameraModePitch(cameraFlag) !== null) {
+      // Recognised through the render package's parser rather than a `"pitch:"` literal here: the grammar is
+      // Boundary 3's, and this packet's Definition of done asks that no pitch spelling survive in `apps/` at
+      // all. What a retired spelling *gets* — a note, never a guess — stays this file's call.
+      notes.push(
+        `?cam=${cameraFlag} is the retired pre-RNDR-004 pitch spelling; pitch now travels with the ` +
+          "preset, so name a framing (?cam=close) or an arm length (?cam=6) instead.",
+      );
+    } else {
+      notes.push(
+        `?cam=${cameraFlag} is not a camera framing (a preset name, or preset:distance, or a distance); ` +
+          "ignoring the flag and using the remembered or default framing.",
+      );
+    }
+  }
+
   return {
     ...(flags.forceBackend !== undefined ? { forceBackend: flags.forceBackend } : {}),
     ...(flags.requestedQualityTier !== undefined ? { requestedQualityTier: flags.requestedQualityTier } : {}),
     ...(flags.backendSource !== undefined ? { backendSource: flags.backendSource } : {}),
+    ...(flags.requestedCameraFraming !== undefined
+      ? { requestedCameraFraming: flags.requestedCameraFraming }
+      : {}),
     qualityAuto: flags.qualityAuto,
     showDebugDefault: flags.showDebugDefault,
     notes,
