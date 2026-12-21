@@ -10,29 +10,34 @@
  *    capsule is `0.7 m` across, so a `0.5 m` seam in a slab is invisible at that resolution and fatal
  *    at this one. Both zones must answer with zero unsupported samples — no exception list, which is
  *    the point of running it here rather than eyeballing a plan view.
- *  - boundary probes drive the character the shipped game drives (movement intent every tick, one
- *    fixed step per tick) at every wall, door and the mouth between the two zones, and assert two
- *    things per probe: the capsule never leaves the union of the two zone rects, never drops below its
- *    standing height, and finishes against the face the record declares. Only checking "did not
- *    escape" would pass on a capsule that never moved; the stop coordinate is what proves the wall is
- *    where its record says it is, and the body-shaped cast at that face proves the record that stopped
- *    it is the one named.
+ *  - boundary probes drive the character the shipped game drives — WASD through `KeyboardMouseInput`,
+ *    one camera-relative movement intent per fixed step, one Rapier step per tick — at every wall, door
+ *    and the mouth between the two zones, and assert two things per probe: the capsule never leaves the
+ *    union of the two zone rects, never drops below its standing height, and finishes against the face
+ *    the record declares. Only checking "did not escape" would pass on a capsule that never moved; the
+ *    stop coordinate is what proves the wall is where its record says it is, and the body-shaped cast at
+ *    that face proves the record that stopped it is the one named.
  *  - the shipped spawn points: containment is decorative if the player falls through their own spawn.
  *
- * Everything is read through the `IPhysics` contract — `getTransform`, `applyMovementIntent`,
- * `setKinematicTarget`, `queryShape` — rather than Rapier's raw handles, the way
- * `test/prop-collider-physics.test.ts` does: `@rbr2/physics-rapier` is no-touch here, and a test that
- * reached past the interface would be asserting an API the game code is not allowed to use. The
- * capsule is the dynamic body `createCharacter` builds, so the intent these probes apply is the same
- * one the input system will drive, and the geometry is the `fixed` bodies `installPropColliders` built
- * from the shipped records — nothing is added, dropped, or replaced with a test fixture.
+ * Everything is read through the `IPhysics` contract — `getTransform`, `setKinematicTarget`,
+ * `queryShape` — rather than Rapier's raw handles, the way `test/prop-collider-physics.test.ts` does:
+ * `@rbr2/physics-rapier` is no-touch here, and a test that reached past the interface would be asserting
+ * an API the game code is not allowed to use. `applyMovementIntent` left this file with `PLY-004`: boot
+ * registers `createPlayerMovementSystem()` ahead of the physics step, and that system writes the player's
+ * intent every tick — zero-wish included, because the Rapier adapter overwrites horizontal velocity
+ * rather than accumulating — so a probe that wrote the port from outside the loop had its intent erased
+ * before the step. The probes press keys on the `EventTarget` boot's input adapter listens to instead,
+ * which makes "the intent these probes apply is the same one the input system drives" literal. The
+ * capsule is the dynamic body `createCharacter` builds, and the geometry is the `fixed` bodies
+ * `installPropColliders` built from the shipped records — nothing is added, dropped, or replaced with a
+ * test fixture.
  *
  * One Rapier world per test; `afterEach` frees it. The lattice case is the slow one: roughly nineteen
  * thousand capsule casts against a world of fifty-three bodies, all after a single boot.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
-import { identityQuaternion, type ColliderShape, type IPhysics, type MovementIntent } from "@rbr2/shared";
+import { identityQuaternion, type ColliderShape, type IPhysics } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import {
   boot,
@@ -206,14 +211,17 @@ const STOP_TOLERANCE_M = 0.15;
  */
 const STOP_QUERY_INFLATE_M = 0.08;
 
-/** Fixed ticks per boundary probe — enough to cross either zone at `WALK_SPEED_MPS` twice over. */
-const PROBE_TICKS = 400;
+/**
+ * Fixed ticks per boundary probe — enough to cross either zone at the shipped walk speed twice over.
+ *
+ * These are the same distances `WRLD-003` measured, not new ones. While the probes wrote the intent port
+ * they named their own `desiredSpeedMps` (4.8 m/s); pressing keys hands the speed to `PLY-004`'s tuning
+ * (`PLAYER_MOVE_TUNING.walkSpeedMps`, 3.2 m/s), so every budget grew by the 1.5× the speed fell.
+ */
+const PROBE_TICKS = 600;
 
 /** Fixed ticks to let a dropped capsule come to rest. */
 const SETTLE_TICKS = 120;
-
-/** How hard the probes push, in m/s. Fast so a short probe covers a long wall run. */
-const WALK_SPEED_MPS = 4.8;
 
 /**
  * How far past a mouth a walk aims, in metres. Deep enough that a capsule that only leans into the
@@ -239,6 +247,10 @@ interface Scene {
   /** Prop records by content id — the authored truth each assertion is checked against. */
   readonly props: ReadonlyMap<string, SceneProp>;
   readonly overlay: { textContent: string };
+  /** The `EventTarget` `boot()`'s input adapter listens on — where {@link walkTowards} presses. */
+  readonly keys: EventTarget;
+  /** The key codes currently down, kept in step by {@link walkTowards} and {@link standStill}. */
+  readonly held: Set<string>;
   /** Drive `frames` ticks of the fixed loop, running `beforeTick` immediately ahead of each. */
   run(frames: number, beforeTick?: () => void): void;
 }
@@ -259,6 +271,7 @@ afterEach(() => {
 async function bootWorld(): Promise<Scene> {
   const overlay = { textContent: "" };
   const renderer = new MockRenderer("webgl2", "medium");
+  const keys = new EventTarget();
 
   const handle = await boot({
     canvas: {} as unknown as HTMLCanvasElement,
@@ -266,6 +279,7 @@ async function bootWorld(): Promise<Scene> {
     debugRoot: overlay as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
+    inputTarget: keys,
     contentZones: SHIPPED_ZONES,
     contentProps: [...SHIPPED_PROPS],
     contentCharacters: SHIPPED_CHARACTERS,
@@ -297,6 +311,15 @@ async function bootWorld(): Promise<Scene> {
   };
   run(3);
 
+  // The mapping in `walkTowards` is world-relative — `KeyW` walking `-Z` — which is true only while the
+  // camera sits at yaw 0. `MockRenderer` stages no camera, so `boot`'s movement system takes its yaw
+  // fallback and the two coincide. A mock that grew a real camera would turn every probe into a strafe
+  // into the wrong wall, so this asks the renderer rather than assuming it.
+  expect(renderer.getCameraState?.()?.yaw ?? 0, "these probes press WASD in the world basis").toBeCloseTo(
+    0,
+    6,
+  );
+
   const props = new Map<string, SceneProp>();
   for (const record of SHIPPED_PROPS) {
     props.set(String(record.id), {
@@ -306,7 +329,7 @@ async function bootWorld(): Promise<Scene> {
     });
   }
 
-  return { handle, world: handle.physics.world, props, overlay, run };
+  return { handle, world: handle.physics.world, props, overlay, run, keys, held: new Set<string>() };
 }
 
 /** The player's footprint as a shape cast — `0.7 m` across, `0.02 m` tall. */
@@ -404,6 +427,7 @@ function readPosition(scene: Scene): { x: number; y: number; z: number } {
  * on the way in has measured nothing.
  */
 function place(scene: Scene, x: number, z: number): void {
+  standStill(scene);
   scene.world.setKinematicTarget(PLAYER_ENTITY_ID, {
     position: { x, y: REST_CENTER_Y + 0.25, z },
     rotation: identityQuaternion(),
@@ -416,25 +440,64 @@ function place(scene: Scene, x: number, z: number): void {
 }
 
 /**
- * The intent for one tick: head for `goal` at {@link WALK_SPEED_MPS}, recomputed from where the capsule
- * actually stands. That is what keeps a boundary probe honest — the push stays aimed at the boundary
- * through the whole contact manifold instead of coasting in on the first tick's direction. The wish
- * vector eases off inside the last `0.25 m` so a capsule that does reach its goal settles rather than
- * grinding; every boundary probe's goal is past a wall, so it never gets the chance.
+ * A key event carrying the fields `KeyboardMouseInput` duck-types off the event. Stamped onto a plain
+ * `Event` because node has no `KeyboardEvent` — the shape `test/input-mock-parity.test.ts` builds.
  */
-function intentAt(scene: Scene, goal: { x: number; z: number }): MovementIntent {
+function keyEvent(target: EventTarget, type: "keydown" | "keyup", code: string): void {
+  target.dispatchEvent(
+    Object.assign(new Event(type, { cancelable: true }), {
+      code,
+      repeat: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+    }),
+  );
+}
+
+/**
+ * How close to the goal along one axis the capsule has to arrive before that axis lets go.
+ *
+ * `WRLD-003`'s intent eased its wish vector off inside the last `0.25 m`; a key is not analogue, so the
+ * ease lives here now. No boundary probe ever reaches its goal — each one aims past a wall — so this only
+ * decides when a mouth walk stops instead of grinding into the far side of the zone it arrived in.
+ */
+const GOAL_EPSILON_M = 0.05;
+
+/**
+ * Press what it takes to keep heading for `goal`, releasing whatever no longer applies.
+ *
+ * This is `WRLD-003`'s aiming rule, unchanged: the direction is recomputed from where the capsule actually
+ * stands every tick, so the push stays trained on the boundary through the whole contact manifold instead
+ * of coasting in on the first tick's direction. What `PLY-004` changed is who turns that aim into a
+ * `MovementIntent` — `boot`'s movement system does, from `KeyboardMouseInput`'s binding table. The mapping
+ * is therefore world-relative, which holds only because the yaw pin in {@link bootWorld} keeps the camera
+ * at zero.
+ */
+function walkTowards(scene: Scene, goal: { x: number; z: number }): void {
   const at = readPosition(scene);
-  const dx = goal.x - at.x;
-  const dz = goal.z - at.z;
-  const length = Math.hypot(dx, dz);
-  const scale = length < 1e-6 ? 0 : Math.min(1, length / 0.25);
-  return {
-    wishDirection: { x: (dx / (length || 1)) * scale, y: 0, z: (dz / (length || 1)) * scale },
-    desiredSpeedMps: WALK_SPEED_MPS,
-    jump: false,
-    vault: false,
-    airControl: 1,
-  };
+  const wanted: string[] = [];
+  if (goal.x - at.x > GOAL_EPSILON_M) wanted.push("KeyD");
+  else if (at.x - goal.x > GOAL_EPSILON_M) wanted.push("KeyA");
+  if (goal.z - at.z > GOAL_EPSILON_M) wanted.push("KeyS");
+  else if (at.z - goal.z > GOAL_EPSILON_M) wanted.push("KeyW");
+  for (const code of [...scene.held]) {
+    if (wanted.includes(code)) continue;
+    keyEvent(scene.keys, "keyup", code);
+    scene.held.delete(code);
+  }
+  for (const code of wanted) {
+    if (scene.held.has(code)) continue;
+    keyEvent(scene.keys, "keydown", code);
+    scene.held.add(code);
+  }
+}
+
+/** Let go of everything, so the ticks that follow measure a capsule at rest rather than one still walking. */
+function standStill(scene: Scene): void {
+  for (const code of [...scene.held]) keyEvent(scene.keys, "keyup", code);
+  scene.held.clear();
 }
 
 /** How far outside a zone rect a centre may sit before it counts as having left the world. */
@@ -532,7 +595,8 @@ const BOUNDARY_PROBES: readonly BoundaryProbe[] = [
     stopperId: "prop.wall.hallway_north_1_perimeter_south_end",
     axis: "z",
     direction: 1,
-    ticks: 700,
+    // 1.5× the 700 `WRLD-003` needed: see {@link PROBE_TICKS}.
+    ticks: 1_050,
   },
   {
     label: "west lockers at the classroom 105 end",
@@ -678,7 +742,7 @@ describe("WRLD-003 · contained traversal in the real Rapier world", () => {
         const now = readPosition(scene);
         if (!insideContainedZones(now)) escaped.push(`(${fmt(now.x)}, ${fmt(now.z)})`);
         if (now.y < floorY) sunken.push(`y ${fmt(now.y)}`);
-        scene.world.applyMovementIntent(PLAYER_ENTITY_ID, intentAt(scene, probe.to));
+        walkTowards(scene, probe.to);
       });
       const at = readPosition(scene);
 
@@ -762,7 +826,7 @@ describe("WRLD-003 · contained traversal in the real Rapier world", () => {
       scene.run(PROBE_TICKS, () => {
         const now = readPosition(scene);
         if (!insideContainedZones(now)) escaped.push(`(${fmt(now.x)}, ${fmt(now.z)})`);
-        scene.world.applyMovementIntent(PLAYER_ENTITY_ID, intentAt(scene, goal));
+        walkTowards(scene, goal);
       });
       const at = readPosition(scene);
       expect(
