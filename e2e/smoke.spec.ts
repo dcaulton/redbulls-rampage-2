@@ -12,11 +12,13 @@ import { expect, test as base, type Page } from "@playwright/test";
  * ships, and the HUD nodes `packages/ui` builds — instead of anything this test injects. There is
  * no second copy of the game in here.
  *
- * What this does *not* cover, and why, is in `docs/packets/SMOKE-001.md`. In short: Roger cannot be
- * walked and no prank can be pulled from the page, because `packages/input` is a two-const stub and
- * boot's loop registers only physics and heat (`apps/web/src/boot.ts:547`). Where the packet's
- * original wording says "move" and "trigger a prank", the closest true thing is asserted instead
- * and the gap is annotated on the run, so it shows up in the report rather than being absent from it.
+ * What this does *not* cover, and why, is in `docs/packets/SMOKE-001.md`. In short: this file never
+ * presses a key or moves a mouse, so nothing here walks Roger or pulls a prank from the page. That is a
+ * narrower gap than the one `SMOKE-001` recorded — `packages/input` is `INP-001`'s adapter now, and
+ * `PLY-004` put the player's movement on the fixed loop ahead of the physics step, so the page really can
+ * be driven; it is this file that declines to drive it. Where the packet's original wording says "move"
+ * and "trigger a prank", the closest true thing is asserted instead and the gap is annotated on the run,
+ * so it shows up in the report rather than being absent from it.
  */
 
 /** `BootReport` (`apps/web/src/boot.ts`) structurally — e2e is not admitted past the composition root's boundary, so nothing is imported from apps/web. */
