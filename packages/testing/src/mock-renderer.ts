@@ -50,6 +50,18 @@ export class MockRenderer implements IRenderer {
    */
   sceneRayHit: RayHit | null = null;
 
+  /**
+   * What `getCameraState` answers, when a test wants a camera without pushing a frame.
+   *
+   * `null` — the default — means "answer with whatever the last `setCameraState` was given, or nothing at
+   * all", which is what keeps this double honest for a caller that reads the camera: it sees the same number
+   * the app last handed the renderer, exactly as `RenderThree` reports the number its own rig was handed.
+   * Staging a state is how `PLY-004`'s tests aim the camera to a known yaw without needing a rig, and a
+   * non-zero staged yaw is the only way to prove the movement basis is camera-relative rather than
+   * accidentally world-relative because yaw happened to be 0.
+   */
+  stagedCameraState: CameraState | null = null;
+
   /** Set to make init() reject, exercising the fallback/error path. */
   failInit: Error | null = null;
 
@@ -115,6 +127,19 @@ export class MockRenderer implements IRenderer {
 
   setCameraState(state: CameraState): void {
     this.calls.camera.push(state);
+  }
+
+  /**
+   * The D-731 camera read-back (`PLY-004`), answered from what this double was already given.
+   *
+   * No rig is built here, for the same reason `sendCameraCommand` interprets nothing: the moment this fake
+   * starts clamping or accumulating, it stops being a record of what the app asked for. So the answer is
+   * {@link MockRenderer.stagedCameraState} when a test staged one, else the last state pushed through
+   * {@link MockRenderer.setCameraState}, else `null` — "this double has no camera", which is the reportable
+   * absence the optional method exists to allow.
+   */
+  getCameraState(): CameraState | null {
+    return this.stagedCameraState ?? this.calls.camera.at(-1) ?? null;
   }
 
   /**

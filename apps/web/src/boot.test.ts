@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type {
   ActiveZone,
   CameraCommand,
+  CameraState,
   CharacterDesc,
   ColliderShape,
   CollisionEvent,
@@ -102,6 +103,12 @@ interface StubPhysics extends PhysicsWorld {
   readonly inits: PhysicsOptions[];
   readonly stepCalls: number[];
   readonly characters: CharacterDesc[];
+  /**
+   * PLY-004: every `MovementIntent` boot's movement system handed the world, and the order the two sim
+   * calls arrived in — `intents` alone cannot show that the intent precedes the step that consumes it.
+   */
+  readonly intents: MovementIntent[];
+  readonly calls: Array<"intent" | "step">;
   disposeCount: number;
 }
 
@@ -119,12 +126,15 @@ function stubPhysics(
     inits: [],
     stepCalls: [],
     characters: [],
+    intents: [],
+    calls: [],
     disposeCount: 0,
     async init(options: PhysicsOptions): Promise<void> {
       if (behaviour.initThrows) throw behaviour.initThrows;
       stub.inits.push(options);
     },
     step(dt: number): void {
+      stub.calls.push("step");
       stub.stepCalls.push(dt);
     },
     createCharacter(_id: string, desc: CharacterDesc): void {
@@ -132,7 +142,10 @@ function stubPhysics(
     },
     createBody(_id: string, _desc: RigidBodyDesc): void {},
     removeBody(_id: string): void {},
-    applyMovementIntent(_id: string, _intent: MovementIntent): void {},
+    applyMovementIntent(_id: string, intent: MovementIntent): void {
+      stub.calls.push("intent");
+      stub.intents.push(intent);
+    },
     applyImpulse(_id: string, _impulse: Vector3): void {},
     setKinematicTarget(_id: string, _target: Transform): void {},
     getTransform: (): Transform => ({
@@ -175,6 +188,19 @@ function stubPhysics(
  * `createThreeRenderer` does. Boot's identity check therefore passes for the right reason (both
  * sides were told the same thing) and only fails when a test overrides the echo with `reportAs`.
  */
+/**
+ * What the fake answers through `getCameraState` (PLY-004): the chase-camera default, yaw 0. A test that
+ * wants a turned camera — which the movement basis must be pinned at, since yaw 0 is also world-forward —
+ * overwrites `cameraState` on the mounted renderer.
+ */
+const FAKE_CAMERA_STATE: CameraState = {
+  target: { x: 0, y: 0, z: 0 },
+  distance: 6,
+  yaw: 0,
+  pitch: -0.25,
+  fieldOfViewDeg: 60,
+};
+
 interface FakeRenderer extends IRenderer {
   readonly counts: {
     init: number;
@@ -194,6 +220,12 @@ interface FakeRenderer extends IRenderer {
    * rig to the command channel.
    */
   readonly cameraCommands: CameraCommand[];
+  /**
+   * What `getCameraState` answers (PLY-004). Writable so a test can stage a turned camera — the movement
+   * basis has to be pinned at a non-zero yaw, because at zero a world-relative bug is invisible — or `null`,
+   * which is the contract's "no camera state yet" answer and must make boot say so.
+   */
+  cameraState: CameraState | null;
   /** Fire the handler boot registered through `onDeviceLost`, as a lost GPU would. */
   loseDevice(): void;
 }
@@ -230,6 +262,7 @@ function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
         entities: new Map<string, RenderEntity>(),
         frames: [],
         cameraCommands: [],
+        cameraState: { ...FAKE_CAMERA_STATE },
         async init(_canvas, initOptions): Promise<void> {
           if (options.failInitFrom !== undefined && index >= options.failInitFrom) {
             throw new Error(`fake ${renderer.backend} backend could not initialise`);
@@ -263,6 +296,9 @@ function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
         },
         spawnVfx(): void {},
         setCameraState(): void {},
+        getCameraState(): CameraState | null {
+          return renderer.cameraState;
+        },
         // `raycastScene` is deliberately left off this double: an `IRenderer` that cannot answer a
         // scene query has to stay a legal renderer (D-728), and boot must never assume otherwise.
         sendCameraCommand(command): void {
@@ -556,7 +592,7 @@ describe("boot stage order and report", () => {
 describe("fixed loop wiring", () => {
   it("registers the sim systems only when the handle starts", async () => {
     // `boot()` deliberately has no loop: starting frames is `start()`'s job, and the loop
-    // carries exactly the two sim systems the composition root owns.
+    // carries exactly the three sim systems the composition root owns.
     const handle = await boot(bootOptions({ storage: fakeStorage() }));
     expect(handle.loop).toBeNull();
 
@@ -567,9 +603,10 @@ describe("fixed loop wiring", () => {
       cancelFrame: () => {},
     });
 
-    // INP-001: `input` is the third system, and it is registered first — see `inputSystem` in boot.ts. The
-    // cutscene gate wraps the other two; it must never wrap this one.
-    expect(handle.loop?.systemCount()).toBe(3); // input, physics, heat
+    // INP-001: `input` is registered first — see `inputSystem` in boot.ts. PLY-004 adds the movement system,
+    // which is gated and registered ahead of physics. The cutscene gate wraps the three sim systems; it must
+    // never wrap `input`.
+    expect(handle.loop?.systemCount()).toBe(4); // input, movement, physics, heat
     expect(handle.loop?.running).toBe(true);
     expect(handle.loop?.fixedStepMs).toBe(16);
 
@@ -587,6 +624,43 @@ describe("fixed loop wiring", () => {
 
     bootRig.pump(1, 8); // the 8ms left over from frame three completes the third tick
     expect(bootRig.physics.stepCalls).toEqual([0.016, 0.016, 0.016]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("applies the player's movement intent before the step that consumes it", async () => {
+    // PLY-004: `applyMovementIntent` records the velocity the *next* `step` reads, so the movement system has
+    // to be registered ahead of physics — behind it, every request lands a tick late and a jump launches a
+    // tick after the press. No key is held here on purpose: the system emits a zero-wish intent every tick
+    // (Rapier's intent overwrites horizontal velocity rather than accumulating), which is what makes the
+    // pairing observable without an input rig.
+    const bootRig = await rig();
+
+    bootRig.pump(2);
+    expect(bootRig.physics.calls).toEqual(["intent", "step", "intent", "step"]);
+    expect(bootRig.physics.intents).toHaveLength(2);
+    expect(bootRig.physics.intents[0]).toMatchObject({ wishDirection: { x: 0, y: 0, z: 0 }, jump: false });
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("says once that the movement basis fell back when the renderer has no camera state", async () => {
+    // PLY-004: the wish basis comes from `IRenderer.getCameraState`. A renderer that cannot answer must not
+    // turn camera-relative movement into silent world-relative movement — at yaw 0 the two are
+    // indistinguishable, so the boot-report line is the only tell there is. It is said once, not sixty times
+    // a second, because the read happens inside a per-tick system.
+    const bootRig = await rig();
+    const mounted = bootRig.renderers[0];
+    if (mounted === undefined) throw new Error("the rig mounted no renderer");
+    mounted.cameraState = null;
+
+    bootRig.pump(5);
+
+    const lines = bootRig.handle.report.messages.filter((line) => line.startsWith("movement:"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("camera-relative walking is NOT working");
+
     bootRig.stop();
     bootRig.handle.dispose();
   });

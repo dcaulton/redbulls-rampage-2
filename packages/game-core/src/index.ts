@@ -151,3 +151,22 @@ export {
   type PrankStartRequest,
   type PrankStartResult,
 } from "./pranks/executor";
+
+// PLY-004: the player movement system and the tuning it reads. The ports are exported for the same reason
+// `PrankHeatPort` is — the composition root implements the need, and a caller should be able to see the
+// shape it has to satisfy. `movementBasisFor` / `wishDirectionFor` / `wrapRadians` come along because the
+// yaw→world maths is the part most likely to be got wrong, and pinning it directly beats inferring it from
+// a tick.
+export {
+  createPlayerMovementSystem,
+  movementBasisFor,
+  wishDirectionFor,
+  wrapRadians,
+  type MovementBasis,
+  type PlayerMovementIntentPort,
+  type PlayerMovementSystem,
+  type PlayerMovementSystemOptions,
+} from "./player/movement";
+
+export { PLAYER_MOVE_TUNING, type PlayerMoveTuning } from "./player/tuning";
+

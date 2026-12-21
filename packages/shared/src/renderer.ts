@@ -340,6 +340,34 @@ export interface IRenderer {
     maxDistance: number,
     filter?: QueryFilter,
   ): RayHit | null;
+  /**
+   * The camera this renderer is framing right now, or `null` when it has no camera to report (D-731).
+   *
+   * **Optional, and the absence is the answer** — the same rule as {@link IRenderer.raycastScene} above.
+   * `MockRenderer`, `boot.test.ts`'s hand-rolled double and every other fake must keep compiling without
+   * growing a rig, so a caller may not assume this method exists; it checks, and it degrades loudly.
+   *
+   * This is the read half of the camera contract, and until now the contract had none. D-731 requires the
+   * movement basis to be *camera* yaw, and D-730 gives the renderer ownership of the camera — so the
+   * composition root must hand game-core a number it read back, not one it kept a copy of. With no read
+   * path the only remaining sources were a second copy of the pose inside `game-core`, or screen-relative
+   * mapping that is not D-731 at all; `docs/packets/PLY-004.md` Notes 1 refused both and asked for this
+   * promotion instead, and the architecture owner approved it on 2026-12-20 (the same request
+   * `docs/packets/RNDR-004.md` Notes 2 filed, which asked that it be answered before `PLY-004` merged).
+   *
+   * It answers with `CameraState` rather than the `CameraRigSnapshot` `PLY-004` Notes 1(a) named — approved
+   * with that shape on purpose. `currentCameraState()` already returns `CameraState`, which carries the
+   * `yaw`/`pitch`/`distance` that note asks for plus `fieldOfViewDeg` and `target`; a second camera type
+   * would be a second spelling of one number, which is the exact failure `RNDR-004` is chartered to remove.
+   *
+   * Additive and optional, so D-738's promise for this wave holds — nothing renamed, `sendCameraCommand`
+   * stays the only *write* path, and the state answered here is the one the rig already holds rather than a
+   * second copy of it.
+   *
+   * A movement consumer reads `yaw` and nothing else: D-731 keeps pitch and roll out of the movement basis,
+   * so reading `pitch` here is off-contract even though the field is sitting right there.
+   */
+  getCameraState?(): CameraState | null;
   dispose(): void;
 
   onDeviceLost?: (handler: () => void) => void;

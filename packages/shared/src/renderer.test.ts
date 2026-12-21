@@ -289,12 +289,18 @@ type OptionalKeys<T> = { [K in keyof T]-?: undefined extends T[K] ? K : never }[
 
 /**
  * `IRenderer`'s optional members, exactly: `raycastScene` (D-728 — absence *is* the report "this
- * renderer has no occlusion") and the pre-existing `onDeviceLost`. `sendCameraCommand` is deliberately
- * absent from that set: a renderer that cannot take a command cannot be orbited, and `PLY-003`'s
+ * renderer has no occlusion"), `getCameraState` (`PLY-004` — absence *is* the report "this renderer owns
+ * no camera rig to read back", which `boot`'s player-movement system turns into a degradation line rather
+ * than a crash), and the pre-existing `onDeviceLost`. `sendCameraCommand` is deliberately absent from
+ * that set: a renderer that cannot take a command cannot be orbited, and `PLY-003`'s
  * "nothing else sends camera commands" is only assertable against a surface every renderer has.
  */
-type ExpectedOptional = "onDeviceLost" | "raycastScene";
-const optionalRendererMembers: OptionalKeys<IRenderer>[] = ["onDeviceLost", "raycastScene"];
+type ExpectedOptional = "onDeviceLost" | "raycastScene" | "getCameraState";
+const optionalRendererMembers: OptionalKeys<IRenderer>[] = [
+  "onDeviceLost",
+  "raycastScene",
+  "getCameraState",
+];
 const optionalMembersPin: [ExpectedOptional] extends [OptionalKeys<IRenderer>]
   ? [OptionalKeys<IRenderer>] extends [ExpectedOptional]
     ? true
@@ -386,11 +392,16 @@ describe("CameraCommand", () => {
     expect([rollCommand, incompleteYaw]).toHaveLength(2);
   });
 
-  it("gives every renderer the command channel while the ray stays optional", () => {
+  it("gives every renderer the command channel while the ray and the camera read stay optional", () => {
     // The two halves of D-728/D-730's asymmetry in one assertion: the command surface is required, the
-    // scene ray is not.
+    // scene ray is not. `PLY-004` adds the third member of the optional set for the same reason the ray
+    // is optional — a fake or headless adapter with no camera rig must not be forced to invent one.
     expect(typeof sendCameraCommand).toBe("function");
-    expect(optionalRendererMembers.slice().sort()).toEqual(["onDeviceLost", "raycastScene"]);
+    expect(optionalRendererMembers.slice().sort()).toEqual([
+      "getCameraState",
+      "onDeviceLost",
+      "raycastScene",
+    ]);
     expect(optionalMembersPin).toBe(true);
   });
 
