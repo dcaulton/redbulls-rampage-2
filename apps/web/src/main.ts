@@ -141,6 +141,12 @@ async function main(): Promise<void> {
         ? { requestedQualityTier: flags.requestedQualityTier }
         : {}),
       ...(flags.qualityAuto ? { qualityAuto: true } : {}),
+      // RNDR-004: `?cam=` reaches the rig as its initial framing, through boot's priority chain
+      // (flag > saved > `over_shoulder`) rather than straight into the adapter — a flag that bypassed the
+      // chain would also have to be un-rememberable, and `?quality=` already showed why that is wrong.
+      ...(flags.requestedCameraFraming !== undefined
+        ? { requestedCameraFraming: flags.requestedCameraFraming }
+        : {}),
     });
 
     const unbindResize = mountResizeHandler(dom.canvas, handle);

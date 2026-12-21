@@ -84,6 +84,20 @@ head height for the orbit target (D-410). `CameraState` in `packages/shared/src/
 is five fields (`target`, `distance`, `yaw`, `pitch`, `fieldOfViewDeg`) with no preset, collision or
 follow-stiffness field, and ARCHITECTURE §6 recorded why.
 
+> **Corrected by `RNDR-004` on 2026-12-21 — superseded, kept because packets were drafted against it.** The camera half
+> of that "there is none of it" no longer holds, and a packet that reads the paragraph as current goes looking for code
+> that has since arrived. `CameraState` has carried the four optional D-727 fields since `ARCH-004`, and
+> `packages/render-three` now owns the rest: `camera-rig.ts` is the preset table (`CAMERA_PRESETS`,
+> `DEFAULT_CAMERA_PRESET_ID`, `cameraFrameFor`) plus the yaw wrap and the pitch/distance clamps, `camera-follow.ts` is
+> the head-height follow spring (D-420), `occlusion.ts` is the arm clamp plus D-410's head height
+> (`PLAYER_CAMERA_TARGET_OFFSET_Y`), and `camera-history.ts` is the newest-wins framing history the boot seam feeds. In
+> `apps/web`, `DEFAULT_CHASE_CAMERA` is gone: `boot.ts` composes per-frame framings with `cameraFrameFor` through
+> `renderer-setup.ts`, `dev-flags.ts` parses `?cam=` and `boot-camera.ts` resolves `?cam=` > saved preset > shipped
+> default, so the framing boot picks reaches the renderer's camera instead of being overwritten by the next frame.
+> What is still missing is the input side — nothing in `apps/web` sends a `CameraCommand` (`PLY-003`, order 9) — and
+> there is still no scene for `raycastScene` to probe (`WRLD-004`, order 10). Gates and findings:
+> `docs/packets/RNDR-004.md`.
+
 **2.2b — And nothing drives the player either.**
 `packages/input/src/index.ts` is 22 lines: `DEFAULT_BINDINGS` and a package name. It implements no
 `IInput`, registers no listeners, and its own header records that no packet has ever owned it

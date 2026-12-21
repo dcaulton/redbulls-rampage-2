@@ -1,5 +1,7 @@
 import {
+  cameraFrameFor,
   createThreeRenderer,
+  DEFAULT_CAMERA_PRESET_ID,
   HALLWAY_MAIN_ZONE,
   type BackendLoaderMap,
   type ThreeRendererOptions,
@@ -86,20 +88,29 @@ export function bootActiveZones(
 }
 
 /**
- * Chase-camera defaults, kept from ARCH-001's placeholder so RNDR-001b changes *what*
- * renders and not *where the camera is*. `pitch` is negative because Three's camera looks
- * down the -Z axis and 07's `CameraState` is the shared contract either backend may use.
+ * What the player contributes to {@link RenderFrame.camera} (RNDR-004).
+ *
+ * Before this packet the shell kept its own {@code DEFAULT_CHASE_CAMERA} literal and re-derived a complete
+ * framing — distance, yaw, pitch, FOV — every single frame. That literal was a second source of camera
+ * truth, and because `setCameraState` took the whole state it handed the frame authority over the rig: an
+ * orbit a player performed was undone by the next frame's numbers (the behaviour RNDR-004 exists to close).
+ * The literal is gone rather than moved, and the framing half of what it produced now comes from
+ * `cameraFrameFor`, which reads the render package's own preset table.
+ *
+ * The framing in the returned state is therefore *descriptive, not authoritative*: it is what the preset
+ * asked for at boot, re-sent every frame, and once the rig holds framing (the resolved `"shell"` mode, or
+ * `"auto"` after a command or an initial framing claim) the rig reads only `target` off it. That is what
+ * lets this keep being called every frame — D-732 keeps the player's position the sim's, and the frame
+ * pump has no notion of who owns which field.
+ *
+ * The default is `over_shoulder`, D-726's shipped framing; `boot.ts` passes the preset it resolved from
+ * `?cam=` / the save, so the boot-time framing and the rig's initial framing come from one decision.
  */
-export const DEFAULT_CHASE_CAMERA: Omit<CameraState, "target"> = {
-  distance: 6,
-  yaw: 0,
-  pitch: -0.25,
-  fieldOfViewDeg: 60,
-};
-
-/** The chase camera follows the player capsule; nothing else drives the view yet. */
-export function playerCameraState(player: Transform): CameraState {
-  return { ...DEFAULT_CHASE_CAMERA, target: player.position };
+export function playerCameraFraming(
+  player: Transform,
+  presetId: string = DEFAULT_CAMERA_PRESET_ID,
+): CameraState {
+  return cameraFrameFor(player.position, presetId);
 }
 
 /**
@@ -140,15 +151,30 @@ export function playerRenderEntity(entityId: EntityId, transform: Transform): Re
  * `backendLoaders` is injectable because the vitest projects run in `node`, where no canvas or
  * GPU exists (both configs say `environment: "node"`); every test of this path hands in fakes,
  * and the real loaders are the package's own `DEFAULT_BACKEND_LOADERS`.
+ *
+ * The three camera options are RNDR-004's and are forwarded rather than defaulted here: which framing the
+ * rig should come up in (`initialCameraFraming`, from `?cam=` / the save), whether the shell is declaring
+ * itself the framing source (`cameraAuthority`, whose package default `"auto"` is what lets a shell that
+ * never claims framing keep driving the camera through `CameraState`), and how often the rig steps its
+ * easing (`cameraStepMs`) are boot's decisions, made once next to the save and the flags. Forwarding them
+ * through a `Pick` is what keeps `apps/web` from needing the rig's types anywhere else.
  */
 export function createRendererAdapter(
   capability: RendererCapability,
   backendLoaders: BackendLoaderMap | undefined,
-  options: Pick<ThreeRendererOptions, "warn">,
+  options: Pick<
+    ThreeRendererOptions,
+    "warn" | "initialCameraFraming" | "cameraAuthority" | "cameraStepMs"
+  > = {},
 ): IRenderer {
   const rendererOptions: ThreeRendererOptions = {
     ...(backendLoaders !== undefined ? { backends: backendLoaders } : {}),
     ...(options.warn !== undefined ? { warn: options.warn } : {}),
+    ...(options.initialCameraFraming !== undefined
+      ? { initialCameraFraming: options.initialCameraFraming }
+      : {}),
+    ...(options.cameraAuthority !== undefined ? { cameraAuthority: options.cameraAuthority } : {}),
+    ...(options.cameraStepMs !== undefined ? { cameraStepMs: options.cameraStepMs } : {}),
   };
   return createThreeRenderer(capability, rendererOptions);
 }

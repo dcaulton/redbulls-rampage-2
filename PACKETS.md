@@ -11,7 +11,33 @@ Everything else a newcomer needs starts at [`README.md`](README.md). The archite
 
 ## Current packet
 
-**PLY-004 — `IN PROGRESS`** (Wave 3, sub-wave **3B**, order **7**; see
+**RNDR-004 — `IN REVIEW`** (Wave 3, sub-wave **3B**, order **8**; see
+[Wave 3](#wave-3--third-person-control--world-containment-planning)), on branch
+`task/RNDR-004-camera-ownership` cut from `main` at `4d81f56`. **The PR does not exist yet**: this machine has no
+`gh` CLI and no `GITHUB_TOKEN`, so the branch is pushed and the finished PR body is handed over with it (AGENTS
+§1) — nobody should read this row as "PR opened". Render: the renderer now *owns* the camera.
+**The camera in the final tree**: `CAMERA_PRESETS` / `cameraFrameFor` in `packages/render-three/src/camera-rig.ts`
+are the only preset table and framing constructor in the repo, `DEFAULT_CHASE_CAMERA` is deleted (on `main` it was an
+`Omit<CameraState, "target">` literal in `apps/web/src/renderer-setup.ts:93`), and the `?cam=` grammar — new on this
+branch; `main` had no camera flag at all — belongs to `parseCameraModeFlag` / `parseCameraModePitch`
+(`camera-history.ts:165`, `:195`), so `apps/web/src/dev-flags.ts` only decides what an unrecognisable value gets,
+which is a note and the default. `apps/web` keeps no camera arithmetic: `playerCameraFraming`
+(`renderer-setup.ts:109`, replacing `playerCameraState`) is a two-line delegation to `cameraFrameFor`, and boot passes
+`initialCameraFraming` once instead of a finished camera every frame. `cameraAuthority` now defaults to `"auto"` —
+the rig answers for its own framing until a `CameraCommand` or the boot framing claims it, resolved by
+`framingMode()` (`render-three.ts:1023`) — with the follow spring (`CameraFollowSpring`; the lag bound shrinks by
+quality tier, 1.5 / 1.0 / 0.75 m — **F-5** says the module's comment disagrees) and the occlusion clamp
+(`probeOcclusion` → an eased arm scale off the adapter's own `raycastScene`; one probe ray at every tier rather than
+D-729's 5/1/0 fan — deviation **DEV-3**) running renderer-side. **`packages/shared/**` and `e2e/**` are empty
+diffs**, which is the whole design: the four optional `CameraState` fields go to Architecture
+as a request against ARCH-004 §2.3, and the drag-to-orbit exit gate stays with `PLY-003` + `RNDR-006`. All gates
+measured green on the final tree — see the Wave 3 row 8 and [`RNDR-004.md`](docs/packets/RNDR-004.md), which carries
+**seven findings**; two are DoD items that cannot be ticked as written: the `?debug=1` overlay gained **no camera
+segment** (F-4, because `packages/game-core/**` is this packet's no-touch list) and the Deliverable 0 **before/after
+stills were never captured** (F-6, two capture attempts on this box produced no image files).
+
+**PLY-004 — `MERGED`** as PR #42 (`4d81f56`, 2026-12-20) — the newest merge, and the packet `RNDR-004` was cut from
+`main` on top of (Wave 3, sub-wave **3B**, order **7**; see
 [Wave 3](#wave-3--third-person-control--world-containment-planning)), on branch
 `task/PLY-004-player-movement-system` cut from `main` at `e0ba531` (the merge of `PLY-002`'s PR #41 — newer
 than the `e82eb3c` the packet was drafted against, and exactly the dependency its Notes 1 assumed had landed).
@@ -21,7 +47,8 @@ movement system **before** physics on the fixed loop, and `IInput` actions plus 
 approved on 2026-12-20 — become the `MovementIntent` on every gated tick, zero-wish included. **Before this
 branch no keypress moved Roger**; and nothing in `packages/game-core` names Three, Rapier or `@rbr2/testing`.
 
-All eight gates are green on the branch: unit **60 files / 1,337 tests** · integration **12 / 77** ·
+All eight measured gates were green on the branch, and `main` is that exact tree now: unit
+**60 files / 1,337 tests** · integration **12 / 77** ·
 `pnpm lint` · `pnpm typecheck` · `pnpm build` (index 893.41 kB raw / 236.01 kB gzip, rapier 4,336.73 kB) ·
 `pnpm test:e2e` **7 / 7** · `content:validate` 12 files / 446 records / 0 errors / 13 warnings ·
 `assets:validate` 1 manifest / 2 entries / 0 errors. The container gate is the ninth and is **not run** — this
@@ -65,9 +92,10 @@ follows, wheel zooms, left button orbits — is **Exit gate 3B** (`01_sequence.m
 genuinely playable build") and needs `PLY-002`, `PLY-004`, `RNDR-004` and `PLY-003` on top of 3A. Gate 3A only
 requires the overlay's input segment to show a `move` vector while the capsule may still drift.
 
-**`main` is re-measured.** `fcce371`'s figures are retired; the "Baseline to beat" table at the bottom now
-measures `30ed8ff` — nine gates, all green, 2026-12-20. A new branch starts there. D-721 keeps the wave
-serial, so `PLY-002` is picked up alone.
+**`main` is re-measured.** The `30ed8ff` figures `INP-001` set are retired; the "Baseline to beat" table at the
+bottom now measures `4d81f56` — `PLY-004`'s merge — measured 2026-12-21 UTC. Eight gates green, the container
+gate still carried unmeasured for want of a `docker` CLI. A new branch starts there. D-721 keeps the wave
+serial, so `RNDR-004` (3B order 8) is picked up alone.
 
 ## How to tell what is happening right now
 
@@ -151,11 +179,12 @@ because these packets share `apps/web/src/boot.ts`, `packages/render-three/src/r
 (camera + player), **3C** 11–15 (Roger on screen), each with its own exit gate in that file; `CUT-002`
 is the only packet allowed to lag its sub-wave.
 
-**Six Wave 3 packets are merged; sub-wave 3A is closed and 3B is open.** `ARCH-004` landed as PR #33
-(`1f54d74`), `WRLD-002` as PR #35 (`7b8f376`), `WRLD-001` as PR #36 (`6d25b12`), `WRLD-003` as PR #37
-(`d461c45`), `INP-001` as PR #38 (`30ed8ff`, all 2026-12-20) and `PLY-002` as PR #41 (`e0ba531`, also
-2026-12-20). The other nine are drafted packets or specified-but-undrafted slots, and none of those is a
-claim about `main`; `PLY-004` (3B order 7) is the packet currently on a branch.
+**Seven Wave 3 packets are merged; sub-wave 3A is closed and 3B is one packet into itself.** `ARCH-004` landed
+as PR #33 (`1f54d74`), `WRLD-002` as PR #35 (`7b8f376`), `WRLD-001` as PR #36 (`6d25b12`), `WRLD-003` as PR #37
+(`d461c45`), `INP-001` as PR #38 (`30ed8ff`, all 2026-12-20), `PLY-002` as PR #41 (`e0ba531`, also
+2026-12-20) and `PLY-004` as PR #42 (`4d81f56`, also 2026-12-20 — `main` was re-measured on it, see "Baseline
+to beat"). The other eight are drafted packets or specified-but-undrafted slots, and none of those is a claim
+about `main`.
 Eight packets are drafted, all written against `e82eb3c`; the other seven are fully specified in
 `01_sequence.md` §§2–4 and get their packet file written immediately before pickup — the rule Wave 2
 used. `ARCH-004` was the first thing to land, and everything `RNDR-004`, `PLY-003` and `PLY-005` were
@@ -169,8 +198,8 @@ blocked on it for is now in `packages/shared`.
 | 4 | WRLD-003 | North-entrance and hallway containment props + the validator rules that keep them honest | Content + Physics | **MERGED** — PR #37, `d461c45` (2026-12-20), from branch `task/WRLD-003-north-entrance-containment`; **row reconciled by the `INP-001` branch, which found it still saying IN PROGRESS after the merge** — gates as recorded there (unit 56 files / 1,233 tests · integration 10 / 66 · lint · typecheck · build · e2e 7 / 7 **×6 consecutive** after finding 7 · content 12 / 446 / 0 errors / 13 warnings); **26 new `floor`/`wall` records** take the shipped pack **26 → 52 props** with both zone records untouched, so both contained zones now have floor coverage and a perimeter, and the `?debug=1` overlay reads `bodies 52` / `colliders: 51 of 52 props`; the new `test/zone-containment-physics.test.ts` walks the real capsule at every wall, door and case and checks containment **every tick**, then pins each stop to the authored face of the record that stopped it; [`WRLD-003.md`](docs/packets/WRLD-003.md) has the verification record and seven findings; **Content sign-off on both declared borrows is still owed if it went uncollected, and five paths outside its owned list moved — `e2e/smoke.spec.ts`, named by its own No-touch list, among them, because the authored floors ended the floor-less world three of its oracles were written against** |
 | 5 | INP-001 | `@rbr2/input` implements `IInput`: bindings, `beginTick` edges, pointer/wheel as raw deltas | Input + Architecture (shell) | **MERGED** — PR #38, `30ed8ff` (2026-12-20), from branch `task/INP-001-input-action-layer`; gates green on the branch and **re-measured on `main` after the merge** (unit 59 files / 1,291 tests · integration 11 / 68 · lint · typecheck · build · e2e 7 / 7); `@rbr2/input` stopped being a stub: **7 of the 14** `ALL_INPUT_ACTIONS` bound on **14 sources** (WASD + arrow aliases, `Space`/`KeyE`/`KeyF`/`ShiftLeft`/`Escape`, left button as the `look` orbit gate), per-tick `look` and wheel deltas, `pressed`/`released` retired by `beginTick()`, 9 listeners including `blur`/`visibilitychange` so an alt-tab cannot leave a key down; boot owns construct/attach/tick/detach and its `input` fixed-loop system sits **outside** the cutscene gate on purpose; the `MockInput` parity gate is `test/input-mock-parity.test.ts` because nowhere else in the repo may `@rbr2/input` and `@rbr2/testing` be named together; [`INP-001.md`](docs/packets/INP-001.md) has the verification record and six findings; **its own sub-frame acceptance line is unachievable as written (finding 1) and needs Architecture to amend the text; the manual `?debug=1` keyboard check and the pointer-lock `movementX/Y` path still need a human; `test/**` is on its No-touch list and moved anyway, for that parity gate** |
 | 6 | PLY-002 | Grounded character controller — step-up, slope limit, jump only from grounded — plus the five `physics-rapier` read-backs it owns | Physics | **MERGED** — PR #41, `e0ba531` (2026-12-20), from branch `task/PLY-002-grounded-character-controller`; **row reconciled by the `PLY-004` branch, which found it still saying IN PROGRESS after the merge** — gates as recorded on its branch (unit 59 files / 1,309 tests · `physics-rapier` adapter 62 · integration 11 / 68 · lint · typecheck · e2e 7 / 7, the previously red containment case **8 / 8** after the P-10 probe-column fix, no bound widened), with `build` listed there as not run (finding P-1: its DoD item 7 assumed an `e2e/smoke.spec.ts` re-point `WRLD-003` had already made) and the `test/boot-rapier-physics.test.ts` borrow uncollected (V-2); `packages/physics-rapier/src/character-controller.ts` is the new file — one `KinematicCharacterController` for the world, six adapter-side tuning numbers each labelled non-canon — and `rapier-types.ts` carries `RapierBody.character`; grounded state surfaces as the concrete-class accessors `characterGrounded` / `characterMotionCount` / `characterTuning`, never on `IPhysics` — which is exactly the accessor `PLY-004` consumes; [`PLY-002.md`](docs/packets/PLY-002.md) has the verification record and ten findings |
-| 7 | PLY-004 | The first movement system: `IInput` actions + camera yaw → world-space `MovementIntent`; character facing | Game core + Architecture (shell) | **IN PROGRESS** — branch `task/PLY-004-player-movement-system`, cut from `main` at `e0ba531` (the merge of `PLY-002`'s PR #41, which is what its Notes 1 assumed had landed); **the PR was not created by the agent** (this machine has no `gh` CLI and no `GITHUB_TOKEN`) — the compare link and the finished PR body are in the branch handover; **all eight gates green on the branch**: unit 60 files / 1,337 tests (new `packages/game-core/src/player/movement.test.ts`, 22) · integration 12 / 77 (new `test/player-movement.test.ts`, 9) · lint · typecheck · build (index 893.41 kB raw / 236.01 kB gz, rapier 4,336.73 kB) · e2e 7 / 7 · content 12 / 446 / 0 errors / 13 warnings · assets 1 / 2 / 0 errors; Notes 1 was answered **yes** by the architecture owner (2026-12-20) and taken as `IRenderer.getCameraState?(): CameraState \| null` rather than `CameraRigSnapshot`, so movement reads the shipped camera and falls back to yaw 0 with one degradation report when there is no camera to read; `packages/game-core/src/player/{movement,tuning}.ts` are the new files and all three tuning figures are labelled non-canon; **three paths on its own No-touch list moved for that amendment (`packages/shared/src/renderer.ts` + its contract test, `packages/render-three`, `packages/testing/src/mock-renderer.ts`) and a fourth moved because the movement system took ownership of the intent port every tick (`test/zone-containment-physics.test.ts`, finding 4) — all four declared in Verification V-1**; `packages/input/**` and `packages/physics-rapier/**` are empty diffs; [`PLY-004.md`](docs/packets/PLY-004.md) has the verification record and seven findings, including finding 2 (`input.beginTick()` runs before every consumer, so `pressed()` is never true downstream — needs an architecture decision) and finding 3 (nothing in `apps/web` yet sends a `CameraCommand`, so the shipped yaw reads 0 until `PLY-003` lands) |
-| 8 | RNDR-004 | The renderer owns the camera: preset table, yaw/pitch/distance clamps, 5-ray occlusion via `raycastScene`, render-side follow spring, `?cam=` | Render | **DRAFTED** — [`RNDR-004.md`](docs/packets/RNDR-004.md); **BLOCKED on `ARCH-004`** |
+| 7 | PLY-004 | The first movement system: `IInput` actions + camera yaw → world-space `MovementIntent`; character facing | Game core + Architecture (shell) | **MERGED** — PR #42, `4d81f56` (2026-12-20), from branch `task/PLY-004-player-movement-system` cut from `main` at `e0ba531` (the merge of `PLY-002`'s PR #41, which is what its Notes 1 assumed had landed); **all eight measured gates green on the branch**: unit 60 files / 1,337 tests (new `packages/game-core/src/player/movement.test.ts`, 26) · integration 12 / 77 (new `test/player-movement.test.ts`, 9) · lint · typecheck · build (index 893.41 kB raw / 236.01 kB gz, rapier 4,336.73 kB) · e2e 7 / 7 · content 12 / 446 / 0 errors / 13 warnings · assets 1 / 2 / 0 errors; Notes 1 was answered **yes** by the architecture owner (2026-12-20) and taken as `IRenderer.getCameraState?(): CameraState \| null` rather than `CameraRigSnapshot`, so movement reads the shipped camera and falls back to yaw 0 with one degradation report when there is no camera to read; `packages/game-core/src/player/{movement,tuning}.ts` are the new files and all three tuning figures are labelled non-canon; **three paths on its own No-touch list moved for that amendment (`packages/shared/src/renderer.ts` + its contract test, `packages/render-three`, `packages/testing/src/mock-renderer.ts`) and a fourth moved because the movement system took ownership of the intent port every tick (`test/zone-containment-physics.test.ts`, finding 4) — all four declared in Verification V-1**; `packages/input/**` and `packages/physics-rapier/**` are empty diffs; [`PLY-004.md`](docs/packets/PLY-004.md) has the verification record and seven findings, including finding 2 (`input.beginTick()` runs before every consumer, so `pressed()` is never true downstream — needs an architecture decision) and finding 3 (nothing in `apps/web` yet sends a `CameraCommand`, so the shipped yaw reads 0 until `PLY-003` lands); the container gate was **not run** — no `docker` CLI on this box and nothing under `deploy/**` or build config moved — and the human `?debug=1` walk clip is still owed |
+| 8 | RNDR-004 | The renderer owns the camera: preset table, yaw/pitch/distance clamps, occlusion clamp via `raycastScene`, render-side follow spring, `?cam=` | Render | **IN REVIEW** — branch `task/RNDR-004-camera-ownership` cut from `main` at `4d81f56`, one commit pushed (`0c996dc`); **the PR is not created** — this machine has no `gh` CLI and no `GITHUB_TOKEN`, so the compare link and the finished body were handed over instead (AGENTS §1); **all gates measured on the final tree**: unit 66 files / 1,442 tests (+6 files / +105 tests over `PLY-004`'s 60 / 1,337 — three new files in `packages/render-three`, three in `apps/web`) · integration 13 / 83 (+1 file / +6 tests, all six in the new `test/boot-camera-framing.test.ts`) · lint `npx eslint .` clean, exit 0 · typecheck `@rbr2/render-three`, `@redbulls-rampage/web` and the root test project all exit 0 · build index 906.11 kB raw / 239.60 kB gz, rapier 4,336.73 kB · content 12 / 446 / 0 errors / 13 warnings · assets 1 / 2 / 0 errors · e2e 7 / 7 in 13.9 s; `CAMERA_PRESETS` in `packages/render-three` is now the only preset table and `DEFAULT_CHASE_CAMERA` is deleted, `apps/web` keeps no camera arithmetic (`playerCameraFraming` delegates to `cameraFrameFor`, and the `?cam=` grammar is `parseCameraModeFlag` / `parseCameraModePitch`, so the retired `pitch:` spelling only prints a note), and the renderer holds the framing — `cameraAuthority` defaults to `"auto"`, `framingMode()` resolves it, the follow spring's lag bound shrinks by quality tier (1.5 / 1.0 / 0.75 m) and `probeOcclusion` eases an arm scale off `raycastScene`; **`packages/shared/**` and `e2e/**` are empty diffs**, which is the point of the packet — the four optional `CameraState` fields go as a request against ARCH-004 §2.3, and the drag-to-orbit gate stays `PLY-003` + `RNDR-006`; [`RNDR-004.md`](docs/packets/RNDR-004.md) has the verification record and **seven findings**, of which two are honest DoD misses: the debug overlay gained **no camera segment** because `packages/game-core/**` is this packet's no-touch list (F-4), and the Deliverable 0 before/after stills were **never captured** (F-6); also recorded: the saved-preset tier is inert until SAVE-001 declares a camera field (F-1), the follow module's comment contradicts the per-tier lag table (F-5), and `packages/game-core/src/player/tuning.ts` still cites `DEFAULT_CHASE_CAMERA` as canon (F-7) |
 | 9 | PLY-003 | LMB / pointer-lock drag sends `yaw` / `pitch`, wheel sends `zoom` inside the preset clamp; nothing else sends camera commands | Render + Input | Specified in `01_sequence.md` §3 — packet file written just before pickup |
 | 10 | WRLD-004 | Visible north-entrance geometry built from prop records; `hallway-stub` stops being the default render path; budget report inside `BACKEND_BUDGET_LIMITS` | Content + Render | Specified in `01_sequence.md` §3 — packet file written just before pickup |
 | 11 | WRLD-005 | `assets/characters/` served from `publicDir`; `assets:validate` covers the served tree and the manifest ↔ record id tie | Content + Architecture | Specified in `01_sequence.md` §4 — first in 3C, because everything downstream fetches those bytes |
@@ -246,6 +275,7 @@ the numbers that matter *today* are the baseline below.
 | CHRP-004 | pass | pass (16 + tests config) | **pass** (53 / 1137; `character-budget` 15) | pass (6 / 39, unchanged) | pass (byte-identical to DSGN-002 — the module is not in the bundle) | **pass** | **pass** | not run (no daemon) | pass (7/7) |
 | SMOKE-002 | pass (0 warnings) | pass (16 + tests config) | pass (53 / 1137, unchanged) | pass (6 / 39, unchanged) | pass (78 modules; same five chunks and sizes as CHRP-004 — no app code in the diff) | pass (12 files / 316 records / 0 errors / 13 warnings, unchanged) | pass (1 manifest, 2 entries) | not run (no daemon) | **pass** (7/7 ×3; 7/7 pinned to one core; green at 8× and 32× CPU throttle and under 4K raster starvation) |
 | WRLD-003 | pass (0 warnings) | pass (16 + tests config — `tsconfig.tests.json` covers `e2e/**/*.ts`, so the smoke spec is typechecked) | **pass** (56 files / 1,233 tests) | **pass** (10 files / 66 tests; the new `test/zone-containment-physics.test.ts`) | pass (`index` 877.65 kB raw / 230.90 kB gzip, `rapier` 4,336.73 kB; 4.64 s) | **pass** (12 files / 446 records / 0 errors / 13 warnings — `props: 52, zones: 2`) | pass (1 manifest / 2 entries / 0 errors — re-run on the final tip, outside the battery) | not run (no daemon; `deploy/**` untouched) | **pass** (7/7 on six consecutive runs after finding 7 anchored two windows to step counts; `retries: 0` held) |
+| PLY-004 | pass (0 warnings) | pass (16 + tests config) | **pass** (60 files / 1,337 tests — new `packages/game-core/src/player/movement.test.ts`, 26) | **pass** (12 files / 77 tests — new `test/player-movement.test.ts`, 9) | pass (93 modules; `index` 893.41 kB raw / 236.01 kB gzip, `rapier` 4,336.73 kB, 5.60 s) | **pass** (12 files / 446 records / 0 errors / 13 warnings — unchanged pack) | pass (1 manifest / 2 entries / 0 errors) | **not run** (no `docker` CLI; `deploy/**` and build config untouched) | **pass** (7 / 7 in 10.8 s; no assertion, bound or case changed) |
 
 `PRNK-001`, `UI-001` and `CUT-001` never had rows: they merged without measuring on a branch this
 tool could reach, and SMOKE-001 declined to back-fill numbers for merged history. What is known about
@@ -256,23 +286,22 @@ measured against, and which acceptance figures had gone stale when the packet wa
 ## Baseline to beat
 
 A new branch starts here. If a number drops without the row explaining why, that is a regression.
-**Measured on `main` at `30ed8ff` (`INP-001`'s merge, which closes sub-wave 3A) on 2026-12-20**, after
-`pnpm install --frozen-lockfile` exited `0`. This replaces the `fcce371` figures CHRP-004 recorded, which were
-six merges stale by the time they were finally re-measured — every row below is that single run, and the
-Exit-gate-3A command half (`pnpm test packages/physics-rapier packages/content packages/input`) was run green
-on top of it.
+**Measured on `main` at `4d81f56` (`PLY-004`'s merge) on 2026-12-21 UTC**, after
+`pnpm install --frozen-lockfile` exited `0`. This retires the `30ed8ff` figures `INP-001` recorded. Every row
+below is that single run, and the only difference between the tree it ran in and `4d81f56` is `docs/**`
+markdown, which no gate reads.
 
 | Gate | Command | On trunk |
 | --- | --- | --- |
 | Lint | `pnpm lint` | clean (exit `0`) |
 | Typecheck | `pnpm typecheck` | 16 workspace projects + `tsconfig.tests.json`, clean (exit `0`) |
-| Unit | `pnpm test` | 59 files / 1,291 tests |
-| Integration | `pnpm test:integration` | 11 files / 68 tests — `INP-001`'s `test/input-mock-parity.test.ts` is one of them |
+| Unit | `pnpm test` | 60 files / 1,337 tests — `PLY-004`'s `packages/game-core/src/player/movement.test.ts` (26 tests) is one of them |
+| Integration | `pnpm test:integration` | 12 files / 77 tests — `PLY-004`'s `test/player-movement.test.ts` (9) is one of them, and `test/zone-containment-physics.test.ts` now presses keys |
 | Content | `pnpm content:validate` | 12 files / 446 records / 0 errors / 13 warnings (a named debt ledger, not tolerance) |
 | Assets | `pnpm assets:validate` | 1 manifest / 2 entries / 0 errors |
-| Build | `pnpm build` | 90 modules → `rapier-*.js` 4,336.73 kB, `index-*.js` 887.37 kB raw / 234.07 kB gzip, `three.webgpu-*.js` 744.41 kB, `gltf-loader-*.js` 47.05 kB, `index-*.css` 1.21 kB |
-| Container | `pnpm docker:build` | **not run — unmeasured, not passing.** This box has no `docker` CLI at all (`command -v docker` returns nothing), so the row has been carried unmeasured since `fcce371`; the first machine with a daemon should close it |
-| Browser smoke | `pnpm test:e2e` | 7/7 in 10.4 s against `vite preview` of `apps/web/dist` |
+| Build | `pnpm build` | 93 modules → `rapier-*.js` 4,336.73 kB, `index-*.js` 893.41 kB raw / 236.01 kB gzip, `three.webgpu-*.js` 744.41 kB, `gltf-loader-*.js` 47.05 kB, `index-*.css` 1.21 kB, `✓ built in 5.23 s` |
+| Container | `pnpm docker:build` | **not run — unmeasured, not passing.** This box has no `docker` CLI at all (`command -v docker` returns nothing), so the row has been carried unmeasured since `fcce371` — across all seven Wave 3 merges now; the first machine with a daemon should close it |
+| Browser smoke | `pnpm test:e2e` | 7/7 in 13.6 s against `vite preview` of `apps/web/dist`, `retries: 0` held |
 
 Gates still allowed to skip, and only with a printed reason: `perf` and `assets`
 (`tools/ci/skip-gate.mjs`). `e2e` and `docker:build` were deleted from that ledger by SMOKE-001 and

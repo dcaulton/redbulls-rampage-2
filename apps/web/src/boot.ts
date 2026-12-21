@@ -38,16 +38,17 @@ import {
 } from "@rbr2/game-core";
 import { createKeyboardMouseInput, type KeyboardMouseInput } from "@rbr2/input";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
-import type { BackendLoaderMap } from "@rbr2/render-three";
+import type { BackendLoaderMap, CameraAuthority, CameraInitialFraming } from "@rbr2/render-three";
 import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
+import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
 import {
   bootActiveZones,
   createRendererAdapter,
   packZoneIds,
   planPropEntities,
-  playerCameraState,
+  playerCameraFraming,
   playerRenderEntity,
   recoveryCapability,
   withContentSegment,
@@ -193,6 +194,19 @@ export interface BootOptions extends BootDependencies {
   readonly requestedQualityTier?: QualityTier;
   /** `?quality=auto`: use device detection even when the save holds a preference. */
   readonly qualityAuto?: boolean;
+  /**
+   * The framing `?cam=` asked the rig to come up in (RNDR-004, D-726), parsed by dev-flags.ts and resolved
+   * against the saved preference by ./boot-camera. Omitted means "no flag": the remembered preset, or the
+   * shipped `over_shoulder`.
+   */
+  readonly requestedCameraFraming?: CameraInitialFraming;
+  /**
+   * Camera authority handed to the adapter (RNDR-004). Omitted means the render package's default `"auto"`,
+   * which is what the shipped game wants: the frame drives the camera until something claims a framing, and
+   * after a claim the rig owns the angles and boot supplies only the player's position. A test that wants to
+   * prove the frame is *not* the framing source can pin `"shell"` here instead.
+   */
+  readonly cameraAuthority?: CameraAuthority;
   /**
    * Storage behind the save adapter. Omitted means production: game-core's
    * `detectStorage()` finds `localStorage`, or reports saves unavailable where it is
@@ -411,6 +425,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // the normal autosave/flush path, like every other setting.
     save.updateSettings({ qualityTier: requestedTier }, "boot.quality.flag");
   }
+  // The framing the rig comes up in (RNDR-004, D-726), decided next to the tier because both are "what the
+  // player asked for, remembered": `?cam=` outranks `settings.cameraPreset` outranks the shipped
+  // `over_shoulder`. It is handed to the adapter at construction — see `createRenderer` below — because it
+  // is the state the camera exists in, not a command sent later; a preset applied after the first frame
+  // would visibly jump, which is what the packet's "initial framing must not be overwritten by the first
+  // frame's full-state write" acceptance line is about.
+  const savedPresetId = savedCameraPreset(envelope?.settings);
+  const cameraFraming = resolveCameraFraming({
+    ...(deps.requestedCameraFraming !== undefined ? { urlFraming: deps.requestedCameraFraming } : {}),
+    ...(savedPresetId !== undefined ? { savedPresetId } : {}),
+  });
+  // A plain report line rather than `record(...)`: `BootStage` is a closed union in `@rbr2/shared` and has
+  // no camera stage, and `record` also *rewinds* `reached`, which a framing note has no business doing.
+  // Requesting a `camera-framing` stage is a context change request (see the PR), not a unilateral edit.
+  messages.push(`camera-framing: ${describeCameraFraming(cameraFraming)}`);
   // The tier the game actually runs at travels inside the capability, because that is the
   // object `createThreeRenderer` reads it from; the `qualityTier` init option states the same
   // value again so the two paths cannot drift apart unnoticed.
@@ -470,6 +499,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     ((cap: RendererCapability): IRenderer =>
       createRendererAdapter(cap, deps.backendLoaders, {
         ...(deps.rendererWarn !== undefined ? { warn: deps.rendererWarn } : {}),
+        // RNDR-004: the rig comes up framed, and it is the rig that owns the framing from the first claim
+        // onwards. Passing the framing here — rather than letting the first `update()` set it — is what
+        // removes `apps/web`'s copy of the camera numbers.
+        initialCameraFraming: cameraFraming,
+        ...(deps.cameraAuthority !== undefined ? { cameraAuthority: deps.cameraAuthority } : {}),
       }));
 
   /** Build one renderer from `mounted`, bring it up on the canvas, and populate its zones. */
@@ -915,7 +949,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           if (!recovering) {
             const player = physics.world.getTransform(PLAYER_ENTITY_ID);
             renderer.createOrUpdateEntity(playerRenderEntity(PLAYER_ENTITY_ID, player));
-            const frame = { tick: info.tick, alpha: info.alpha, camera: playerCameraState(player) };
+            // RNDR-004's half of the ownership pair: the frame still carries a complete `CameraState`,
+            // because `RenderFrame.camera` requires one and a renderer with no rig of its own must keep
+            // working off it, but the framing in it is the boot preset re-described, not a claim. Once the
+            // rig holds framing the adapter reads `target` off this state and ignores the angles, so boot
+            // keeps owning the player's position (D-732) and nothing else.
+            const frame = {
+              tick: info.tick,
+              alpha: info.alpha,
+              camera: playerCameraFraming(player, cameraFraming.presetId),
+            };
             renderer.update(frame);
             renderer.render(frame);
           }

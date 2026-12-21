@@ -13,9 +13,11 @@ import {
   CAMERA_PITCH_MAX,
   CAMERA_PITCH_MIN,
   CAMERA_PRESETS,
+  cameraFrameFor,
   clampCameraDistance,
   clampCameraPitch,
   createCamera,
+  DEFAULT_CAMERA_PRESET_ID,
   DEFAULT_CAMERA_STATE,
   MIN_CAMERA_HEIGHT,
   orbitPosition,
@@ -343,6 +345,76 @@ describe("applyCameraCommand", () => {
     const kinds = commands.map((command) => command.kind).sort();
     expect(kinds).toEqual(["pitch", "setPreset", "yaw", "zoom"]);
   });
+
+// RNDR-004 Deliverable 7: the one place a shell can turn a preset *name* into the `CameraState` that
+// `RenderFrame.camera` demands. Before this, `apps/web` carried its own `DEFAULT_CHASE_CAMERA` literal and
+// re-derived a full framing every frame, which made the shell a second source of camera truth — and the
+// frame always won, which is the ownership bug RNDR-004 exists to close. These tests are the proof that the
+// literal could be deleted rather than moved: every number in the answer comes from the preset table.
+describe("cameraFrameFor", () => {
+  const player = new Vector3(12.5, 0.9, -7.25);
+
+  for (const presetId of CAMERA_PRESET_IDS) {
+    it(`builds a complete state for ${presetId} out of the preset's own numbers`, () => {
+      const preset = CAMERA_PRESETS[presetId];
+      expect(cameraFrameFor(player, presetId)).toEqual({
+        // The target is the caller's player position; everything else is the preset's. The yaw is the rig's
+        // neutral orbit rather than a preset field because no preset claims a heading — D-726's presets are
+        // arm length, pitch and fov.
+        target: { x: 12.5, y: 0.9, z: -7.25 },
+        yaw: DEFAULT_CAMERA_STATE.yaw,
+        pitch: preset.pitch,
+        distance: preset.distance,
+        fieldOfViewDeg: preset.fieldOfViewDeg,
+        presetId,
+      });
+    });
+  }
+
+  it("copies the target instead of adopting the caller's vector", () => {
+    // The state rides along in `RenderFrame.camera`, and `apps/web` rebuilds the player transform in place
+    // each frame. A borrowed reference would let a later frame move the rig's own history entry.
+    const frame = cameraFrameFor(player, "classic");
+    expect(frame.target).toEqual({ x: 12.5, y: 0.9, z: -7.25 });
+    expect(frame.target).not.toBe(player);
+    player.set(0, 0, 0);
+    expect(frame.target).toEqual({ x: 12.5, y: 0.9, z: -7.25 });
+  });
+
+  it("falls back to the shipped framing on a name the preset table does not have, and says so", () => {
+    // A preset id reaches this function from a save file or `?cam=`, so unlike the internal lookups it
+    // cannot assume the caller validated it (D-726). D-1006's answer is the default, plus a note.
+    const notes: string[] = [];
+    const warned = (message: string): void => {
+      notes.push(message);
+    };
+    const fallback = cameraFrameFor(player, "cockpit_podium", warned);
+    expect(fallback).toEqual(cameraFrameFor(player, DEFAULT_CAMERA_PRESET_ID));
+    // The answer names the default rather than keeping the unknown label, so a later `cameraPreset` read
+    // cannot hand back a string nothing can resolve.
+    expect(fallback.presetId).toBe(DEFAULT_CAMERA_PRESET_ID);
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toContain(`(${CAMERA_PRESET_IDS.join(", ")})`);
+    expect(notes[0]).toContain("cockpit_podium");
+  });
+
+  it("stays quiet when nobody handed it a warn hook", () => {
+    // A call site with nowhere to put a note must not turn a typo into an exception.
+    expect(() => cameraFrameFor(player, "nope")).not.toThrow();
+  });
+
+  it("hands back framing already inside the rig's own bounds", () => {
+    // The clamp is the point of going through the rig: a preset edited later, or a table entry loaded from
+    // somewhere friendlier, cannot smuggle an out-of-range pitch or arm length into a shell's frame.
+    for (const presetId of CAMERA_PRESET_IDS) {
+      const frame = cameraFrameFor(player, presetId);
+      expect(frame.pitch).toBeGreaterThanOrEqual(CAMERA_PITCH_MIN);
+      expect(frame.pitch).toBeLessThanOrEqual(CAMERA_PITCH_MAX);
+      expect(frame.distance).toBeGreaterThanOrEqual(CAMERA_DISTANCE_MIN);
+      expect(frame.distance).toBeLessThanOrEqual(CAMERA_DISTANCE_MAX);
+    }
+    expect(DEFAULT_CAMERA_PRESET_ID).toBe("over_shoulder");
+  });
 });
 
-
+});
