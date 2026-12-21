@@ -164,6 +164,29 @@ const PROBE_START_Y = 12;
 const PROBE_REARM_Y = 40;
 
 /**
+ * The probe's drop column, offset +x from the player's.
+ *
+ * The probe used to fall down `x = z = 0`, which is exactly the column `boot` stands Roger's capsule in
+ * (`PLAYER_CAPSULE`'s authored pose; the containment pair below reads him at x≈0, z≈0). Pre-PLY-002 that
+ * was harmless: his pose was written by the game every tick, so a 0.2 m ball raining through him changed
+ * nothing. PLY-002 made him a Rapier kinematic character whose pose is the *output* of contact resolution,
+ * so a foreign collider in his column is now an obstacle — measured through the shipped pack at 1/60 in
+ * node, his rest pose is bit-identical from tick 3 onward on his own (`y 1.151899457`, drift exactly 0),
+ * but with the probe dropped down his own column he is displaced to `1.147828341` at tick 120 and
+ * re-settles 0.6 mm low at `1.151296973`: a 3.5e-3 m drift whose exact size depends on which tick
+ * `waitForTicks` happens to land on. Same-build runs measured 1.17e-3 m (CI) and 1.21e-3 m (this box)
+ * against the unchanged 1e-3 m bound below — the machine-dependent pair this file already railed against
+ * once for the settle window (see `CONTAINMENT_SETTLE_TICKS`), re-imported by a body the harness owns.
+ *
+ * Every probe assertion here reads `y` or `vy`, so the column is a free parameter. 2 m keeps the ball
+ * clear of the capsule — contact would need 0.35 + 0.2 = 0.55 m — and stays on the same authored slab:
+ * (0,0), (0.8,0), (1.2,0), (2,0), (3,0), (0,3), (0,-3) and (2,3) were each measured to fall identically
+ * (y 8.770832, vy −12.4000 at tick 33) and to come to rest on the slab's top face at y 0.399830, so this
+ * changes what the probe lands on by nothing at all, and what the containment pair measures by a lot.
+ */
+const PROBE_DROP_X = 2;
+
+/**
  * The capsule's own proportions, restated for the same reason `GRAVITY_Y` is (`Rbr2Handle` above):
  * `e2e/**` is not admitted past the composition root, so it cannot import `PLAYER_CAPSULE`.
  */
@@ -316,17 +339,17 @@ async function advanceTicks(
   return { from, to: await readPlayer(page, entity) };
 }
 
-/** Drop the free-fall probe into the live world (see `PROBE_ENTITY_ID`). */
+/** Drop the free-fall probe into the live world at `PROBE_DROP_X` (see `PROBE_ENTITY_ID`). */
 function createProbe(page: Page): Promise<unknown> {
   return page.evaluate(
-    ({ id, startY }) =>
+    ({ id, startX, startY }) =>
       globalThis.__rbr2__!.physics.world.createBody(id, {
         kind: "dynamic",
-        transform: { position: { x: 0, y: startY, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+        transform: { position: { x: startX, y: startY, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
         collider: { kind: "ball", radius: 0.2 },
         semanticTag: "prop",
       }),
-    { id: PROBE_ENTITY_ID, startY: PROBE_START_Y },
+    { id: PROBE_ENTITY_ID, startX: PROBE_DROP_X, startY: PROBE_START_Y },
   );
 }
 
@@ -338,12 +361,12 @@ function createProbe(page: Page): Promise<unknown> {
  */
 function rearmProbe(page: Page): Promise<unknown> {
   return page.evaluate(
-    ({ id, rearmedY }) =>
+    ({ id, startX, rearmedY }) =>
       globalThis.__rbr2__!.physics.world.setTransform(id, {
-        position: { x: 0, y: rearmedY, z: 0 },
+        position: { x: startX, y: rearmedY, z: 0 },
         rotation: { x: 0, y: 0, z: 0, w: 1 },
       }),
-    { id: PROBE_ENTITY_ID, rearmedY: PROBE_REARM_Y },
+    { id: PROBE_ENTITY_ID, startX: PROBE_DROP_X, rearmedY: PROBE_REARM_Y },
   );
 }
 

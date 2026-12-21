@@ -50,6 +50,17 @@ the product at all: the player free-falls (SMOKE-001 finding F-1, asserted in
 the capsule's own motion is velocity control with no ground contact — D-412's "one physics body"
 is currently a capsule falling through a floor it can see but not touch.
 
+> **Corrected by PLY-002 (2026-12-20), because two sentences above were wrong where they were written.**
+> `createCharacter` built a **dynamic** capsule, and there was no `KinematicCharacterController` anywhere in
+> `packages/physics-rapier` — the controller this audit expected to find is the one PLY-002 added
+> (`packages/physics-rapier/src/character-controller.ts`: one controller for the world, its figures read off
+> `RapierPhysics.characterTuning`). `applyMovementIntent` no longer writes `setLinvel` either: it resolves the
+> wish through `computeColliderMovement` → `setNextKinematicTranslation`, and grounded/velocity state lives on
+> the adapter's `CharacterMotion`. What the paragraph got right is the reason it was written: F-1's free-fall
+> is real history, ended by `WRLD-003`'s authored floors and closed by PLY-002's controller —
+> `test/boot-rapier-physics.test.ts` now asserts fall-then-rest. See
+> [`docs/packets/PLY-002.md`](../packets/PLY-002.md) findings P-1 and P-2.
+
 **2.2 — The shipped framing has a sign bug, and nothing drives it.**
 The two files that own the default view disagree about the sign of `pitch` and have never met in one
 test. `apps/web/src/renderer-setup.ts:51-56` ships `DEFAULT_CHASE_CAMERA` with `pitch: -0.25`;
