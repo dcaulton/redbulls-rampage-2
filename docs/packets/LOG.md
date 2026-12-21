@@ -768,3 +768,63 @@ typecheck exit `0`, unit **60 / 1,337**, integration **12 / 77**, content **12 /
 **1 / 2 / 0**, build `✓ 5.23 s` at 93 modules with `index` **893.41 kB** / 236.01 kB gzip, e2e **7 / 7 in
 13.6 s**, container still **not run**. The `30ed8ff` figures `INP-001` set are retired.
 
+
+## RNDR-004 — the renderer, not the shell, owns the camera (branch `task/RNDR-004-camera-ownership`, PR pending tooling, 2026-12-21)
+
+On `main` the shell owned the numbers: `DEFAULT_CHASE_CAMERA` was an `Omit<CameraState, "target">` literal in
+`apps/web/src/renderer-setup.ts:93` (distance 6, pitch −0.25, yaw, FOV), `playerCameraState()` spread it over the
+player's position, and `boot.ts:918` built every frame as `{ tick, alpha, camera: playerCameraState(player) }` — so
+the shell handed the renderer a finished camera sixteen milliseconds at a time, and anything the rig held was
+overwritten by the next one. That is the shape `01_sequence.md` §3, D-726 and D-730 exist to remove, and this branch
+removes it: the preset table and its constructor — `CameraPresetFrame`, `CAMERA_PRESETS`,
+`DEFAULT_CAMERA_PRESET_ID`, `cameraFrameFor` — live in `packages/render-three/src/camera-rig.ts` and are the only
+ones in the repo; `camera-follow.ts` (new) runs the follow spring, its lag bound shrinking by quality tier
+(1.5 / 1.0 / 0.75 m); `occlusion.ts` (new) aims a probe ray at the capsule head, asks the adapter's own
+`raycastScene`, and eases an arm **scale** rather than snapping (D-1023 — deviation **DEV-3** against D-729's 5-ray
+fan); `camera-history.ts` (new) is where a frame's `target` and a player's command meet, field by field, so a command
+survives the next frame instead of losing to the shell's copy; and `cameraAuthority` now defaults to `"auto"`,
+resolved by `framingMode()` (`render-three.ts:1023`) — the rig holds its own framing until a `CameraCommand` or the
+boot-time `initialCameraFraming` claims it, which is what makes `?cam=close` and `?cam=wide` differ on frame one
+rather than after the first orbit. `DEFAULT_CHASE_CAMERA` is deleted, and the `?cam=pitch:…` spelling this packet's
+first draft allowed is refused by `parseCameraModePitch` — the grammar of the flag that carries pitch now lives in the
+renderer, and `apps/web` gets a note rather than a guess.
+
+**The diff's most important number is zero.** `git diff --name-only main...HEAD | grep '^packages/shared/'` is
+empty. `CameraState` grows four optional fields in ARCH-004's own terms and those fields are *consumed* here as a
+request against that contract, not written unilaterally; `e2e/**` is likewise empty, so exit gate 3B's
+drag-to-orbit / zoom / occlusion / preset-switch line stays with `PLY-003` (order 9) and `RNDR-006` (order 14).
+`apps/web` keeps no camera arithmetic: `playerCameraFraming` delegates to `cameraFrameFor`, boot passes
+`initialCameraFraming` once instead of a full camera every frame, and `renderer-setup.test.ts` (14 tests) pins that
+the framing varies with the preset rather than one literal arriving every frame, and that the framing boot resolved
+is the framing the rig comes up in.
+
+Gates, measured on the final tree by running each command (Node 24.22.1, no `pnpm`, so aggregates ran as parts —
+Debt 6): unit **66 files / 1,442 tests** (+6 files / +105 tests over `PLY-004`'s 60 / 1,337 — `camera-follow`,
+`occlusion`, `camera-history` in `packages/render-three`, `boot-camera`, `dev-flags`, `renderer-setup` in
+`apps/web`) · integration **13 / 83**, the one new file being `test/boot-camera-framing.test.ts` (6 tests) ·
+`npx eslint .` exit **0** with no warnings · typecheck of `@rbr2/render-three`, `@redbulls-rampage/web` and the
+root test project all exit **0** · build exit **0** at `index` **906.11 kB** raw / 239.60 kB gzip in 1.91 s (the
++12.70 kB over `PLY-004` is this packet's camera modules; no content record changed) and `rapier` 4,336.73 kB
+unchanged ·
+`content:validate` **12 / 446 / 0 errors / 13 warnings**, the same thirteen as trunk · `assets:validate`
+**1 / 2 / 0 errors** · e2e **7 / 7 in 13.9 s**, no assertion, bound or case touched. The container gate is the
+ninth and is **not run** — no `docker` CLI here (Debt 5).
+
+Seven findings are in the packet file; three are worth the trunk's attention. **F-4**: the `?debug=1` overlay got
+**no camera segment**, so D-728's "not silently run with the feature absent" is met in code (`CameraRigSnapshot`,
+`occlusion.test.ts`'s port-absent case) and *not* on the panel, because formatting the panel is
+`packages/game-core/**` — this packet's no-touch list. That DoD box stays unticked and the segment is a change
+request to the overlay owner. **F-1**: the middle tier of D-726's framing rule — `settings.cameraPreset` — is read
+by code that can never see a value, because `SaveSettings` declares no camera field; the tier is inert, not broken,
+and it is SAVE-001's to open. **F-6**: Deliverable 0's before/after stills were **never captured** — two Playwright
+capture attempts wrote no image files on this box — so the observation half of the pre-flight gate is unmeasured
+here; the arithmetic was re-checked against `main` at `4d81f56` instead and stands. Two more are small but real: the
+follow module's comment contradicts the per-tier lag table it implements (**F-5**), and
+`packages/game-core/src/player/tuning.ts:11` still cites `DEFAULT_CHASE_CAMERA` as the source of a tuning figure
+(**F-7**) — a stale citation into a deleted constant, in a package this packet may not edit.
+
+Still owed by a human: the `?cam=` boot lines and the pull-in watched by eye with `?debug=1` (with the stills that
+DoD item 6 and the PR both want), and the PR itself — this machine has no `gh` and no `GITHUB_TOKEN`, so the branch
+is pushed and the compare link plus the finished body are handed over rather than opened.
+
+

@@ -48,6 +48,7 @@ changes behaviour — it prints a note and falls back to "not requested".
 | `?renderer=webgpu` / `webgl2` / `auto` | Authoritative backend request. Boot **refuses to substitute** and shows the 07:399 error screen if the machine cannot run it. `auto` = ignore memory, use detection. |
 | `?quality=high` / `medium` / `low` / `auto` | Pins a quality tier and persists it to the save. `auto` = ignore the saved preference. |
 | `?debug=0` / `1` | Default for the debug panel, but a saved `settings.showDebugOverlay` wins in both directions. |
+| `?cam=over_shoulder` / `classic` / `close` / `wide`, `?cam=wide:9`, or a bare `?cam=6` | Boots the camera rig framed as that preset (RNDR-004, D-726). `preset:distance` — and a bare distance, which keeps the shipped `over_shoulder` — also sets the arm length, clamped to 0.5–40 m. `?cam=pitch:…` — the spelling this packet's first draft used — is **not** accepted: pitch travels with the preset now, so it only prints a note. `?cam=` itself is new on `RNDR-004`; `main` had no camera flag at all. The boot line reports the winner and what chose it (`camera-framing: close — ?cam=`). The middle row of the rule, `settings.cameraPreset`, is read but not yet writable: `SaveSettings` declares no such field (RNDR-004 finding **F-1**). |
 
 ## CI gates
 
