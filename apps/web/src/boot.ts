@@ -43,6 +43,7 @@ import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
 import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
+import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
   bootActiveZones,
   createRendererAdapter,
@@ -242,6 +243,17 @@ export interface BootOptions extends BootDependencies {
    */
   readonly inputTarget?: EventTarget;
   /**
+   * PLY-003: the element a left-click on the game view asks to lock the pointer on. Production leaves it unset
+   * and boot uses {@link BootOptions.canvas}, which is the element the game's clicks land on and the element
+   * `@rbr2/render-three` paints (INP-001's note "pointer lock is `PLY-003`'s to request on the canvas"). It is a
+   * seam for the same reason {@link BootOptions.inputTarget} is: the unit project runs in `node` with no DOM, so
+   * a case that wants to prove the request happens hands boot an object that records `requestPointerLock`.
+   * Omitting it in a test is not an error — with no `requestPointerLock` on the canvas nothing is requested, the
+   * boot report says so, and the camera still orbits from the unlocked client-coordinate diff.
+   */
+  readonly pointerLockCanvas?: PointerLockRequestTarget;
+
+  /**
    * CUT-001: the raw cutscene records to install (07 'Cutscenes'). Records rather than a loader:
    * `main.ts` supplies the shipped content pack and a test can hand boot a small one. Records the
    * parser rejects are reported and dropped — a bad cutscene must not stop the sim from booting.
@@ -352,6 +364,20 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         ? `${String(inputStats.listeners)} listeners attached`
         : "no host, no window, no document — every action reports inactive"),
   );
+
+  // PLY-003: the pointer-lock half of the camera gesture, attached next to the adapter whose lock state it
+  // reads. The request is the shell's and not the input package's (`docs/packets/INP-001.md:363`), and it is
+  // only a request — it carries no pointer motion and no camera number, and the gesture itself still arrives as
+  // `value("look")` whether the browser grants the lock (`movementX`/`movementY`) or refuses it
+  // (`clientX`/`clientY` diffs). That is what lets the shipped camera and this file's unit tests be the same
+  // code path: a headless boot never gets a lock and still orbits.
+  const pointerLock = attachPointerLockRequest({
+    canvas: deps.pointerLockCanvas ?? deps.canvas,
+    isLocked: (): boolean => input.stats.pointerLocked,
+    report: (line: string): void => {
+      messages.push(line);
+    },
+  });
 
   // 3. UI mount (07:131 step 3). The HUD consumes the bus built above and nothing else — no
   // system, no entity, no save (07:187: "the HUD ... consume those events; no game system imports
@@ -708,10 +734,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
    * are indistinguishable and the fault would never show. Hence the message, and hence
    * `test/player-movement.test.ts` pinning a staged non-zero yaw as well as zero.
    *
-   * In today's shipped build the answer is `0` for a different and honest reason: nothing in `apps/web` yet
-   * turns the `look` action into a `CameraCommand` (`grep -rn sendCameraCommand apps/web` finds no caller),
-   * so the rig never rotates and reports the yaw it booted with. The wiring is to the real source, so the
-   * basis follows the camera the moment that gesture lands.
+   * In today's shipped build that answer starts at the yaw the rig booted with, and it stays there only until
+   * the player says otherwise: since `PLY-003` the sole caller of `sendCameraCommand` is the gesture path in
+   * {@link createFixedRateLoop}, so nothing in `apps/web` can turn the camera out from under a player who has
+   * not touched the mouse. The basis is wired to the live rig state rather than to a frame counter, so it
+   * tracks the camera exactly as the player swings it.
    */
   const movementCameraYaw = (): number => {
     try {
@@ -799,6 +826,32 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const inputSystem: FixedLoopSystem = {
     name: "input",
     tick: (): void => {
+      // PLY-003: the camera gesture is sampled *before* the boundary below. `look` and `wheelDelta()` are
+      // per-tick integrals of what accrued *since the last* `beginTick()` — `beginTick` in
+      // `packages/input/src/keyboard-mouse.ts`, and CR-2's proposed rule in `docs/ws3/02_change_requests.md:135-136`:
+      // "Analogue values are per-tick integrals ... and read zero immediately after one"
+      // (`packages/shared/src/input.ts:44-49` says the same of `look`). Read after the reset, the camera would
+      // act on the *previous* tick's gesture, one tick late, and the last movement of a flick would be thrown
+      // away at the next boundary.
+      //
+      // The gesture rides this system rather than a fifth system of its own for the reason in the comment above:
+      // `renderer.sendCameraCommand` is the player's camera channel, and this is the only system whose whole
+      // purpose is the boundary that makes those samples meaningful — so "sample, then reset" cannot be
+      // reordered by whoever registers the next system. A separate system could only sit before the reset (the
+      // same job, one more row in `onSystemError`) or after it (a tick late).
+      //
+      // Two cases drop the gesture instead of sending it, and both drop rather than defer: while a cutscene holds
+      // the simulation the rig is not being stepped, so a queued gesture would swing the camera the moment the
+      // timeline resumed (PAL-2 requires the cutscene's framing to survive it); and while a device-loss rebuild is
+      // in flight the mounted adapter is being replaced, exactly as the frame pump holds still below.
+      if (!cutscene.simulationPaused && !recovering) {
+        for (const command of cameraGestureCommands({
+          look: input.value("look"),
+          wheel: input.wheelDelta(),
+        })) {
+          renderer.sendCameraCommand(command);
+        }
+      }
       input.beginTick();
     },
   };
@@ -993,6 +1046,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // re-`boot()`s on hot reload — without this every reload stacks a second set of keyboard listeners on
       // the same `window`, which reads as double presses.
       input.detach();
+      // PLY-003: the pointer-lock listener goes with the adapter's own, for the same hot-reload reason —
+      // `main.ts` re-`boot()`s on reload, and a second canvas listener would fire a second `requestPointerLock`
+      // per click on a canvas whose game has already been thrown away.
+      pointerLock.dispose();
+
       // PLY-004: `playerMovement` gets no line here because it has nothing to release — no listener, timer or
       // DOM node, only a last-intent and a facing value. Both of its ports are torn down by the lines around
       // it (the input manager above, the Rapier world below), which is what a plain tick system owes.

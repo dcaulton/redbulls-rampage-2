@@ -38,6 +38,12 @@ import {
   type PhysicsWorld,
 } from "./boot";
 import type { CapabilityProbe } from "./capability";
+import {
+  CAMERA_ORBIT_RADIANS_PER_PIXEL,
+  CAMERA_PITCH_RADIANS_PER_PIXEL,
+  CAMERA_ZOOM_METERS_PER_WHEEL_PIXEL,
+  type PointerLockRequestTarget,
+} from "./camera-gestures";
 import { DEFAULT_BOOT_ZONE_ID, playerCameraFraming } from "./renderer-setup";
 
 /**
@@ -215,10 +221,14 @@ interface FakeRenderer extends IRenderer {
   readonly entities: Map<string, RenderEntity>;
   readonly frames: RenderFrame[];
   /**
-   * ARCH-004 camera commands the loop sent. Boot sends none, and RNDR-004 is the reason it never will: the
-   * composition root hands the resolved framing to the adapter once, at construction, and afterwards only
-   * re-describes that framing through `RenderFrame.camera`. The command channel is the player's gesture
-   * channel (orbit/pitch/zoom off pointer lock), not a place a shell expresses a preference.
+   * ARCH-004 camera commands the loop sent. Since `PLY-003` the only thing that can fill this is the player's own
+   * gesture: the loop forwards `cameraGestureCommands()` — a left-drag as `yaw`/`pitch`, a wheel as `zoom` — and
+   * nothing else. The composition root still never states a framing preference on this channel; it hands the
+   * resolved framing to the adapter once, at construction, and afterwards only re-describes that framing through
+   * `RenderFrame.camera`. Interpreting, clamping and owning the resulting state stays `RNDR-004`'s.
+   *
+   * So a test that dispatches no pointer or wheel motion reads this as `[]` — which is a fact about that test's
+   * input, not evidence that the channel is unused.
    */
   readonly cameraCommands: CameraCommand[];
   /**
@@ -1711,3 +1721,249 @@ describe("input adapter at the composition root (INP-001)", () => {
   });
 });
 
+
+/**
+ * PLY-003: the player's pointer, at the composition root.
+ *
+ * `camera-gestures.test.ts` pins what one tick of pointer motion maps to, and `packages/input`'s own suite pins
+ * that `look` and `wheelDelta()` are the right numbers for a drag and a notch. What can only be proven here is
+ * the wiring: that the fixed loop forwards a left-drag as `yaw`/`pitch` and a wheel as a `zoom` to the renderer
+ * it actually built, that it samples *before* the `beginTick()` that zeroes those integrals, that a gesture is
+ * retired rather than repeated every tick, that nothing is forwarded while a cutscene holds the simulation, and
+ * that the canvas gets its pointer-lock request on a left click and loses that listener on `dispose()`.
+ *
+ * The mouse and wheel events are plain `Event`s carrying the fields `@rbr2/input`'s readers duck-type, for the
+ * same reason the block above stamps `code` onto `Event`: this project has no DOM (vitest.config.ts runs `node`).
+ */
+describe("camera gestures at the composition root (PLY-003)", () => {
+  /**
+   * A freeze short enough to end inside the last case — the 60s hold used above would still be gripping at its
+   * final assertion, and that case has to see the resume to prove nothing was banked for it.
+   */
+  const FREEZE_RECORD: Record<string, unknown> = {
+    cutscenes: [
+      {
+        id: "cutscene.freeze_frame",
+        cast: ["char.roger"],
+        steps: [{ type: "pauseGame" }, { type: "wait", ms: 100 }, { type: "resumeGame" }],
+      },
+    ],
+  };
+
+  /** A `mousedown`/`mousemove`/`mouseup` carrying the fields the adapter reads. */
+  const mouseEvent = (
+    target: EventTarget,
+    type: "mousedown" | "mousemove" | "mouseup",
+    fields: Record<string, unknown> = {},
+  ): void => {
+    target.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), { button: 0, ...fields }));
+  };
+
+  /** A wheel event; the absence of a `deltaMode` field is `@rbr2/input`'s signal for pixel deltas. */
+  const wheelEvent = (target: EventTarget, deltaY: number): void => {
+    target.dispatchEvent(Object.assign(new Event("wheel", { cancelable: true }), { deltaX: 0, deltaY }));
+  };
+
+  /**
+   * The canvas double for the pointer-lock half. `boot()` only measures the canvas and hands it to the
+   * (substituted) renderer, so an `EventTarget` with a counting `requestPointerLock` is both enough for the boot
+   * path and enough to assert on. It is deliberately a *different* `EventTarget` from the input target: the
+   * shell's listener asks for the lock, the adapter's listener learns whether it was granted.
+   */
+  function lockCanvas(options: { rejectRequest?: boolean } = {}): {
+    readonly pointerLockCanvas: PointerLockRequestTarget;
+    requests(): number;
+    click(button?: number): void;
+  } {
+    const target = new EventTarget();
+    let requests = 0;
+    (target as unknown as { requestPointerLock(): unknown }).requestPointerLock = (): unknown => {
+      requests += 1;
+      return options.rejectRequest === true ? Promise.reject(new Error("the player said no")) : undefined;
+    };
+    return {
+      pointerLockCanvas: target as unknown as PointerLockRequestTarget,
+      requests: () => requests,
+      click(button = 0): void {
+        target.dispatchEvent(Object.assign(new Event("mousedown", { cancelable: true }), { button }));
+      },
+    };
+  }
+  /** One boot with a real input target, a counting lock canvas, and a handle on the renderer's command log. */
+  async function gestureRig(options: { freeze?: boolean } = {}): Promise<{
+    target: EventTarget;
+    lock: ReturnType<typeof lockCanvas>;
+    bootRig: Awaited<ReturnType<typeof rig>>;
+    commands(): CameraCommand[];
+    grantLock(): void;
+  }> {
+    const target = new EventTarget();
+    const lock = lockCanvas();
+    const bootRig = await rig({
+      boot: {
+        inputTarget: target,
+        pointerLockCanvas: lock.pointerLockCanvas,
+        ...(options.freeze === true ? { cutsceneDefinitions: [FREEZE_RECORD] } : {}),
+      },
+    });
+    return {
+      target,
+      lock,
+      bootRig,
+      commands: () => bootRig.renderers[0]?.cameraCommands ?? [],
+      // `readPointerLockState` (packages/input/src/event-source.ts:284-289) reads the event target's
+      // `pointerLockElement` field — a real `pointerlockchange` carries one, node's bare `Event` does not.
+      grantLock(): void {
+        target.dispatchEvent(Object.assign(new Event("pointerlockchange"), { pointerLockElement: {} }));
+      },
+    };
+  }
+  it("forwards a left-drag as a yaw command and a pitch command on the tick it happened", async () => {
+    const { target, bootRig, commands } = await gestureRig();
+    // The `mousedown` has to carry coordinates: unlocked, `pointerTranslation` measures consecutive
+    // `clientX/clientY` against the anchor the button press left behind, and an anchor taken without them makes
+    // the first move read as no movement at all.
+    mouseEvent(target, "mousedown", { button: 0, clientX: 300, clientY: 200 });
+    mouseEvent(target, "mousemove", { clientX: 360, clientY: 230 });
+
+    bootRig.pump(1);
+    // One drag, two commands, yaw first (`docs/ws3/01_sequence.md` row 9), with the signs the rig's orbit wants.
+    expect(commands()).toEqual([
+      { kind: "yaw", deltaYaw: -60 * CAMERA_ORBIT_RADIANS_PER_PIXEL },
+      { kind: "pitch", deltaPitch: 30 * CAMERA_PITCH_RADIANS_PER_PIXEL },
+    ]);
+
+    // The timing half of the packet: the sample is taken before the `beginTick()` that zeroes `look`. Move that
+    // read after the boundary and this first assertion is empty — a camera one tick behind the mouse, losing the
+    // last movement of a flick at the end of it. And the gesture is retired, not repeated every tick: a mapper
+    // that remembered would orbit the level while the player held the button still.
+    bootRig.pump(4);
+    expect(commands()).toHaveLength(2);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("reads a pointer-lock move by `movementX`/`movementY` once the browser has granted the lock", async () => {
+    // The other half of row 9's "LMB drag + pointer-lock drag". With the cursor confined there are no client
+    // coordinates to diff, so the adapter switches to the browser's own per-event translation — and no button has
+    // to be held, which is what `lookGateOpen()`'s locked branch is for. The yaw sign is opposite to the case
+    // above because `movementX: -40` is a drag to the left.
+    const { target, bootRig, commands, grantLock } = await gestureRig();
+    grantLock();
+    expect(bootRig.handle.input.stats.pointerLocked).toBe(true);
+
+    mouseEvent(target, "mousemove", { movementX: -40, movementY: 12 });
+    bootRig.pump(1);
+    expect(commands()).toEqual([
+      { kind: "yaw", deltaYaw: 40 * CAMERA_ORBIT_RADIANS_PER_PIXEL },
+      { kind: "pitch", deltaPitch: 12 * CAMERA_PITCH_RADIANS_PER_PIXEL },
+    ]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("forwards a wheel notch as a zoom, in either direction, once per notch", async () => {
+    const { target, bootRig, commands } = await gestureRig();
+    wheelEvent(target, 40); // one notch away from the player: the shot widens
+    bootRig.pump(1);
+    expect(commands()).toEqual([{ kind: "zoom", deltaDistance: 40 * CAMERA_ZOOM_METERS_PER_WHEEL_PIXEL }]);
+
+    wheelEvent(target, -40);
+    bootRig.pump(1);
+    expect(commands()).toHaveLength(2);
+    expect(commands()[1]).toEqual({ kind: "zoom", deltaDistance: -40 * CAMERA_ZOOM_METERS_PER_WHEEL_PIXEL });
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("sends nothing at all for a still player", async () => {
+    // The rig keeps its own camera state, so an idle boot must not touch the command channel — a zero-delta
+    // command every tick would leave a camera with easing forever settling.
+    const { bootRig, commands } = await gestureRig();
+    bootRig.pump(10);
+    expect(commands()).toEqual([]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+  it("drops the gesture while a cutscene holds the simulation, and banks nothing for the resume", async () => {
+    // The rig is not stepped during a timeline, so a command sent now would swing the camera the moment the
+    // timeline ended — and `docs/ws3/01_sequence.md` row 9's framing has to survive the cutscene. Dropping rather
+    // than deferring is the decision; that it is really dropped, and not queued or replayed on resume, is what
+    // the pumps after `simulationPaused` goes false are for.
+    const { target, bootRig, commands } = await gestureRig({ freeze: true });
+    bootRig.pump(1);
+    expect(bootRig.handle.cutscene.request("cutscene.freeze_frame" as CutsceneId)).toBe(true);
+    expect(bootRig.handle.cutscene.simulationPaused).toBe(true);
+
+    mouseEvent(target, "mousedown", { button: 0, clientX: 100, clientY: 100 });
+    mouseEvent(target, "mousemove", { clientX: 400, clientY: 260 });
+    wheelEvent(target, 120);
+    bootRig.pump(2);
+    expect(commands()).toEqual([]);
+
+    // Input still ticks while the simulation is frozen (INP-001's rule), which is what consumes the gesture
+    // instead of leaving it held for the resume — 100ms of a 16ms clock is seven ticks, so the hold is over.
+    expect(bootRig.handle.input.stats.ticks).toBeGreaterThan(1);
+    bootRig.pump(12);
+    expect(bootRig.handle.cutscene.simulationPaused).toBe(false);
+    expect(commands()).toEqual([]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("asks for pointer lock on a left-click of the canvas, never on the other buttons, and stops when disposed", async () => {
+    const { lock, bootRig } = await gestureRig();
+    // Said at attach, so the overlay records which camera-input story this page is in.
+    expect(bootRig.handle.report.messages.some((m) => m.startsWith("camera-input:"))).toBe(true);
+
+    lock.click(2); // right is the context menu's, middle the page's — the same rule DEFAULT_BINDINGS applies
+    lock.click(1);
+    expect(lock.requests()).toBe(0);
+
+    lock.click(0);
+    expect(lock.requests()).toBe(1);
+
+    // Nothing has confirmed the lock, so a second click asks again; suppressing the *confirmed* case is the next
+    // test's job, and a browser treats a repeat request from the same element as a no-op.
+    lock.click(0);
+    expect(lock.requests()).toBe(2);
+
+    bootRig.handle.dispose();
+    lock.click(0);
+    expect(lock.requests()).toBe(2); // the listener went down with the handle
+    bootRig.stop();
+  });
+
+  it("does not ask again once the browser has confirmed the lock", async () => {
+    const { bootRig, lock, grantLock } = await gestureRig();
+    lock.click(0);
+    expect(lock.requests()).toBe(1);
+
+    grantLock();
+    expect(bootRig.handle.input.stats.pointerLocked).toBe(true);
+    lock.click(0);
+    expect(lock.requests()).toBe(1);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("boots, and says so once, when the browser refuses the lock", async () => {
+    // INP-001's constraint, honoured at the seam that has to honour it: a refused lock is a degraded camera, not
+    // a failed boot — the left-drag path above is what keeps working. So the report is the whole of the failure
+    // handling, and it is said once because every later click refuses the same way.
+    const target = new EventTarget();
+    const lock = lockCanvas({ rejectRequest: true });
+    const bootRig = await rig({ boot: { inputTarget: target, pointerLockCanvas: lock.pointerLockCanvas } });
+
+    lock.click(0);
+    lock.click(0);
+    await bootRig.settle();
+
+    expect(bootRig.handle.report.messages.filter((m) => m.includes("refused pointer lock"))).toHaveLength(1);
+    expect(bootRig.handle.loop).not.toBeNull();
+    bootRig.pump(2);
+    expect(bootRig.counts.render).toBeGreaterThan(0);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+});
