@@ -24,7 +24,9 @@ branch no keypress moved Roger**; and nothing in `packages/game-core` names Thre
 All eight gates are green on the branch: unit **60 files / 1,337 tests** · integration **12 / 77** ·
 `pnpm lint` · `pnpm typecheck` · `pnpm build` (index 893.41 kB raw / 236.01 kB gzip, rapier 4,336.73 kB) ·
 `pnpm test:e2e` **7 / 7** · `content:validate` 12 files / 446 records / 0 errors / 13 warnings ·
-`assets:validate` 1 manifest / 2 entries / 0 errors. Four paths outside its owned list moved and all four are
+`assets:validate` 1 manifest / 2 entries / 0 errors. The container gate is the ninth and is **not run** — this
+machine has no `docker` CLI (`PACKETS.md` Debt §5), and no `deploy/**` or build config moved. Four paths
+outside its owned list moved and all four are
 declared in its Verification V-1: the approved `IRenderer.getCameraState?()` amendment in `packages/shared`
 (plus its contract test), `packages/render-three` and `packages/testing`, and
 `test/zone-containment-physics.test.ts`, which had to drive containment through the keyboard once the
