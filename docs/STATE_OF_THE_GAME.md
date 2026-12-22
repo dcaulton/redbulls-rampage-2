@@ -102,7 +102,7 @@ work nobody has scoped — which is precisely the gap this page describes.
 | Product TypeScript | 22,238 lines |
 | Test TypeScript | 20,143 lines (1,137 unit + 39 integration + 7 browser assertions) |
 | Content JSON | 1,289 lines / 316 records — **none of it reaches the browser** |
-| Model assets | 2 `.glb` files, 64,844 bytes — **never fetched at runtime** |
+| Model assets | 2 `.glb` + 2 binders + 1 manifest, 68,831 bytes — **served at `/assets/characters/**` since `WRLD-005`, still never fetched at runtime** |
 | Merges that touched the game page | 6 of 30, all of them in Wave 1 |
 
 ## What closing the gap takes

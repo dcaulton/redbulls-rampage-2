@@ -29,6 +29,11 @@ artifacts/
 playwright-report/
 *.log
 
+# The served copy of the committed character assets. `pnpm build` runs `pnpm assets:sync`, which lays
+# this directory from `assets/characters/` inside the builder, so a host copy is a stale second
+# source — the same lie `dist/` above is, one stage earlier (WRLD-005 / D-736).
+apps/web/public/assets/
+
 # Repo metadata the build never reads
 .git/
 .github/
