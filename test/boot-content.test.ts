@@ -4,7 +4,8 @@
  * The packet's acceptance lines, in order:
  *  - `setActiveZones` receives the pack's zones, in pack order (nothing in `apps/web` names a zone);
  *  - the zone the save names is the one boot weights, when the pack contains it;
- *  - one render entity per prop record;
+ *  - every prop record reaches the render path exactly once — as its zone's prop geometry since WRLD-004
+ *    **D7**, as a global box only when the record names no zone (see the split assertions below);
  *  - a pack that supplies nothing falls back to the pre-WRLD-002 zone, and the overlay says so;
  *  - boot never throws on either path.
  *
@@ -25,9 +26,27 @@ import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content"
 import type { ActiveZone, SaveEnvelope } from "@rbr2/shared";
 import { SAVE_STORAGE_KEY, type StorageLike } from "@rbr2/game-core";
 import { MockRenderer } from "@rbr2/testing";
-import { boot, PLAYER_ENTITY_ID, type GameHandle } from "../apps/web/src/boot";
+import {
+  boot,
+  PLAYER_ENTITY_ID,
+  type BootOptions,
+  type GameHandle,
+} from "../apps/web/src/boot";
+// The fallback boot's zone id — named by the composition root, so this test quotes it rather than the
+// corridor's own string (`zone.hallway.main`, the hand-authored scene's id, is not the pack's hallway).
+import { DEFAULT_BOOT_ZONE_ID } from "../apps/web/src/renderer-setup";
 import { BLOCKABLE_SEMANTIC_TAGS } from "../apps/web/src/world-colliders";
 import type { CapabilityProbe } from "../apps/web/src/capability";
+
+/**
+ * The zone prop stub builder boot builds per mount and hands `createRenderer` (WRLD-004 **D7**).
+ *
+ * Read off boot's own seam rather than named out of `@rbr2/render-three`: a root integration test may name
+ * `@rbr2/shared`, `@rbr2/testing`, `@rbr2/game-core`, `@rbr2/cutscene`, `@rbr2/content`, `@rbr2/ui` and
+ * `@rbr2/input`, and the render package is deliberately not on that list (eslint.config.js). The rig only
+ * needs the argument the composition root declared for the builder it captures.
+ */
+type ZonePropStubBuilder = Parameters<NonNullable<BootOptions["createRenderer"]>>[1];
 
 /** The default fixed step (DEFAULT_FIXED_STEP_HZ = 60) in milliseconds. */
 const STEP_MS = 1000 / 60;
@@ -63,6 +82,29 @@ const SHIPPED: Pack = {
 const BLOCKABLE_SHIPPED_PROPS = SHIPPED_PROPS.filter((record) =>
   BLOCKABLE_SEMANTIC_TAGS.includes(String(record.semanticTag)),
 ).length;
+
+/**
+ * The shipped records that name a zone, and the ones that do not (WRLD-004 **D7**).
+ *
+ * This is the same question `boot()` asks — `groupPropRecordsByZone` buckets on a non-empty string `zoneId`,
+ * and a record it will not bucket is the only kind the global box path still draws. Written out here against
+ * the pack rather than read off the function under test, so the expectation moves when Content moves instead
+ * of restating today's implementation. Every shipped record supplies usable bounds, which the dedicated
+ * "cannot place" test below pins separately; that is what lets `props placed` here be the full record count.
+ */
+const ZONE_FED_PROPS = SHIPPED_PROPS.filter(
+  (record) => typeof record.zoneId === "string" && record.zoneId !== "",
+);
+const UNZONED_PROPS = SHIPPED_PROPS.filter((record) => !ZONE_FED_PROPS.includes(record));
+
+/** The zones the stub builder should claim, in first-seen pack order. */
+const PROP_ZONE_IDS = [...new Set(ZONE_FED_PROPS.map((record) => String(record.zoneId)))];
+/**
+ * The colour slots in `packages/render-three/src/prop-palette.ts` — counted there, written as a number
+ * here because this project may not import `@rbr2/render-three`. A zone's material batch must stay inside
+ * the palette so every material belongs to one zone root; the day the palette grows, this moves with it.
+ */
+const PALETTE_SLOTS = 17;
 
 /** A one-zone pack whose prop has a ground anchor that is *not* its bounds centre. */
 const ONE_ZONE: Pack = {
@@ -120,6 +162,13 @@ function saveInZone(zoneId: string): StorageLike {
 interface Rig {
   readonly handle: GameHandle;
   readonly renderer: MockRenderer;
+  /**
+   * The zone prop stub builder boot built for this mount and handed `createRenderer` (WRLD-004 **D7**).
+   * `MockRenderer` never calls it — it has no zone roots to build — so the zone half of the split is asserted
+   * by driving this builder the way `ZoneRoots` would, which is also the only way to see the geometry the
+   * renderer would have been handed without a GPU.
+   */
+  readonly propSource: ZonePropStubBuilder;
   readonly overlay: { textContent: string };
   /** Drive N animation frames, one fixed tick each. */
   run(frames: number): void;
@@ -138,13 +187,19 @@ async function bootPack(
 ): Promise<Rig> {
   const overlay = { textContent: "" };
   const renderer = new MockRenderer("webgl2", "medium");
+  // Captured rather than constructed here: whose zones the builder claims is boot's decision, so the rig has
+  // to read it off the argument the composition root actually passed.
+  let propSource: ZonePropStubBuilder | undefined;
 
   const handle = await boot({
     canvas: {} as unknown as HTMLCanvasElement,
     overlayRoot: {} as unknown as HTMLElement,
     debugRoot: overlay as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
-    createRenderer: () => renderer,
+    createRenderer: (_capability, propStubSource) => {
+      propSource = propStubSource;
+      return renderer;
+    },
     // No storage unless `savedZoneId` is given: without a save, which zone gets weight 1 is decided
     // by the pack's ordering alone.
     ...(options.savedZoneId === undefined ? {} : { storage: saveInZone(options.savedZoneId) }),
@@ -177,7 +232,9 @@ async function bootPack(
     }
   };
 
-  return { handle, renderer, overlay, run, stop };
+  const builder = propSource;
+  if (builder === undefined) throw new Error("boot mounted a renderer with no zone prop stub builder");
+  return { handle, renderer, propSource: builder, overlay, run, stop };
 }
 
 /** What the last `setActiveZones` call was handed. */
@@ -237,11 +294,32 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
     expect(zones.find((zone) => String(zone.zoneId) === first)?.weight).toBe(0);
   });
 
-  it("creates one render entity per shipped prop record, and one body per blockable record", async () => {
+  it("renders each shipped prop once — through its zone, not also as a global box — and one body per blockable record", async () => {
     const rig = await bootPack(SHIPPED);
     rig.run(1);
 
-    expect(propEntities(rig.renderer)).toEqual(SHIPPED_PROPS.map((record) => String(record.id)));
+    // WRLD-004 **D7**: a record that names a zone is built into that zone's own root, so the only records
+    // still entitled to a global box are the ones naming no zone — none, in the shipped pack. A prop listed
+    // by `propEntities` that is also zone-fed is the double-draw the packet forbids: a grey AABB sitting
+    // inside the wall the zone already drew.
+    expect(propEntities(rig.renderer)).toEqual(UNZONED_PROPS.map((record) => String(record.id)));
+    expect(
+      propEntities(rig.renderer).filter((id) =>
+        ZONE_FED_PROPS.some((record) => String(record.id) === id),
+      ),
+    ).toEqual([]);
+    // The identity, spelled out so a regression names itself: what the global path drew, plus every zone-fed
+    // record, is the pack — each exactly once.
+    expect(propEntities(rig.renderer).length + ZONE_FED_PROPS.length).toBe(SHIPPED_PROPS.length);
+
+    // And the boot log prints both halves rather than one blurred number.
+    const loaded =
+      rig.handle.report.messages.find((message) => message.startsWith("content-loaded:")) ?? "";
+    expect(loaded).toContain(`${String(SHIPPED_PROPS.length)}/${String(SHIPPED_PROPS.length)} props placed`);
+    expect(loaded).toContain(
+      `(${String(UNZONED_PROPS.length)} global + ${String(ZONE_FED_PROPS.length)} zone)`,
+    );
+
     // Every render entity is a prop or the player: colliders are bodies, not render entities, so the
     // two lists stay distinguishable (`propEntities` reads renderer calls only, never the world).
     expect(
@@ -251,12 +329,101 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
       ),
     ).toBe(true);
     // WRLD-001: the capsule plus one fixed body per blockable record. The one record that is not
-    // counted here is the bus stop, tagged `decoration` — paint, and meant to stay paint (D-723).
+    // counted here is the bus stop, tagged `decoration` — paint, and meant to stay paint (D-723). That
+    // count is deliberately unchanged by WRLD-004: the split is a render-path decision, and the physics side
+    // never learned about it, which is what this line still proves.
     expect(BLOCKABLE_SHIPPED_PROPS).toBe(SHIPPED_PROPS.length - 1);
     expect(rig.handle.physics.world.status().bodyCount).toBe(1 + BLOCKABLE_SHIPPED_PROPS);
     expect(rig.overlay.textContent).toContain(
       `colliders: ${String(BLOCKABLE_SHIPPED_PROPS)} of ${String(SHIPPED_PROPS.length)} props`,
     );
+  });
+
+  it("hands the renderer a builder claiming the pack's prop zones, and each one builds geometry", async () => {
+    // The other half of **D7**, at the seam `MockRenderer` cannot show: the builder boot constructed for the
+    // mount. Its claimed zones are exactly the zones the pack gives props to — the same set the entity split
+    // above was computed from, which is the point — and each claimed zone really yields parts, not an empty
+    // root. A zone the pack says nothing about builds nothing: with content loaded there is no hand-written
+    // corridor to fall back on (**D8**), and acceptance 10 wants that absence reported, not papered over.
+    const rig = await bootPack(SHIPPED);
+
+    expect([...rig.propSource.source.propZoneIds]).toEqual(PROP_ZONE_IDS);
+    // Both shipped zones carry props, so a builder that quietly claimed one of them would show up here.
+    // Sorted because the two orders are unrelated: props arrive in pack order, zones in theirs.
+    expect([...PROP_ZONE_IDS].sort()).toEqual(
+      [...new Set(SHIPPED_ZONES.map((record) => String(record.id)))].sort(),
+    );
+
+    for (const zoneId of PROP_ZONE_IDS) {
+      const recordCount = ZONE_FED_PROPS.filter((record) => String(record.zoneId) === zoneId).length;
+      // The pack's record ids arrive as plain strings; the stub-builder seam takes the
+      // `` `zone.${string}` `` template (ARCH-004), so this is the same widening `saveInZone` admits.
+      const stub = rig.propSource(zoneId as `zone.${string}`);
+      expect(stub, zoneId).not.toBeNull();
+      const report = rig.propSource.source.reportFor(zoneId);
+      expect(report?.zones, zoneId).toBe(1);
+      expect(report?.parts ?? 0, zoneId).toBeGreaterThan(0);
+      // Every record the zone holds either modelled or was named — nothing is silently dropped.
+      expect((report?.props ?? 0) + (report?.unplaceable.length ?? 0), zoneId).toBe(recordCount);
+    }
+    expect(rig.propSource.source.builtZoneIds).toEqual(PROP_ZONE_IDS);
+    expect(rig.propSource("zone.a_zone_nobody_shipped")).toBeNull();
+  });
+
+  it("reports the shipped pack's geometry in exact numbers, with nothing dropped quietly", async () => {
+    // The packet's acceptance 4 as arithmetic. Every expectation is either read off the pack or written
+    // out as a sum, so Content moving moves the test instead of moving the goalposts: `byTag` is what the
+    // records actually carry, and 143 is that histogram times the grammar's part table — `floor` 14×2 +
+    // `wall` 12×1 + `locker` 9×6 + `equipment` 6×3 + `door` 4×3 + `sign` 3×2 + `furniture` 2×4 +
+    // `stair` 1×4 + `decoration` 1×1. The part table itself is pinned against the shipped constant in
+    // `packages/render-three/src/budgets.test.ts`; this project may not import `@rbr2/render-three`, so
+    // the table cannot be multiplied out here, and the pair of files is what makes "52 props produced
+    // 143 zone parts" a checkable sentence rather than a screenshot.
+    const rig = await bootPack(SHIPPED);
+    // `totalReport()` aggregates the zones the builder was actually asked for, so ask for all of them.
+    const stubs = PROP_ZONE_IDS.map((zoneId) => rig.propSource(zoneId as `zone.${string}`));
+    expect(stubs.every((stub) => stub !== null)).toBe(true);
+
+    const totals = rig.propSource.source.totalReport();
+    expect(totals.zones).toBe(PROP_ZONE_IDS.length);
+    expect(totals.props).toBe(ZONE_FED_PROPS.length);
+    expect(totals.parts).toBe(143);
+    expect(totals.unplaceable).toEqual([]);
+    expect(totals.unknownTags).toEqual([]);
+    expect(totals.outOfBounds).toEqual([]);
+    expect(totals.triggers).toEqual([]);
+    expect(totals.byTag).toEqual({
+      decoration: 1,
+      door: 4,
+      equipment: 6,
+      floor: 14,
+      furniture: 2,
+      locker: 9,
+      sign: 3,
+      stair: 1,
+      wall: 12,
+    });
+    // Yaw is reported, never applied per part: two records ask for it, and both are the notice boards.
+    expect(totals.yawRequested).toEqual(
+      SHIPPED_PROPS.filter((record) => Number(record.yawRadians ?? 0) !== 0)
+        .map((record) => String(record.id))
+        .sort(),
+    );
+    expect(totals.yawRequested).toHaveLength(2);
+    // And the budget sentence: 143 prop draw calls against the WebGL2 ceiling of 450 — under a third of
+    // it, with the blockout and characters still to come. An inequality, because the ceiling belongs to
+    // `@rbr2/render-three`; the arithmetic against the real limit object is the budgets test's job.
+    expect(totals.parts).toBeLessThan(450);
+    // Acceptance 3 counted rather than assumed: the 143 parts are drawn from a shared geometry cache — 97
+    // distinct boxes, not one `BoxGeometry` per mesh — and no zone's material batch is bigger than the
+    // shared palette, which is why a cross-zone fade cannot travel through a material two zone roots hold
+    // in common. The palette itself (17 flat, unlit slots) is `packages/render-three/src/prop-palette.ts`.
+    expect(totals.geometries).toBe(97);
+    expect(totals.geometries).toBeLessThan(totals.parts);
+    const materialsPerZone = PROP_ZONE_IDS.map(
+      (zoneId) => rig.propSource.source.reportFor(zoneId)?.materials ?? 0,
+    );
+    expect(materialsPerZone.every((count) => count > 0 && count <= PALETTE_SLOTS)).toBe(true);
   });
 
   it("names the pack on the overlay without eating the segments that follow it", async () => {
@@ -337,6 +504,22 @@ describe("WRLD-002 — a pack that supplies nothing", () => {
     expect(propEntities(rig.renderer)).toEqual([]);
     expect(rig.handle.physics.world.status().bodyCount).toBe(1);
     expect(rig.overlay.textContent).not.toContain("colliders:");
+  });
+
+  it("still hands the renderer a builder, and the only zone it builds is the fallback's", async () => {
+    // **D8** at the pack seam. With no content the zone on screen is the hand-drawn corridor, so that is the
+    // one zone allowed prop geometry — from `FALLBACK_PROP_GEOMETRY`, not from the pack, which is why the
+    // builder claims no prop zone of its own. The second line is the half that matters on a *loaded* boot and
+    // is checked here because this is the boot that owns the fallback: a zone nothing describes builds
+    // nothing, rather than quietly borrowing the hallway.
+    const rig = await bootPack(EMPTY);
+    rig.run(1);
+
+    // The zone on screen and the zone allowed prop geometry are the same one — the corridor boot fell back to.
+    expect(String(activeZones(rig.renderer)[0]?.zoneId)).toBe(DEFAULT_BOOT_ZONE_ID);
+    expect([...rig.propSource.source.propZoneIds]).toEqual([]);
+    expect(rig.propSource(DEFAULT_BOOT_ZONE_ID)).not.toBeNull();
+    expect(rig.propSource("zone.north_entrance")).toBeNull();
   });
 
   it("reaches the loop on both paths — a content failure never kills boot", async () => {

@@ -17,8 +17,14 @@
  * strips as emissive surfaces. It deliberately installs **no** dynamic light of its
  * own (lights are scene-level in `ThreeRenderer`, so the per-zone light count stays at
  * zero), and it uses no textures, so the WebGL2 fallback path (D-714) is exercised
- * without an asset pipeline. Real hallway content — lockers, alcoves, signage, prop
- * anchors — is CONTENT-002's deliverable and will replace this file's builder.
+ * without an asset pipeline. What has changed since this file was written (**WRLD-004**
+ * **D8**): shipped zones are no longer this builder's job. `zone.north_entrance` and
+ * `zone.hallway_north_1` draw content-fed geometry built from their prop records by
+ * `zonePropStubBuilder` (`prop-geometry.ts`), which `apps/web` installs as
+ * `ThreeRendererOptions.zoneStubFor`; `apps/web`'s `hallwayFallbackStub` wraps it with
+ * this blockout so it is reached only when a pack yields no usable zone at all. That is
+ * the role this header always claimed ("fallback stub") — the builder itself is unchanged,
+ * including `HALLWAY_STUB_RENDERABLES = 10`.
  */
 
 import { BoxGeometry, Color, Group, Mesh, MeshStandardMaterial } from "three";

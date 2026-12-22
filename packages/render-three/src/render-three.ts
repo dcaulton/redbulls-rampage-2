@@ -126,6 +126,7 @@ import {
 } from "./resources";
 import { DEFAULT_BACKEND_LOADERS } from "./three-backends";
 import { createPooledMarker, VfxLedger } from "./vfx-ledger";
+import { emptyPropGeometryReport, type PropGeometryReport, type ZonePropGeometrySource } from "./prop-geometry";
 import { ZoneRoots, type ZoneStubBuilder } from "./zone-roots";
 
 /** Scene background while the palette work (06 "color palette") is unowned. */
@@ -156,6 +157,15 @@ export interface ThreeRendererOptions {
   readonly backends?: BackendLoaderMap;
   /** Zone content builder. Defaults to the hallway blockout plus nothing for other zones. */
   readonly zoneStubFor?: ZoneStubBuilder;
+  /**
+   * Where the zone prop counts reported by {@link RendererStats.propGeometry} come from (WRLD-004).
+   *
+   * This is a *reporting* option, not a rendering one: the geometry itself already arrives through
+   * `zoneStubFor`, because `zonePropStubBuilder` returns the same builder with a source attached.
+   * Left unset, the stat reports an empty report rather than guessing a count from the scene graph —
+   * the same rule `ResourceLedger` states for `stats`: it never changes what is drawn.
+   */
+  readonly propGeometrySource?: Pick<ZonePropGeometrySource, "totalReport">;
   /** Where warnings go. Defaults to `console.warn` (the lint config allows warn/error). */
   readonly warn?: (message: string) => void;
   /**
@@ -215,6 +225,15 @@ export interface RendererStats {
   readonly vfxDropped: number;
   /** Renderables the adapter built — the number the draw-call budget is checked against. */
   readonly sceneRenderables: number;
+  /**
+   * The zone prop geometry this adapter was given (WRLD-004).
+   *
+   * Reported, never derived from the scene graph: these are the counts the grammar claims for the
+   * records the shell handed in, which is what makes "52 props produced 143 zone parts" a checkable
+   * statement rather than a screenshot. An adapter built without a `propGeometrySource` reports the
+   * empty report, not a zero it invented.
+   */
+  readonly propGeometry: PropGeometryReport;
   /** Committed character assets resident in the adapter's cache (RNDR-002). */
   readonly characterAssets: number;
   /**
@@ -241,9 +260,15 @@ export interface DebugLabel {
 }
 
 /**
- * The only zone with blockout content in 001a. Every other zone resolves to `null`,
- * which `ZoneRoots` reports as a warning and then renders nothing for — the honest
- * state until CONTENT-002 delivers blockout data.
+ * The labelled fallback for a pack with no usable zone — WRLD-004 **D8**'s demotion, comment-only.
+ *
+ * This was written as "the only zone with blockout content in 001a", which stopped being the useful
+ * description the moment CONTENT-001 shipped 52 prop records: a shipped zone is now drawn by content-fed
+ * geometry built by `zonePropStubBuilder` (`prop-geometry.ts`), which `apps/web` installs as
+ * `ThreeRendererOptions.zoneStubFor`. What remains here is the rung *below* content — the boot path where
+ * a pack yields no usable zone at all, which `boot.ts` labels `content: FALLBACK stub` rather than letting
+ * it pass as the real world (**D-723**). Every other zone resolves to `null`, which `ZoneRoots` warns about
+ * and then renders nothing for.
  */
 export const DEFAULT_ZONE_STUB_FOR: ZoneStubBuilder = (zoneId) =>
   isHallwayMainZone(zoneId) ? buildHallwayMainStub() : null;
@@ -271,6 +296,8 @@ export class ThreeRenderer implements IRenderer {
   private readonly entities = new Map<EntityId, EntityVisual>();
   private readonly labels = new Map<EntityId, string>();
   private readonly zones: ZoneRoots;
+  /** The zone prop counts `stats.propGeometry` reports; never re-derived from the graph. */
+  private readonly propGeometrySource: Pick<ZonePropGeometrySource, "totalReport"> | undefined;
   private readonly vfx: VfxLedger;
   private readonly budgetMonitor: BudgetMonitor;
   /** `null` when no `characterSource` was configured — the box-only, no-glb mode. */
@@ -372,6 +399,10 @@ export class ThreeRenderer implements IRenderer {
     this.scene.add(this.zoneRoot, this.entityRoot, this.vfxRoot, hemisphere, key, this.camera);
 
     this.zones = new ZoneRoots(this.zoneRoot, options.zoneStubFor ?? DEFAULT_ZONE_STUB_FOR, this.ledger, warn);
+    // Reporting only: the geometry reached this adapter through `zoneStubFor`. A caller that hands in
+    // `zonePropStubBuilder(...)` without this option still renders correctly and reports nothing, which
+    // is why `apps/web` passes the same object twice rather than this reading the builder (WRLD-004 D1).
+    this.propGeometrySource = options.propGeometrySource;
 
     // Pooled VFX marker resources: allocated once per adapter, shared by every cue.
     const markerGeometry = this.ledger.adopt(new SphereGeometry(VFX_MARKER.radius, 10, 8));
@@ -784,6 +815,7 @@ export class ThreeRenderer implements IRenderer {
       vfxActive: this.vfx.activeCount(),
       vfxDropped: this.vfx.droppedCount(),
       sceneRenderables: this.sceneRenderables(),
+      propGeometry: this.propGeometrySource?.totalReport() ?? emptyPropGeometryReport(),
       characterAssets: this.characters?.stats.assets ?? 0,
       characterInstances: this.characterInstances(),
       characterDrawCalls: this.characterDrawCalls(),

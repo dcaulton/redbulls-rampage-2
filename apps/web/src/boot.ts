@@ -38,7 +38,12 @@ import {
 } from "@rbr2/game-core";
 import { createKeyboardMouseInput, type KeyboardMouseInput } from "@rbr2/input";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
-import type { BackendLoaderMap, CameraAuthority, CameraInitialFraming } from "@rbr2/render-three";
+import type {
+  BackendLoaderMap,
+  CameraAuthority,
+  CameraInitialFraming,
+  ZonePropStubBuilder,
+} from "@rbr2/render-three";
 import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
@@ -47,6 +52,7 @@ import { attachPointerLockRequest, cameraGestureCommands, type PointerLockReques
 import {
   bootActiveZones,
   createRendererAdapter,
+  hallwayFallbackStub,
   packZoneIds,
   planPropEntities,
   playerCameraFraming,
@@ -54,6 +60,7 @@ import {
   recoveryCapability,
   withContentSegment,
   withOverlaySegment,
+  zonePropSourceFromRecords,
 } from "./renderer-setup";
 import {
   collidersFromPropRecords,
@@ -168,7 +175,19 @@ export interface PhysicsBinding {
  */
 export interface BootOptions extends BootDependencies {
   readonly capabilityProbe?: CapabilityProbe;
-  readonly createRenderer?: (capability: RendererCapability) => IRenderer;
+  /**
+   * Builds the renderer for a decided capability.
+   *
+   * The second argument is the WRLD-004 zone prop stub builder for this mount — the content pack's prop
+   * records as the geometry the zones are drawn from. The production factory forwards it to
+   * `createRendererAdapter`; a substitute can ignore it, which is why boot hands it over rather than
+   * reaching into the adapter itself. A fresh builder is made per mount (see `mountRenderer`), so a
+   * D-714 rebuild never inherits the batches the adapter it replaces had already freed.
+   */
+  readonly createRenderer?: (
+    capability: RendererCapability,
+    propStubSource: ZonePropStubBuilder,
+  ) => IRenderer;
   readonly createPhysics?: () => PhysicsBinding;
   /**
    * GPU backend loaders for the render adapter — the seam RNDR-001a opened for a browser-free
@@ -491,7 +510,29 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const contentProps = deps.contentProps ?? [];
   const contentCharacters = deps.contentCharacters ?? [];
   const zoneIds = packZoneIds(contentZones);
-  const propPlan = planPropEntities(contentProps);
+  const usingFallback = zoneIds.length === 0;
+  // WRLD-004: the same records also draw the zones themselves. `zonePropSourceFromRecords` buckets them by
+  // `zoneId` and becomes the adapter's `zoneStubFor`, so a zone's walls, lockers and doors come from the
+  // pack instead of from one grey box per record in `mountRenderer`'s loop. The hand-written hallway is
+  // offered only on the labelled fallback boot: with a pack loaded, a zone the pack says nothing about is a
+  // content fault the adapter should warn about, not a corridor to paper over it with (**D8**). One builder
+  // is made per mount — see `newPropStubSource` — because zone geometry belongs to the adapter that built it.
+  const newPropStubSource = (): ZonePropStubBuilder =>
+    zonePropSourceFromRecords(contentProps, {
+      warn: (message) => messages.push(`prop-geometry: ${message}`),
+      ...(usingFallback ? { fallbackFor: hallwayFallbackStub } : {}),
+    });
+  // The split (WRLD-004 **D7**): a prop is drawn either by the zone that owns its `zoneId` or by the global
+  // box path, never both. The set comes off the records themselves (`propZoneIds`), so the two halves of the
+  // decision cannot drift apart when Content ships a third zone. `planPropEntities` keeps the zone-fed boxes
+  // in `zoneOwned` so the reported total still adds up to the records handed in.
+  const propStubSource = newPropStubSource();
+  const propZoneFedZones = new Set(propStubSource.source.propZoneIds);
+  const propPlan = planPropEntities(contentProps, propZoneFedZones);
+  // The reported total counts both halves: a prop drawn by its own zone is as placed as a prop drawn by the
+  // global box path. `propsPlaced === contentProps.length - propPlan.unusable.length` is the identity the
+  // smoke test asserts (test/boot-content.test.ts), and this is the line that keeps it honest.
+  const propsPlaced = propPlan.entities.length + propPlan.zoneOwned.length;
   // WRLD-001 (D-723, D-734): which of those props become fixed collider bodies, planned next to the
   // render planning so both readings of the same pack are decided and reported on one stage.
   // A blockable record without `bounds` is a throw — `content:validate` owns that case (D-724) — but
@@ -507,7 +548,6 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         "this pack should have been refused by content:validate (D-724)",
     );
   }
-  const usingFallback = zoneIds.length === 0;
   const bootZones = bootActiveZones(contentZones, save.current().progress.currentZoneId);
   const contentSegment = usingFallback
     ? "content: FALLBACK stub"
@@ -522,7 +562,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
 
   const createRenderer =
     deps.createRenderer ??
-    ((cap: RendererCapability): IRenderer =>
+    ((cap: RendererCapability, propSource: ZonePropStubBuilder): IRenderer =>
       createRendererAdapter(cap, deps.backendLoaders, {
         ...(deps.rendererWarn !== undefined ? { warn: deps.rendererWarn } : {}),
         // RNDR-004: the rig comes up framed, and it is the rig that owns the framing from the first claim
@@ -530,11 +570,27 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         // removes `apps/web`'s copy of the camera numbers.
         initialCameraFraming: cameraFraming,
         ...(deps.cameraAuthority !== undefined ? { cameraAuthority: deps.cameraAuthority } : {}),
+        // WRLD-004: the zones draw themselves from the pack. `propGeometrySource` is not a second opinion
+        // on the same data — it is what lets the adapter stream a zone's geometry in with the zone — so both
+        // seams are passed together, from one builder, or the two would disagree mid-stream.
+        zonePropStubBuilder: propSource,
       }));
+
+  /**
+   * The zone prop geometry each mounted adapter owns, so its teardown frees its batches.
+   *
+   * Keyed weakly: an entry dies with the adapter it belongs to. Boot owns both lifetimes (it builds the
+   * builder and it disposes the adapter), so leaving a source undisposed would keep a built zone root alive
+   * past the renderer that mounted it — which is exactly the state a D-714 rebuild must not inherit.
+   */
+  const propStubSources = new WeakMap<IRenderer, ZonePropStubBuilder>();
 
   /** Build one renderer from `mounted`, bring it up on the canvas, and populate its zones. */
   const mountRenderer = async (mounted: RendererCapability): Promise<IRenderer> => {
-    const instance = createRenderer(mounted);
+    // One builder per mount: the geometry it builds is freed with the adapter that built it.
+    const propSource = newPropStubSource();
+    const instance = createRenderer(mounted, propSource);
+    propStubSources.set(instance, propSource);
     await instance.init(deps.canvas, {
       qualityTier: mounted.qualityTier,
       // Selection is the composition root's job, so the decided backend is pinned rather than
@@ -546,8 +602,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     if (instance.backend !== mounted.backend || instance.qualityTier !== mounted.qualityTier) {
       // Nothing else will dispose it: this instance was never assigned to `renderer`, so neither
       // `recoverFromDeviceLoss` nor `GameHandle.dispose` can reach it, and a context that stays
-      // behind a rejected boot is a leak with a GPU resource in it.
+      // behind a rejected boot is a leak with a GPU resource in it. Its zone geometry goes the same way.
       instance.dispose();
+      propStubSources.get(instance)?.source.dispose();
       throw new Error(
         `renderer identity mismatch: boot decided ${debugOverlayIdentity(mounted.backend, mounted.qualityTier)}, ` +
           `the mounted adapter reports ${debugOverlayIdentity(instance.backend, instance.qualityTier)}`,
@@ -559,11 +616,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       instance.resize(lastSurface.width, lastSurface.height, lastSurface.dpr);
     }
     await instance.setActiveZones(bootZones);
-    // One render entity per placeable prop, so the world stops being paint-only (WRLD-002).
-    // These are the records' own AABBs as boxes, not prop geometry: `semanticTag`-driven
-    // colliders are WRLD-001's and real meshes (plus demoting the hallway stub's own boxes) are
-    // WRLD-004's. Doing it here rather than in the adapter keeps the content→entity mapping in
-    // the composition root, where a test can see it (see `test/boot-content.test.ts`).
+    // One render entity per prop the zones do not draw themselves (WRLD-002, split by WRLD-004 **D7**).
+    // These are the records' own AABBs as boxes, not prop geometry: `semanticTag`-driven colliders are
+    // WRLD-001's, and `propPlan.zoneOwned` — the records whose geometry the zone root now builds — never
+    // reaches this loop. Doing it here rather than in the adapter keeps the content→entity mapping in the
+    // composition root, where a test can see it (see `test/boot-content.test.ts`).
     for (const entity of propPlan.entities) {
       instance.createOrUpdateEntity(entity);
     }
@@ -593,6 +650,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         // was disposed with it, so nothing can mount this one. A GPU context nobody owns is one the
         // page cannot get back, so it is released here instead of being handed to a dead handle.
         next.dispose();
+        propStubSources.get(next)?.source.dispose();
         return;
       }
       renderer = next;
@@ -607,8 +665,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         `GPU device lost on ${mounted.backend}; the frame was rebuilt on ${next.backend} without a restart (D-714).`,
       );
       // Only after the replacement is live: disposing the loser while it is still mounted
-      // would turn the next frame into a RendererDisposedError.
+      // would turn the next frame into a RendererDisposedError. Its zone geometry goes with it —
+      // the replacement mounted its own (see `mountRenderer`), so nothing still holds the old roots.
       lost.dispose();
+      propStubSources.get(lost)?.source.dispose();
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       messages.push(
@@ -645,7 +705,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     "content-loaded",
     usingFallback
       ? `FALLBACK: ${bootZones.map((zone) => zone.zoneId).join(", ")} + player capsule — the content pack supplied no usable zone, so this is the pre-WRLD-002 stub path`
-      : `${bootZones.map((zone) => zone.zoneId).join(", ")} + player capsule; content pack: ${zoneIds.length} zones, ${propPlan.entities.length}/${contentProps.length} props placed, ${contentCharacters.length} characters` +
+      : `${bootZones.map((zone) => zone.zoneId).join(", ")} + player capsule; content pack: ${zoneIds.length} zones, ${propsPlaced}/${contentProps.length} props placed` +
+        // WRLD-004 **D7**: the global/zone split is shown rather than folded into one number, so whoever
+        // reads the overlay can tell "the zone draws two props" from "two grey boxes were rendered".
+        (propZoneFedZones.size > 0
+          ? ` (${propPlan.entities.length} global + ${propPlan.zoneOwned.length} zone)`
+          : "") +
+        `, ${contentCharacters.length} characters` +
         (propPlan.unusable.length > 0 ? `; unplaced: ${propPlan.unusable.join(", ")}` : ""),
   );
 
@@ -1061,6 +1127,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       cutscene.dispose();
       hud?.dispose();
       renderer.dispose();
+      // And the zone geometry that adapter mounted (WRLD-004): boot owns both lifetimes, so freeing the
+      // builder here is the difference between "the page can be thrown away" and "it can be re-mounted".
+      propStubSources.get(renderer)?.source.dispose();
       // Frees the Rapier world's WASM handles; a booted game left alive across a
       // hot reload would otherwise leak one world per reload.
       physics.world.dispose();

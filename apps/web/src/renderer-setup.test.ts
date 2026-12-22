@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { RendererCapability, Transform } from "@rbr2/shared";
-import { createRendererAdapter, playerCameraFraming } from "./renderer-setup";
+import {
+  createRendererAdapter,
+  hallwayFallbackStub,
+  planPropEntities,
+  playerCameraFraming,
+  zonePropSourceFromRecords,
+} from "./renderer-setup";
 
 /**
  * The shell's two remaining camera jobs (RNDR-004).
@@ -225,5 +231,156 @@ describe("createRendererAdapter", () => {
     expect(adapter.backend).toBe("webgl2");
     expect(adapter.qualityTier).toBe("high");
   });
+
+  it("accepts a zone prop stub builder alongside the camera options and reports its totals", () => {
+    // WRLD-004: boot hands this seam two things at once — the builder that draws the zones, and the source the
+    // stats line reads. A forward that drops the second leaves the overlay reporting an empty geometry table for
+    // a scene that is visibly full, so the pair is asserted through the adapter rather than on the options bag.
+    const source = zonePropSourceFromRecords([
+      propRecord("prop.wall.north_01", "zone.hallway_north_1"),
+      propRecord("prop.locker.north_01", "zone.north_entrance"),
+    ]);
+    const adapter = createRendererAdapter(capability, loaders, {
+      zonePropStubBuilder: source,
+      initialCameraFraming: { presetId: "wide" },
+    });
+    expect(adapter.backend).toBe("webgl2");
+    expect(cameraOf(adapter).state.presetId).toBe("wide");
+    // Nothing has streamed in yet, so the adapter has asked the builder for no zone and reports an empty table.
+    expect(propGeometryOf(adapter).props).toBe(0);
+    // Building a zone through the builder boot holds is what the adapter reports afterwards — the same object,
+    // not a copy made at construction.
+    expect(source("zone.north_entrance")).not.toBeNull();
+    expect(propGeometryOf(adapter).props).toBe(1);
+  });
 });
+
+/**
+ * WRLD-004 — the shell's half of "the zones draw themselves".
+ *
+ * Three helpers, one per decision: `zonePropSourceFromRecords` (the render-side builder fed by the validated
+ * pack), `hallwayFallbackStub` (the labelled fallback, reachable only from the no-content boot path), and
+ * `planPropEntities`' split, which is what stops a content-covered zone from receiving both its zone geometry and
+ * a global grey box.
+ */
+
+/** A record shaped like `packages/content/json/props/*.json` after validation. */
+function propRecord(id: string, zoneId: string): Record<string, unknown> {
+  return {
+    id,
+    zoneId,
+    kind: "generic",
+    semanticTag: "wall",
+    position: { x: 0, y: 0, z: -6 },
+    bounds: { min: { x: -1, y: 0, z: -6.1 }, max: { x: 1, y: 3, z: -5.9 } },
+  };
+}
+
+/** The prop-geometry totals the dev overlay reads — off the adapter, not off a second builder. */
+function propGeometryOf(adapter: unknown): { readonly zones: number; readonly props: number } {
+  return (
+    adapter as unknown as {
+      stats: { propGeometry: { readonly zones: number; readonly props: number } };
+    }
+  ).stats.propGeometry;
+}
+
+describe("zonePropSourceFromRecords", () => {
+  it("is a callable builder that names the zones it holds records for", () => {
+    const source = zonePropSourceFromRecords([
+      propRecord("prop.wall.north_01", "zone.hallway_north_1"),
+      propRecord("prop.door.north_entrance_main", "zone.north_entrance"),
+    ]);
+    expect(typeof source).toBe("function");
+    // The set boot plans against: it is built from the records, so it is known before a single zone streams.
+    expect([...source.source.propZoneIds].sort()).toEqual([
+      "zone.hallway_north_1",
+      "zone.north_entrance",
+    ]);
+    expect(source("zone.hallway_north_1")).not.toBeNull();
+    expect(source("zone.hallway.main")).toBeNull();
+  });
+
+  it("routes the render package's warnings to the sink boot supplies", () => {
+    // A zone whose records are all unusable warns rather than inventing geometry. The shell owns where that
+    // report goes — the dev overlay and console boot wired, not a console.error the package chose alone.
+    const warnings: string[] = [];
+    const source = zonePropSourceFromRecords(
+      [{ id: "prop.wall.no_bounds", zoneId: "zone.hallway_north_1" }],
+      { warn: (message) => warnings.push(message) },
+    );
+    expect(source("zone.hallway_north_1")).toBeNull();
+    expect(warnings.join("\n")).toContain("zone.hallway_north_1");
+  });
+});
+
+describe("hallwayFallbackStub", () => {
+  it("answers for the hallway zone and for nothing else", () => {
+    // D8: the blockout stays available as the labelled fallback for a pack with no usable zone. What it must not
+    // do is grow into a default for zones it has never heard of — that is the silent fallback D-723 killed.
+    const stub = hallwayFallbackStub("zone.hallway.main");
+    expect(stub).not.toBeNull();
+    expect(stub?.root.children.length).toBeGreaterThan(0);
+    expect(hallwayFallbackStub("zone.north_entrance")).toBeNull();
+    expect(hallwayFallbackStub("zone.hallway_north_1")).toBeNull();
+  });
+});
+
+describe("planPropEntities — the WRLD-004 zone split", () => {
+  const records = [
+    propRecord("prop.wall.north_01", "zone.hallway_north_1"),
+    propRecord("prop.door.north_entrance_main", "zone.north_entrance"),
+    propRecord("prop.bench.uncovered_park", "zone.park_lot"),
+  ];
+
+  it("leaves every record in the global list when no zone is content-covered", () => {
+    // The fallback boot, and any adapter built without a builder: the pre-WRLD-004 behaviour, unchanged.
+    const plan = planPropEntities(records);
+    expect(plan.entities.map((entity) => entity.entityId)).toEqual([
+      "prop.wall.north_01",
+      "prop.door.north_entrance_main",
+      "prop.bench.uncovered_park",
+    ]);
+    expect(plan.zoneOwned).toEqual([]);
+    expect(plan.unusable).toEqual([]);
+  });
+
+  it("moves a content-covered zone's props out of the global list and into the zone path", () => {
+    const plan = planPropEntities(records, new Set(["zone.hallway_north_1", "zone.north_entrance"]));
+    expect(plan.entities.map((entity) => entity.entityId)).toEqual(["prop.bench.uncovered_park"]);
+    // Kept as planned entities rather than id strings so the count that reaches the overlay is the same object
+    // that would have been sent to the renderer — boot adds the two lengths and reports the sum.
+    expect(plan.zoneOwned.map((entity) => entity.entityId)).toEqual([
+      "prop.wall.north_01",
+      "prop.door.north_entrance_main",
+    ]);
+    // The double-draw D7 exists to prevent: a prop is drawn by exactly one of the two paths.
+    const globalIds = plan.entities.map((entity) => entity.entityId);
+    expect(plan.zoneOwned.filter((entity) => globalIds.includes(entity.entityId))).toEqual([]);
+    // And neither half may drop a record: the totals have to add up to the records handed in.
+    expect(plan.entities.length + plan.zoneOwned.length + plan.unusable.length).toBe(records.length);
+  });
+
+  it("keeps a record that names no zone on the global path", () => {
+    // Refused upstream by `content:validate`, reachable by a caller that bypasses it. No zone means no zone can
+    // own the record, so it keeps today's box rather than silently becoming nobody's prop.
+    const orphan = { ...propRecord("prop.bench.no_zone", "zone.gone"), zoneId: "" };
+    const plan = planPropEntities([orphan], new Set(["zone.hallway_north_1"]));
+    expect(plan.entities.map((entity) => entity.entityId)).toEqual(["prop.bench.no_zone"]);
+    expect(plan.zoneOwned).toEqual([]);
+    expect(plan.unusable).toEqual([]);
+  });
+
+  it("reports a record it cannot build instead of drawing it twice or dropping it", () => {
+    // No usable `bounds` is decided before the split: the record reaches neither path, so the boot line's
+    // `props placed` stays `records − unusable` and the unplaced id is the only evidence it existed.
+    const broken = { id: "prop.locker.no_bounds", zoneId: "zone.hallway_north_1", kind: "generic" };
+    const plan = planPropEntities([broken], new Set(["zone.hallway_north_1"]));
+    expect(plan.entities).toEqual([]);
+    expect(plan.zoneOwned).toEqual([]);
+    expect(plan.unusable).toEqual(["prop.locker.no_bounds"]);
+  });
+});
+
+
 

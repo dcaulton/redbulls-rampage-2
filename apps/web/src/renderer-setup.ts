@@ -1,10 +1,15 @@
 import {
+  buildHallwayMainStub,
   cameraFrameFor,
   createThreeRenderer,
   DEFAULT_CAMERA_PRESET_ID,
   HALLWAY_MAIN_ZONE,
+  isHallwayMainZone,
+  zonePropStubBuilder,
   type BackendLoaderMap,
   type ThreeRendererOptions,
+  type ZonePropStubBuilder,
+  type ZoneStub,
 } from "@rbr2/render-three";
 import { PLAYER_CAPSULE } from "@rbr2/physics-rapier";
 import type {
@@ -158,6 +163,12 @@ export function playerRenderEntity(entityId: EntityId, transform: Transform): Re
  * never claims framing keep driving the camera through `CameraState`), and how often the rig steps its
  * easing (`cameraStepMs`) are boot's decisions, made once next to the save and the flags. Forwarding them
  * through a `Pick` is what keeps `apps/web` from needing the rig's types anywhere else.
+ *
+ * `zonePropStubBuilder` is WRLD-004's, and it is the only place the two renderer options that carry content
+ * prop geometry are allowed to be set together: the builder *is* the `zoneStubFor` the adapter draws zones
+ * with, and its `.source` is what makes `stats.propGeometry` report the records behind that geometry rather
+ * than a number guessed from the scene graph. Setting one without the other is how a prop ends up drawn
+ * twice or counted twice, so `boot.ts` hands this function the builder and never sets either field itself.
  */
 export function createRendererAdapter(
   capability: RendererCapability,
@@ -165,7 +176,10 @@ export function createRendererAdapter(
   options: Pick<
     ThreeRendererOptions,
     "warn" | "initialCameraFraming" | "cameraAuthority" | "cameraStepMs"
-  > = {},
+  > & {
+    /** Content-fed zone geometry for every zone the content pack holds prop records for (WRLD-004). */
+    readonly zonePropStubBuilder?: ZonePropStubBuilder;
+  } = {},
 ): IRenderer {
   const rendererOptions: ThreeRendererOptions = {
     ...(backendLoaders !== undefined ? { backends: backendLoaders } : {}),
@@ -175,8 +189,52 @@ export function createRendererAdapter(
       : {}),
     ...(options.cameraAuthority !== undefined ? { cameraAuthority: options.cameraAuthority } : {}),
     ...(options.cameraStepMs !== undefined ? { cameraStepMs: options.cameraStepMs } : {}),
+    ...(options.zonePropStubBuilder !== undefined
+      ? {
+          zoneStubFor: options.zonePropStubBuilder,
+          propGeometrySource: options.zonePropStubBuilder.source,
+        }
+      : {}),
   };
   return createThreeRenderer(capability, rendererOptions);
+}
+
+/**
+ * The hand-written blockout, and only for the zone it was written for — WRLD-004 **D8**'s demotion.
+ *
+ * `@rbr2/render-three` uses exactly this as its own default `zoneStubFor`. `boot.ts` passes it here, and
+ * only on the labelled `FALLBACK stub` path, so the pre-content world keeps drawing while a pack that ships
+ * two zones does not also get a hallway bolted onto zones the pack never described.
+ */
+export function hallwayFallbackStub(zoneId: string): ZoneStub | null {
+  return isHallwayMainZone(zoneId) ? buildHallwayMainStub() : null;
+}
+
+/**
+ * The content pack's prop records as the renderer's zone stub builder (WRLD-004).
+ *
+ * Thin on purpose — `zonePropStubBuilder` does the grouping, the caching and the reporting, and this is the
+ * one place `apps/web` decides which rungs are in play:
+ *
+ * - **records exist** → every zone the pack holds prop records for is built from those records; any other
+ *   zone resolves to `null`, which the adapter reports as "no scene stub for zone" and renders nothing for.
+ *   It does *not* silently become a hallway: with a pack loaded, an unknown zone is a content fault, and a
+ *   hallway drawn in its place hides it.
+ * - **no records at all** (the `FALLBACK stub` boot) → `fallbackFor` is what keeps the pre-content world on
+ *   screen, and `boot.ts` supplies it only there.
+ *
+ * A zone that *has* records but yields no usable geometry stays `null` and warns — the builder's own rule,
+ * not this function's: papering over a content fault with a generic box is how CONTENT-001's 52 records
+ * stopped being checkable.
+ */
+export function zonePropSourceFromRecords(
+  contentProps: readonly Record<string, unknown>[],
+  options: {
+    readonly warn?: (message: string) => void;
+    readonly fallbackFor?: (zoneId: string) => ZoneStub | null;
+  } = {},
+): ZonePropStubBuilder {
+  return zonePropStubBuilder(contentProps, options);
 }
 
 /**
@@ -222,10 +280,30 @@ function vec3(value: unknown): Vector3 | null {
 }
 
 export interface PropEntityPlan {
-  /** One box `RenderEntity` per usable record, in pack order. */
+  /** One box `RenderEntity` per usable record the zone path did **not** claim, in pack order. */
   readonly entities: readonly RenderEntity[];
+  /**
+   * The same boxes for the records whose zone the renderer's stub builder owns (WRLD-004 **D7**).
+   *
+   * These are deliberately *not* handed to `createOrUpdateEntity`: the zone root already carries the geometry
+   * those records describe, so drawing the global box over it is the double-draw D7 exists to prevent. They
+   * stay in the plan so the boot line can add both paths together and a prop cannot vanish from the total.
+   */
+  readonly zoneOwned: readonly RenderEntity[];
   /** Records the shell could not place, by content id, in pack order. */
   readonly unusable: readonly string[];
+}
+
+/**
+ * The zone a prop record belongs to, or `null` when the record names none.
+ *
+ * Read off `zoneId`, which `@rbr2/content`'s validator requires on every prop record — never off the
+ * `prop.<kind>.<instance>` id, whose kind segment is a semantic tag and whose instance part is free text.
+ * Plain `string` rather than `ZoneId`: content records arrive as JSON, and the stub builder keys its buckets
+ * by that same unwidened string (`prop-geometry.ts`), so widening here would only move the cast.
+ */
+function recordZoneId(record: Record<string, unknown>): string | null {
+  return typeof record.zoneId === "string" && record.zoneId !== "" ? record.zoneId : null;
 }
 
 /**
@@ -238,8 +316,13 @@ export interface PropEntityPlan {
  * states the same rule for colliders, and both the render box and the collider body have to agree
  * about where a prop is or the first smoke test disagrees with the overlay.
  *
- * Real prop geometry — meshes, materials, `yawRadians`, per-zone streaming — is WRLD-004's, and
- * colliders are WRLD-001's. Nothing here reads `kind`, `floor` or `interactable`.
+ * Zone geometry is WRLD-004's, and it changes *who draws* a prop, not where it is: pass
+ * `zoneFedZones` — the zones the renderer's stub builder holds records for, read off
+ * `zonePropSourceFromRecords(...).source.propZoneIds` — and the usable records inside those zones move
+ * from `entities` to `zoneOwned`, so boot stops sending the global box for something the zone root now
+ * draws. Records in a zone the builder does not own, and every record when no set is passed (the
+ * labelled fallback boot), keep the behaviour above unchanged. Colliders are WRLD-001's and are
+ * unaffected by the split. Nothing here reads `kind`, `floor` or `interactable`.
  *
  * A record with no usable id, or without a `bounds` pair whose max exceeds its min on every axis,
  * is listed in `unusable` and gets no entity. No default size, no default position: a prop that
@@ -247,8 +330,10 @@ export interface PropEntityPlan {
  */
 export function planPropEntities(
   contentProps: readonly Record<string, unknown>[],
+  zoneFedZones?: ReadonlySet<string>,
 ): PropEntityPlan {
   const entities: RenderEntity[] = [];
+  const zoneOwned: RenderEntity[] = [];
   const unusable: string[] = [];
   contentProps.forEach((record, index) => {
     const id = typeof record.id === "string" && record.id !== "" ? record.id : `record ${index}`;
@@ -267,7 +352,7 @@ export function planPropEntities(
       unusable.push(id);
       return;
     }
-    entities.push({
+    const entity: RenderEntity = {
       entityId: id as EntityId,
       primitive: { kind: "box", size: { x: hi.x - lo.x, y: hi.y - lo.y, z: hi.z - lo.z } },
       transform: {
@@ -276,9 +361,17 @@ export function planPropEntities(
       },
       debugLabel: id,
       visible: true,
-    });
+    };
+    // D7: one prop, one drawer. A zone the stub builder owns draws its props from the same records, so
+    // the box drops out of the global list — but stays counted, which is what `zoneOwned` is for.
+    const zoneId = recordZoneId(record);
+    if (zoneFedZones !== undefined && zoneId !== null && zoneFedZones.has(zoneId)) {
+      zoneOwned.push(entity);
+    } else {
+      entities.push(entity);
+    }
   });
-  return { entities, unusable };
+  return { entities, zoneOwned, unusable };
 }
 
 /** `formatDebugOverlay` joins its segments with two spaces (`packages/game-core/debug-overlay.ts`). */
