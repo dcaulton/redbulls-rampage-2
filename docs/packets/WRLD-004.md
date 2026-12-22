@@ -25,7 +25,7 @@ colliders (whose `semanticTag` rule is load-bearing here) and `WRLD-003`'s conta
 +59 tests over the cut's 67 / 1 468 — the new file is `packages/render-three/src/prop-geometry.test.ts`, 42 tests) ·
 integration **14 / 90** (+3 tests, all three in the existing `test/boot-content.test.ts`) · `pnpm lint` exit 0 ·
 `pnpm typecheck` exit 0 · `pnpm build` index 917.63 kB raw / 243.65 kB gz · content 12 / 446 / 0 errors / 13 warnings ·
-assets 1 / 2 / 0 errors · e2e **7 / 7**. The Verification record below carries every row verbatim, the five deviations
+assets 1 / 2 / 0 errors · e2e **7 / 7**. The Verification record below carries every row verbatim, the six deviations
 and the four findings. The branch is pushed and the PR is **not** opened: this box still has no `gh` CLI and no
 `GITHUB_TOKEN` (AGENTS §1), so the compare link and the finished PR body are handed over instead.
 
@@ -504,9 +504,10 @@ The lever when that arrives is instancing or per-tag merging, never `BACKEND_BUD
 
 ## As-built deviations from the packet
 
-Five differences between what this packet's design section prescribed and what the code on this branch does. None of
-them is an extra feature, and none is quiet: each is visible either in the API surface or in the file list, which is
-why they are written here rather than discovered at review.
+Six differences between what this packet planned and what the branch carries. Five are design/API differences between
+the design section and the code; the sixth (**DEV-6**) is an owned-paths difference, and it is listed here rather than
+buried in the PR. None of them is an extra feature, and none is quiet: each is visible either in the API surface or in
+the file list, which is why they are written here rather than discovered at review.
 
 | # | Planned | As-built | Why, and what is *not* being claimed |
 | --- | --- | --- | --- |
@@ -515,6 +516,7 @@ why they are written here rather than discovered at review.
 | **DEV-3** | a new `test/boot-content-render.test.ts`-style integration file, and `prop-palette.test.ts` | the 3 new integration tests went into the existing `test/boot-content.test.ts`; the palette assertions live in `prop-geometry.test.ts` (`PropMaterialCache`) | That file already boots the real pack through the real `threeWebGPU()` adapter and already owns the entity split this packet changed; a second file would have duplicated the rig to check two things. Both deviations make coverage *harder* to skip, not easier. `prop-palette.test.ts` is still owed if the palette grows a rule of its own |
 | **DEV-4** | the packet reads the yaw field as `rotation.yawDeg` (**D6**'s line, **N2**'s first clause) | the field is **`yawRadians`**, written **top-level** on a prop record (`packages/content/schemas/prop.schema.json:56`); the builder reads the top-level form first and the packet's nested `orientation.yawRadians` as a fallback (`prop-geometry.ts:219-225`) | `rotation.yawDeg` exists in neither the schema nor the pack. The builder supports both spellings because the packet specified one and Content authored the other: had only the packet's spelling been read, the two notice boards would have lost their yaw silently, acceptance 4's `yawRequested = 2` could never have been met, and both boards would have faced into the wall |
 | **DEV-5** | **D6**: *"A rotated visual inside an axis-aligned AABB would mislead the player about the collider — keep the render axis-aligned."* **N2** therefore records that the two notice boards render axis-aligned | the builder **applies** yaw: `node.rotation.y = record.yawRadians` on the record's own group, pivoting on the record's anchor (`prop-geometry.ts:849`), pinned by `prop-geometry.test.ts:424-444` ("rotates a yawed record about its own anchor and reports it") — so `prop.notice_board.north_01/02` draw at ±90° | This is the deviation that needs a decision, not a note. The reason it shipped: a `sign` grammar is a plate plus a post, and a board authored thin-in-x with a 90° yaw is meant to face *along* the corridor; keeping it axis-aligned draws it into the wall, which is the visible bug. The cost is exactly what **D6** named — colliders ignore yaw (`apps/web/src/world-colliders.ts:21`, "axis-aligned boxes in Wave 3", **D-723**) and `sign` is a blockable tag (`world-colliders.ts:51`), so those two boards' colliders stay on their authored AABB while their visuals quarter-turn. `report.outOfBounds` cannot see it either: containment is measured in the record's **local** frame, before the rotation (**F-2**). **N2** as written is therefore no longer accurate and needs Architecture to restate it — see the flag under V-4 |
+| **DEV-6** | the branch's diff contains only this packet's owned paths | it also carries a tracker reconciliation of four files this packet's own **No-touch** list names: `docs/ARCHITECTURE.md` (10 lines), `docs/packets/PLY-003.md` (25), `docs/packets/PLY-004.md` (6), `docs/packets/RNDR-004.md` (4) — every one of them from the pre-implementation commit `7a37074 docs(WRLD-004): reconcile wave-3 trackers after PLY-003`; the implementation commit touches none of them | `PLY-003` merged (`30c1d3e`, PR #44) between this packet being written and it being cut, which turned four trackers' present-tense claims into statements that are now false: `PACKETS.md` row 9 said `IN REVIEW — the PR is not created`, and `docs/ARCHITECTURE.md:97` still read *"while `RNDR-004` is unclaimed, boot still derives and pushes camera state every frame and wins"* — the exact opposite of what trunk does, in a doc wave 3B reads as current contract. Four dated edits, each marked *"(Reconciled 2026-12-21 by WRLD-004)"*, no code. Listed as a deviation and not folded in because it **is** cross-packet editing: the clean form is a separate tracker packet, and a reviewer who disagrees with mixing them can drop commit `7a37074` from this PR without touching the feature |
 
 ## Verification findings — cross-app, raised not fixed
 
@@ -556,15 +558,20 @@ while that ownership identity is true. Worth Architecture confirming the rule be
 
 ### V-5 — owned paths, no-touch, and what this branch asks of other workstreams
 
-`git diff --name-only main...HEAD` on this branch, read before writing it: the 13 files of the diff are exactly the
-packet's owned paths plus the declared borrow — `apps/web/src/boot.ts`, `apps/web/src/boot.test.ts`,
-`apps/web/src/renderer-setup.ts`, `apps/web/src/renderer-setup.test.ts`, `docs/packets/WRLD-004.md`, `PACKETS.md`,
-`packages/render-three/src/{budgets.test.ts, hallway-stub.ts, index.ts, prop-geometry.ts, prop-geometry.test.ts,
-prop-palette.ts, render-three.ts}`, `test/boot-content.test.ts`.
+`git diff --name-only main...HEAD` on this branch, read before writing it: **19 files, +3 527 / −74**. Fifteen are this
+packet's owned paths plus the one undeclared borrow — `apps/web/src/boot.ts`, `apps/web/src/boot.test.ts`,
+`apps/web/src/renderer-setup.ts`, `apps/web/src/renderer-setup.test.ts`, `docs/packets/WRLD-004.md`,
+`docs/packets/LOG.md`, `PACKETS.md`, `packages/render-three/src/{budgets.test.ts, hallway-stub.ts, index.ts,
+prop-geometry.ts, prop-geometry.test.ts, prop-palette.ts, render-three.ts}`, `test/boot-content.test.ts` (**DEV-3**).
+The other four are **not** owned paths and are named as **DEV-6**: `docs/ARCHITECTURE.md`, `docs/packets/PLY-003.md`,
+`docs/packets/PLY-004.md`, `docs/packets/RNDR-004.md`, all four from the tracker-reconciliation commit `7a37074` and
+none from the implementation commit `ea685fd`.
 
 - **No-touch confirmation:** nothing under `packages/shared/**`, `packages/content/**`, `packages/game-core/**`,
-  `packages/physics/**`, `e2e/**`, `tools/**`, `docs/context/**`, and no lockfile. `zone-roots.ts` and
-  `zone-roots.test.ts` — named in the packet's owned list — are **not** in the diff (**DEV-2**).
+  `packages/physics/**`, `e2e/**`, `tools/**`, `docs/context/**`, and no lockfile — `docs/context/**` is the hard rule
+  and it holds. `zone-roots.ts` and `zone-roots.test.ts` — named in the packet's owned list — are **not** in the diff
+  (**DEV-2**). Outside the owned paths: the four tracker files of **DEV-6**, which the packet's own **No-touch** list
+  does name; that is a declared violation, not an oversight, and dropping commit `7a37074` removes it.
 - **Context change requests:** none to `docs/context/**`. One flag, not an edit: this packet's **N2** text is
   inaccurate as of **DEV-5**, and the wording of **D6**'s "keep the render axis-aligned" needs Architecture to restate
   it (rotated visuals with swept colliders, or Content stops authoring yaw on blockable tags).
@@ -643,6 +650,13 @@ trimming acceptance tests 1, 2, 6 or 7.
    the blockout builder's per-zone counters — so `zone-roots.ts` and its 44 tests stayed untouched (**DEV-2**).
 7. **Nobody has watched anyone walk in.** The claim is "prop records become zone-scoped meshes inside the budget",
    evidenced by the suites; the north entrance itself is unviewed and the human clip is still owed (**N5**).
+8. **The branch carries a tracker reconciliation this packet does not own, and says so (DEV-6).** Commit `7a37074` edits
+   `docs/ARCHITECTURE.md`, `docs/packets/PLY-003.md`, `docs/packets/PLY-004.md` and `docs/packets/RNDR-004.md` — four
+   files the packet's own no-touch list names — because `PLY-003` merged between this packet being drafted and it being
+   cut, which made four present-tense tracker claims false (`docs/ARCHITECTURE.md:97` still said boot derives and pushes
+   camera state every frame "while `RNDR-004` is unclaimed", which is the opposite of trunk). Nothing under
+   `docs/context/**` was touched. The feature does not depend on that commit: a reviewer who wants the trackers
+   reconciled separately can drop `7a37074` from this PR and the implementation stands on its own.
 
 
 

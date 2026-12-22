@@ -915,7 +915,13 @@ back `129` (SIGHUP, before vite printed a chunk line) and `pnpm test:e2e` timed 
 while seven gates had just competed for the machine; both were re-run standalone and [`WRLD-004.md`](WRLD-004.md)'s V-1
 says which log each row came from, per `PLY-003` **F-3**.
 
-Five deviations and five findings are in the packet file, and one box stays unticked on purpose: **the PR is not
+Six deviations and five findings are in the packet file. Five are API/design; the sixth, **DEV-6**, is an owned-paths
+one and is the reason this entry is honest about the diff: the pre-implementation commit `7a37074` reconciled four
+wave-3 trackers this packet's own no-touch list names — `docs/ARCHITECTURE.md`, `PLY-003.md`, `PLY-004.md`,
+`RNDR-004.md` — because `PLY-003` merged between drafting and cutting and left false present-tense claims behind (row 9
+said "IN REVIEW / the PR is not created"; `ARCHITECTURE.md:97` still described boot pushing camera state "while
+`RNDR-004` is unclaimed"). Nothing under `docs/context/**` was touched, and the implementation commit does not depend on
+that reconciliation — a reviewer can drop `7a37074` and the feature stands. One box stays unticked on purpose: **the PR is not
 opened** — no `gh`, no `GITHUB_TOKEN` (AGENTS §1, still unfixed) — so the branch is pushed and the compare link plus the
 finished body are handed over. And nobody has watched anyone walk into the north entrance (**N5**): the claim this branch
 can support is "prop records become zone-scoped meshes inside the budget". The clip is owed by a human.
