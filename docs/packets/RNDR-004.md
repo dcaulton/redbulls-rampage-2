@@ -165,7 +165,9 @@ player.
   *(Reconciled 2026-12-21 by that packet itself: the file exists, and* `task/PLY-003-camera-orbit-input` *is cut
   from this packet's merge at `fd88551`. Its gesture module — `apps/web/src/camera-gestures.ts` — sent the first
   `CameraCommand`s the renderer has had from a player rather than a test fixture, and the loop's command stream
-  is pinned tick by tick in `apps/web/src/boot.test.ts`.)*
+  is pinned tick by tick in `apps/web/src/boot.test.ts`. Re-reconciled the same day by `WRLD-004`:* `PLY-003`
+  *has since merged — PR #44 at `30c1d3e` — so the sender these commands waited for is in trunk, not on a
+  branch.)*
 
 ## Canon references
 

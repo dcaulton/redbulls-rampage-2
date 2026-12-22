@@ -7,6 +7,8 @@ import {
   formatBudgetViolations,
   type BudgetUsage,
 } from "./budgets";
+import { HALLWAY_STUB_RENDERABLES } from "./hallway-stub";
+import { PROPART_COUNT_BY_TAG } from "./prop-geometry";
 
 describe("BACKEND_BUDGET_LIMITS", () => {
   it("mirrors the 06 table, with WebGPU strictly looser than the WebGL2 fallback", () => {
@@ -102,3 +104,68 @@ describe("BudgetMonitor", () => {
     }
   });
 });
+
+/**
+ * The WRLD-004 prop scene, measured rather than eyeballed.
+ *
+ * `docs/design/06` owns the ceilings; this is the arithmetic that says the content-driven blockout
+ * still fits under them. The histogram is the shipped pack's `semanticTag` distribution (CONTENT-001:
+ * 15 records in `north_entrance`, 37 in `hallway_north_1`), the multipliers are the grammar's own part
+ * table, and the additions are what the props share the scene with. The histogram is written as a
+ * histogram — not read from the pack — because `packages/render-three` may not import `@rbr2/content`
+ * (ESLint `SHARED_ONLY`); the records themselves are counted against the same table in
+ * `test/boot-content.test.ts`, and if the two ever disagree that is a Content change nobody priced.
+ */
+describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
+  const SHIPPED_TAG_HISTOGRAM = {
+    floor: 14,
+    wall: 12,
+    locker: 9,
+    equipment: 6,
+    door: 4,
+    sign: 3,
+    furniture: 2,
+    stair: 1,
+    decoration: 1,
+  } as const;
+
+  type ShippedTag = keyof typeof SHIPPED_TAG_HISTOGRAM;
+
+  const propRecords = (Object.keys(SHIPPED_TAG_HISTOGRAM) as ShippedTag[]).reduce(
+    (total, tag) => total + SHIPPED_TAG_HISTOGRAM[tag],
+    0,
+  );
+  const propParts = (Object.keys(SHIPPED_TAG_HISTOGRAM) as ShippedTag[]).reduce(
+    (total, tag) => total + SHIPPED_TAG_HISTOGRAM[tag] * PROPART_COUNT_BY_TAG[tag],
+    0,
+  );
+
+  /**
+   * What the prop parts share the ceiling with: the hand-written hallway blockout the content-less
+   * fallback still draws (`HALLWAY_STUB_RENDERABLES`), a few character instances, the adapter's
+   * hemisphere plus key light, and the pooled markers one cue can put on screen.
+   */
+  const companions = (parts: number): BudgetUsage => ({
+    drawCalls: parts + HALLWAY_STUB_RENDERABLES + 8,
+    dynamicLights: 2,
+    vfxInstances: 24,
+  });
+
+  it("turns 52 records into 143 parts, which is what the draw-call arithmetic is built on", () => {
+    expect(propRecords).toBe(52);
+    expect(propParts).toBe(143);
+  });
+
+  it("fits both backends' limits alongside the blockout, the characters and the lights", () => {
+    expect(checkBudget(BACKEND_BUDGET_LIMITS.webgl2, companions(propParts))).toEqual([]);
+    expect(checkBudget(BACKEND_BUDGET_LIMITS.webgpu, companions(propParts))).toEqual([]);
+  });
+
+  it("still trips when the prop load grows — the ceiling is a number, not a mood", () => {
+    // A scene four packs deep does not fit WebGL2, and nothing here makes that quiet.
+    expect(checkBudget(BACKEND_BUDGET_LIMITS.webgl2, companions(propParts * 4))).toEqual([
+      { dimension: "drawCalls", used: 590, limit: 450 },
+    ]);
+  });
+});
+

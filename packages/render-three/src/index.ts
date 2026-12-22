@@ -187,6 +187,41 @@ export {
   type ZoneStubBuilder,
 } from "./zone-roots";
 
+// WRLD-004: content-driven zone prop geometry. `zonePropStubBuilder()` is the only entry point
+// `apps/web` needs; the rest is exported so the counts a report claims can be asserted without
+// going through the scene graph.
+export {
+  aggregatePropGeometryReports,
+  buildPropGeometry,
+  emptyPropGeometryReport,
+  GENERIC_TAG,
+  groupPropRecordsByZone,
+  MODELLED_SEMANTIC_TAGS,
+  parseZonePropRecord,
+  partsForTag,
+  partOffsets,
+  partStaysInBounds,
+  PRO_GEOMETRY_GRAMMAR,
+  PROPART_COUNT_BY_TAG,
+  STAIR_TREAD_COUNT,
+  TRIGGER_PROP_KIND,
+  UNSHIPPED_SCHEMA_TAGS,
+  ZonePropGeometrySource,
+  zonePropStubBuilder,
+  type Extent,
+  type ModelledSemanticTag,
+  type ParseFailure,
+  type ParseSuccess,
+  type PartSpec,
+  type PropGeometryBatch,
+  type PropGeometryReport,
+  type PropReject,
+  type ZonePropRecord,
+  type ZonePropStubBuilder,
+} from "./prop-geometry";
+
+export { PROP_MATERIAL_STYLE, PROP_PALETTE, PropMaterialCache, type PropPaletteSlot } from "./prop-palette";
+
 export {
   createPooledMarker,
   VFX_DEFAULT_SCALE,

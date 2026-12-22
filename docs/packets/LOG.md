@@ -827,7 +827,7 @@ Still owed by a human: the `?cam=` boot lines and the pull-in watched by eye wit
 DoD item 6 and the PR both want), and the PR itself — this machine has no `gh` and no `GITHUB_TOKEN`, so the branch
 is pushed and the compare link plus the finished body are handed over rather than opened.
 
-## PLY-003 — the pointer moves the camera, and nothing else does (branch `task/PLY-003-camera-orbit-input`, PR pending tooling, 2026-12-21)
+## PLY-003 — the pointer moves the camera, and nothing else does (PR #44, merged 2026-12-21 at `30c1d3e`; the heading said "branch `task/PLY-003-camera-orbit-input`, PR pending tooling" — reconciled by `WRLD-004`, which is cut from that merge, and the PR itself had to be opened by hand because this box still has no `gh` and no token)
 
 **The player's mouse now steers the view**, and this is the whole sentence: left button down and drag sends
 `yaw` and `pitch`, the wheel sends `zoom`, and no other path in the shell may send a camera command — a rule
@@ -860,5 +860,70 @@ contract request to Architecture and refuses to invent a fifth variant or stuff 
 [`PLY-003.md`](PLY-003.md) carries five deviations and seven findings, including the citation mess four Wave-3
 packets share — four of them cite `D-40x` IDs that belong to pranks (**F-4**), a correction this branch notes
 rather than makes.
+
+**Reconciled 2026-12-21 by `WRLD-004`.** PR #44 was opened by hand from the compare link and merged into `main`
+at `30c1d3e` (branch tip `c6cee44`), so Wave 3 row 9 reads `MERGED` and "Baseline to beat" measures this commit
+instead of `4d81f56`. The merge closes no debt: the manual PAL-2 walk and its media are still owed (**F-5**), and
+Architecture still owes the answers to Notes 1 (whether **D-737** means "listeners that feed the simulation") and
+Notes 3 (a recenter the `CameraCommand` union can express, **F-2**).
+
+## WRLD-004 — prop records draw a room now, and `hallway-stub` is only what it always was (branch `task/WRLD-004-north-entrance-geometry`, pushed; PR pending tooling, 2026-12-21)
+
+**The north entrance stops being a hallway with a label on it.** Fifty-two prop records in the shipped pack become
+**143 parts**, drawn as zone children under each zone's `zone:<zoneId>` root — `zone.north_entrance` and
+`zone.hallway_north_1` in the shipped pack — from **97** distinct geometries and no more than **17** materials per zone
+— every one of those four numbers asserted, none estimated.
+`HALLWAY_STUB_LEVELS` is demoted to what it always was: the blockout for a zone with no content, and its
+`HALLWAY_STUB_RENDERABLES = 10` and every existing assertion in `hallway-stub.test.ts` still pass, because its diff is
+ten lines of header comment.
+
+The seam is four names: `zonePropStubBuilder(records, opts?)` in `packages/render-three`, the
+`ZonePropGeometrySource` it returns, `ThreeRendererOptions.propGeometrySource` on the renderer, and
+`RendererStats.propGeometry` so the report is *visible* rather than merely asserted (**D10**). Boot's D7 split now keeps
+`propEntities` for records that name no zone — **zero in this pack** — and hands zone-named records to per-zone builders;
+the log line reads `52/52 props placed (0 global + 52 zone)`, which is the sentence that proves nothing draws twice.
+Prop parts enter `ZoneRoots` through the blockout builder's per-zone counters, so `ZoneRoots.drawCalls()` counts 143 and
+returns to **0** when the zone streams out — and `zone-roots.ts` itself is **not in the diff** (**DEV-2**).
+
+Two things the trunk should know that this branch did not expect. First, **the pack is not the pack the packet
+planned**: the props are `zone.north_entrance` 15 + `zone.hallway_north_1` 37, and `sub_basement` has **no prop records
+at all** — the earlier draft's "39 + 13" described content that was never authored. Nothing in the render path is
+zone-specific (the integration tests read the zone set from the pack), so the packet stands, but its V-3 table now
+carries the real split. Related, and for Architecture: **the zone-id rule is written twice** — a schema pattern and a
+TS template literal — with a hand-written cast at each call site as the only bridge (**W4-F1**).
+
+Second, and sharper: **yaw reached the visual, and **D6** said it should not.** The packet's field name
+(`rotation.yawDeg`) exists in neither the schema nor the pack; Content authors top-level `yawRadians` (**DEV-4**), and a
+`sign` board authored thin-in-x with ±90° faces *along* the corridor — leaving it axis-aligned draws it into the wall.
+So the builder applies yaw to the record's own group (**DEV-5**) while colliders stay axis-aligned AABBs
+(`world-colliders.ts`, **D-723**), which is exactly the mismatch **D6** was written to prevent. `report.outOfBounds`
+cannot see it either, because containment is measured in the record's local frame (**W4-F2**). The packet's **N2** is
+corrected on this branch rather than quietly kept, and the call — swept colliders, or Content stops authoring yaw on
+blockable tags — belongs to Architecture.
+
+Budget, stated rather than implied: the shipped scene is **161 of 450** webgl2 renderables (36%) against 23% of 700 on
+webgpu; the ×4 growth probe trips webgl2 with `{ dimension: "drawCalls", used: 590, limit: 450 }`, and `checkBudget`
+returns that one violation and no other. No value in `BACKEND_BUDGET_LIMITS` moved (**N4**); the lever when content
+grows is instancing or per-tag merging. Bundle: **+10.02 kB raw / +3.59 kB gz**, on `index` only — no new chunk, no new
+asset, no new dependency.
+
+Gates on the final tree: unit **68 files / 1 527 tests** (+1 file / +59 tests over the cut — `prop-geometry.test.ts`, 42
+tests), integration **14 / 90** (+3, all in `test/boot-content.test.ts`), lint and every typecheck exit 0, build index
+917.63 kB raw / 243.65 kB gz, content 12 / 446 / 0 errors / 13 warnings (inherited), assets 1 / 2 / 0 / 0, **e2e 7 / 7**
+with `e2e/smoke.spec.ts` untouched. The box behaved as it has been behaving: in the re-run battery `pnpm build` came
+back `129` (SIGHUP, before vite printed a chunk line) and `pnpm test:e2e` timed out waiting for its own preview server
+while seven gates had just competed for the machine; both were re-run standalone and [`WRLD-004.md`](WRLD-004.md)'s V-1
+says which log each row came from, per `PLY-003` **F-3**.
+
+Six deviations and five findings are in the packet file. Five are API/design; the sixth, **DEV-6**, is an owned-paths
+one and is the reason this entry is honest about the diff: the pre-implementation commit `7a37074` reconciled four
+wave-3 trackers this packet's own no-touch list names — `docs/ARCHITECTURE.md`, `PLY-003.md`, `PLY-004.md`,
+`RNDR-004.md` — because `PLY-003` merged between drafting and cutting and left false present-tense claims behind (row 9
+said "IN REVIEW / the PR is not created"; `ARCHITECTURE.md:97` still described boot pushing camera state "while
+`RNDR-004` is unclaimed"). Nothing under `docs/context/**` was touched, and the implementation commit does not depend on
+that reconciliation — a reviewer can drop `7a37074` and the feature stands. One box stays unticked on purpose: **the PR is not
+opened** — no `gh`, no `GITHUB_TOKEN` (AGENTS §1, still unfixed) — so the branch is pushed and the compare link plus the
+finished body are handed over. And nobody has watched anyone walk into the north entrance (**N5**): the claim this branch
+can support is "prop records become zone-scoped meshes inside the budget". The clip is owed by a human.
 
 

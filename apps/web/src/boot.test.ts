@@ -250,18 +250,36 @@ interface FakeRendererOptions {
   readonly slowInitMs?: number;
 }
 
+/**
+ * The zone prop stub builder boot builds per mount and hands `createRenderer` (WRLD-004 **D7**).
+ *
+ * Read off boot's own seam rather than named out of `@rbr2/render-three`: an `apps/web` test may name
+ * `@rbr2/shared`, `@rbr2/testing`, `@rbr2/game-core` and `@rbr2/ui` only (eslint.config.js), and what the
+ * fake has to hold is exactly the argument the composition root declared — never a renderer it built.
+ */
+type ZonePropStubBuilder = Parameters<NonNullable<BootOptions["createRenderer"]>>[1];
+
 interface FakeRendererFactory {
   /** Every renderer boot has built, in order — index 1 is a D-714 replacement. */
   readonly built: FakeRenderer[];
-  create(capability: RendererCapability): IRenderer;
+  /**
+   * The zone prop stub builder each build was handed, parallel to `built` (WRLD-004 **D7**). `undefined` is a
+   * boot that mounted an adapter with no content-fed builder — which is what the geometry seam is, so a test
+   * can tell "no props in the pack" from "boot forgot to pass the builder".
+   */
+  readonly propSources: Array<ZonePropStubBuilder | undefined>;
+  create(capability: RendererCapability, propStubSource?: ZonePropStubBuilder): IRenderer;
 }
 
 function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
   const built: FakeRenderer[] = [];
+  const propSources: Array<ZonePropStubBuilder | undefined> = [];
   return {
     built,
-    create(capability: RendererCapability): IRenderer {
+    propSources,
+    create(capability: RendererCapability, propStubSource?: ZonePropStubBuilder): IRenderer {
       const index = built.length;
+      propSources.push(propStubSource);
       const deviceLostHandlers: Array<() => void> = [];
       const renderer: FakeRenderer = {
         backend: options.reportAs?.backend ?? capability.backend,
@@ -394,7 +412,7 @@ function bootOptions(overrides: Partial<BootOptions> = {}): BootOptions {
     // RNDR-001b made the production default the real `render-three` adapter, which wants a canvas
     // and a GPU. A case that inspects the mounted renderer passes its own factory; this default
     // only has to be something `boot()` can bring up in `node`.
-    createRenderer: (capability) => fakeRenderers().create(capability),
+    createRenderer: (capability, propStubSource) => fakeRenderers().create(capability, propStubSource),
     // `null` is "storage is not available at all" — the neutral default, so a test only
     // exercises the save path when it hands boot a storage double on purpose.
     storage: null,
@@ -425,6 +443,11 @@ interface Rig {
   readonly counts: FakeRenderer["counts"];
   /** Every renderer boot has mounted, in order — index 1 is a D-714 replacement. */
   readonly renderers: readonly FakeRenderer[];
+  /**
+   * The zone prop stub builder each mount was handed, parallel to `renderers` (WRLD-004 **D7**) — what a test
+   * reads to see which zones the composition root told the renderer to draw props for.
+   */
+  readonly propSources: Array<ZonePropStubBuilder | undefined>;
   readonly storage: FakeStorage | null;
   /** The debug panel's text — the one line game-core's formatter owns. */
   panel(): string;
@@ -472,7 +495,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
       debugErrorRoot: errorLine as unknown as HTMLElement,
       rendererNoticeRoot: notice as unknown as HTMLElement,
       capabilityProbe: options.probe ?? WEBGL2_PROBE,
-      createRenderer: (capability) => renderers.create(capability),
+      createRenderer: (capability, propStubSource) => renderers.create(capability, propStubSource),
       createPhysics: () => ({ backend: "stub", world: physics }),
       storage,
       ...options.boot,
@@ -501,6 +524,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
     physics,
     counts: mounted.counts,
     renderers: renderers.built,
+    propSources: renderers.propSources,
     storage:
       storage !== null && typeof (storage as FakeStorage).raw === "function"
         ? (storage as FakeStorage)
@@ -1967,3 +1991,167 @@ describe("camera gestures at the composition root (PLY-003)", () => {
     bootRig.handle.dispose();
   });
 });
+
+/* ------------------------------------------------------------------------- */
+/*  WRLD-004 — who draws a prop: its zone root, or the global box path        */
+/* ------------------------------------------------------------------------- */
+
+/**
+ * The split WRLD-004 **D7** installs here: the pack's prop records are bucketed by `zoneId` into the builder
+ * boot hands `createRenderer`, and the *same* bucket set is what removes those records from the global entity
+ * loop in `mountRenderer`. Acceptance test 5 is about that pairing — one source, two consumers — so every
+ * assertion below reads both halves of a single boot rather than two separately-fed fixtures.
+ *
+ * The records below are the shape both readers want: `planPropEntities` reads `id` / `zoneId` / `bounds`, and
+ * the zone geometry source reads `semanticTag` next to them (WRLD-001's collider class; the prop schema never
+ * infers it from `kind`). Bounds are a real AABB on purpose — a record without one is unusable to *both*
+ * readers, which is its own test below rather than a detail hidden inside this one.
+ */
+
+/** A zone record as `@rbr2/content` delivers one: `packZoneIds` reads `id` off it and nothing else. */
+function contentZoneRecord(id: string): Record<string, unknown> {
+  return { id, kind: "zone" };
+}
+
+/** A prop record both consumers accept — zone, semantic tag, usable AABB, laid out along +x. */
+function contentPropRecord(id: string, zoneId: string, x: number): Record<string, unknown> {
+  return {
+    id,
+    zoneId,
+    kind: "generic",
+    semanticTag: "wall",
+    position: { x, y: 0, z: 0 },
+    bounds: {
+      min: { x: x - 0.5, y: 0, z: -0.1 },
+      max: { x: x + 0.5, y: 3.2, z: 0.1 },
+    },
+  };
+}
+
+const PACK_ZONES: readonly Record<string, unknown>[] = [
+  contentZoneRecord("zone.north_entrance"),
+  contentZoneRecord("zone.hallway_north_1"),
+];
+
+const PACK_PROPS: readonly Record<string, unknown>[] = [
+  contentPropRecord("prop.wall.north_01", "zone.north_entrance", 0),
+  contentPropRecord("prop.locker.north_01", "zone.north_entrance", 4),
+  contentPropRecord("prop.railing.hall_01", "zone.hallway_north_1", 8),
+];
+
+/**
+ * The entity ids the global box path was handed, with the player capsule filtered out — boot owns that one
+ * entity on its own account (PLY-003), and it is not a prop.
+ */
+function globalPropIds(renderer: FakeRenderer): string[] {
+  return [...renderer.entities.keys()].filter((id) => id.startsWith("prop.")).sort();
+}
+
+/** The `content-loaded` line, which is where the split is reported rather than folded into one number. */
+function contentLine(handle: GameHandle): string {
+  return handle.report.messages.find((message) => message.startsWith("content-loaded:")) ?? "";
+}
+
+/** Narrow the builder a mount was handed: a boot with no builder is the bug, not an empty case. */
+function mountedBuilder(sources: Array<ZonePropStubBuilder | undefined>): ZonePropStubBuilder {
+  const builder = sources[0];
+  if (builder === undefined) throw new Error("boot mounted a renderer with no zone prop stub builder");
+  return builder;
+}
+
+describe("prop geometry split at the boot seam (WRLD-004 D7)", () => {
+  it("hands the renderer factory a builder covering exactly the zones the pack has props for", async () => {
+    // **D7**'s first half. The covered set is not a list boot maintains beside the builder — it *is* the
+    // builder's `propZoneIds`, so the geometry seam and the entity split cannot drift apart when Content
+    // adds a third zone. Zones the pack gives no props to stay out of it (**D8**).
+    const bootRig = await rig({ boot: { contentZones: PACK_ZONES, contentProps: PACK_PROPS } });
+
+    expect([...mountedBuilder(bootRig.propSources).source.propZoneIds].sort()).toEqual([
+      "zone.hallway_north_1",
+      "zone.north_entrance",
+    ]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("counts every zone-fed prop and hands the global entity path none of them", async () => {
+    // Acceptance 5: the same records are both "counted as placed" and "drawn by the zone". A prop that shows
+    // up in `globalPropIds` *and* in the zone count is the double-draw the packet forbids — a grey box
+    // inside the wall the zone already built — so the global list must come back empty here.
+    const bootRig = await rig({ boot: { contentZones: PACK_ZONES, contentProps: PACK_PROPS } });
+
+    expect(globalPropIds(bootRig.renderers[0]!)).toEqual([]);
+    const line = contentLine(bootRig.handle);
+    expect(line).toContain("3/3 props placed");
+    expect(line).toContain("(0 global + 3 zone)");
+    // And the identity the packet states: placed = records handed in - unusable. Nothing vanished.
+    expect(line).not.toContain("unplaced:");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("reports a record neither reader can use instead of counting it placed and drawing nothing", async () => {
+    // `planPropEntities` decides usability *before* the zone split, so a bounds-less record lands in
+    // `unusable` — not in `zoneOwned`, where it would be counted as placed and draw nothing. Both halves of
+    // the line name it, so the shortfall is explainable from the overlay alone.
+    const broken = { id: "prop.broken.north_01", zoneId: "zone.north_entrance", kind: "generic" };
+    const bootRig = await rig({
+      boot: { contentZones: PACK_ZONES, contentProps: [...PACK_PROPS, broken] },
+    });
+
+    expect(globalPropIds(bootRig.renderers[0]!)).toEqual([]);
+    const line = contentLine(bootRig.handle);
+    expect(line).toContain("3/4 props placed");
+    expect(line).toContain("unplaced: prop.broken.north_01");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("still passes a builder on a content-less boot, and it claims no zone", async () => {
+    // The labelled fallback path — a pack with no usable zone — has no prop records, so the builder it hands
+    // the adapter covers nothing and the global path stays empty. The seam is present on both boots, which is
+    // what lets the adapter's `zoneStubFor` be one function whatever kind of boot happened.
+    const bootRig = await rig();
+
+    const builder = mountedBuilder(bootRig.propSources);
+    expect([...builder.source.propZoneIds]).toEqual([]);
+    expect(globalPropIds(bootRig.renderers[0]!)).toEqual([]);
+    expect(contentLine(bootRig.handle)).toContain("FALLBACK");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("offers the hand-written hallway only to the fallback boot's zone", async () => {
+    // **D8** at the seam boot owns: `fallbackFor` is wired only when the pack supplied no usable zone, and it
+    // answers for the hallway fallback zone alone. With a pack loaded, a zone the pack says nothing about
+    // builds nothing — papering over it with a corridor would hide a content fault. (`renderer-setup.test.ts`
+    // covers the builder-side half; this is the proof boot wires the option the way round it should be.)
+    const fallbackBoot = await rig();
+    expect(mountedBuilder(fallbackBoot.propSources)(DEFAULT_BOOT_ZONE_ID)).not.toBeNull();
+    expect(mountedBuilder(fallbackBoot.propSources)("zone.north_entrance")).toBeNull();
+    fallbackBoot.stop();
+    fallbackBoot.handle.dispose();
+
+    const packedBoot = await rig({ boot: { contentZones: PACK_ZONES, contentProps: PACK_PROPS } });
+    expect(mountedBuilder(packedBoot.propSources)("zone.unlisted_zone")).toBeNull();
+    packedBoot.stop();
+    packedBoot.handle.dispose();
+  });
+
+  it("frees the built zone geometry with the renderer that built it", async () => {
+    // Boot owns both lifetimes (**D4**): it builds the builder and it disposes the adapter, so a batch left
+    // alive after `dispose()` is geometry no renderer can reach — the state a D-714 rebuild must not inherit.
+    // The fake adapter never builds a zone itself, so this drives the builder boot handed it the way
+    // `ZoneRoots` would when a zone becomes resident.
+    const bootRig = await rig({ boot: { contentZones: PACK_ZONES, contentProps: PACK_PROPS } });
+    const builder = mountedBuilder(bootRig.propSources);
+
+    expect(builder("zone.north_entrance")).not.toBeNull();
+    expect(builder.source.builtZoneIds).toContain("zone.north_entrance");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+    expect(builder.source.builtZoneIds).toEqual([]);
+  });
+});
+
