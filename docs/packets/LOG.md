@@ -827,7 +827,7 @@ Still owed by a human: the `?cam=` boot lines and the pull-in watched by eye wit
 DoD item 6 and the PR both want), and the PR itself — this machine has no `gh` and no `GITHUB_TOKEN`, so the branch
 is pushed and the compare link plus the finished body are handed over rather than opened.
 
-## PLY-003 — the pointer moves the camera, and nothing else does (branch `task/PLY-003-camera-orbit-input`, PR pending tooling, 2026-12-21)
+## PLY-003 — the pointer moves the camera, and nothing else does (PR #44, merged 2026-12-21 at `30c1d3e`; the heading said "branch `task/PLY-003-camera-orbit-input`, PR pending tooling" — reconciled by `WRLD-004`, which is cut from that merge, and the PR itself had to be opened by hand because this box still has no `gh` and no token)
 
 **The player's mouse now steers the view**, and this is the whole sentence: left button down and drag sends
 `yaw` and `pitch`, the wheel sends `zoom`, and no other path in the shell may send a camera command — a rule
@@ -860,5 +860,11 @@ contract request to Architecture and refuses to invent a fifth variant or stuff 
 [`PLY-003.md`](PLY-003.md) carries five deviations and seven findings, including the citation mess four Wave-3
 packets share — four of them cite `D-40x` IDs that belong to pranks (**F-4**), a correction this branch notes
 rather than makes.
+
+**Reconciled 2026-12-21 by `WRLD-004`.** PR #44 was opened by hand from the compare link and merged into `main`
+at `30c1d3e` (branch tip `c6cee44`), so Wave 3 row 9 reads `MERGED` and "Baseline to beat" measures this commit
+instead of `4d81f56`. The merge closes no debt: the manual PAL-2 walk and its media are still owed (**F-5**), and
+Architecture still owes the answers to Notes 1 (whether **D-737** means "listeners that feed the simulation") and
+Notes 3 (a recenter the `CameraCommand` union can express, **F-2**).
 
 

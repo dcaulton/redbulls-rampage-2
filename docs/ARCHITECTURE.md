@@ -97,10 +97,12 @@ half, and it is optional: it answers in the *scene* frame about what Three.js ac
 cannot report because collider proxies and drawn geometry are different sets (a zone floor that renders
 nothing has no collider, and a collider inside a wall that renders a wall is the case that matters).
 Absent `raycastScene` means "this renderer has no occlusion" — a reportable state, not a bug — and a caller
-with no camera does not ask. While `RNDR-004` is unclaimed, boot still derives and pushes camera state every
-frame and wins; the seam exists so camera input can be built and tested now (`PLY-003`, which built it on
-`task/PLY-003-camera-orbit-input`, 2026-12-21 — `apps/web/src/camera-gestures.ts` turns a left-button drag into
-`yaw`/`pitch` and the wheel into `zoom`, and emits raw deltas so the rig keeps every clamp). `IPhysics` gained
+with no camera does not ask. *(Reconciled 2026-12-21 by `WRLD-004`: `RNDR-004` (PR #43, `fd88551`) and `PLY-003`
+(PR #44, `30c1d3e`) are both merged, so the "while `RNDR-004` is unclaimed" clause is history — boot no longer
+derives and pushes camera state, the renderer owns the framing, and `apps/web` only emits commands.)* The seam
+exists so camera input can be built and tested early: `PLY-003` built its half on
+`task/PLY-003-camera-orbit-input` — `apps/web/src/camera-gestures.ts` turns a left-button drag into
+`yaw`/`pitch` and the wheel into `zoom`, and emits raw deltas so the rig keeps every clamp. `IPhysics` gained
 the matching read-back trio — `getTransform`, `getVelocity`, `status` — so a render-side rig can follow the
 player without reaching into the sim, which closes the contract request `GRND-001b` filed.
 
