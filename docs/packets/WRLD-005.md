@@ -27,8 +27,10 @@ tests** (+1 file / +9 tests — the new file is `test/character-assets-serve-con
 0 · `pnpm typecheck` exit 0 · `pnpm build` exit 0 with **every chunk identical in size to `main`'s** (`index`
 917.63 kB raw / 243.65 kB gz) · content 12 / 446 / 0 errors / 13 warnings (inherited) · assets **1 / 2 / 0 errors**
 on the committed root **and** 1 / 2 / 0 errors on the served root · e2e **7 / 7**. The container gate was **not
-run**: this box has no `docker` CLI (see V-1). Pushed; the PR is handed over as a compare link plus the finished
-body because this box still has no `gh` CLI and no `GITHUB_TOKEN` (AGENTS §1).
+run**: this box has no `docker` CLI (see V-1). Implementation and packet docs land in **`c92c1c6`** (13 files) with the
+verification-record follow-ups in the docs commit after it, both pushed to `origin`; the PR is handed over as a compare
+link plus the finished body rather than opened, because this box still has no `gh` CLI and no `GITHUB_TOKEN`
+(AGENTS §1's known gap).
 
 ## Objective
 
@@ -183,7 +185,13 @@ Every row names the log it was read out of, per `PLY-003` **F-3**. Logs are on t
 | Drift gate | `pnpm assets:check` | `asset check: 5 file(s), 68831 byte(s) -> …/apps/web/public/assets/characters`, exit 0 | `w005_forward.log:22` |
 | Build | `rm -rf apps/web/dist && pnpm build` | exit **0**; the `asset sync: 5 file(s), 68831 byte(s)` line runs first (`w005_final_battery.log:3635`) and `dist/assets/characters/roger/` comes out at **32 448 + 1 848 B**; chunks byte-identical to `eb6f2b3`'s — `index-BLJPGnN4.js` **917.63 kB / 243.65 kB gz**, `three.webgpu-CBVwDtkF.js` 744.41 / 208.85, `rapier-tMBXwmGl.js` 4,336.73 / 1,645.19 (`:3643-3647`). Wall clock *5.59 s* in the battery (`:3653-3654`), *2.93 s* standalone (`w005_build_final.log`). **No new chunk, no bundle weight** — the assets are copied, not bundled | `w005_final_battery.log`, `w005_build_final.log` |
 | Container | `pnpm docker:build` | **not run** — no `docker` CLI on this box; what was done instead is V-4 | — |
-| Browser smoke | `pnpm test:e2e` | **7 passed (11.3 s)**, exit 0 | `w005_e2e_recheck.log:14, 20`, re-run standalone on the final tree after `w005_e2e.log:14-15` (7 passed, exit 0); `w005_gates3.log:299`'s `e2e_exit=129` is this box's standing SIGHUP flake. `e2e/smoke.spec.ts` untouched |
+| Browser smoke | `pnpm test:e2e` | **7 passed**, exit 0 — twice on the final tree, *11.3 s* and *8.8 s* | `w005_e2e_recheck.log:14, 20` and `w005_docs_final.log:315-326`; `w005_e2e.log:14-15` is an earlier clean pair, and `w005_gates3.log:299`'s `e2e_exit=129` is this box's standing SIGHUP flake. `e2e/smoke.spec.ts` untouched |
+
+**Re-run after the last docs-only commit** (`c92c1c6` + the two hash lines): `pnpm lint` exit 0
+(`w005_docs_final.log:2`), `pnpm typecheck` exit 0 (`:37`), integration **15 / 99** exit 0 (`:66-67, 302`), e2e
+**7 passed** exit 0 (`:325-326`), and unit **69 / 1 545** exit 0 standalone (`w005_uf.log:75-76, 3311`) — the
+`unit_exit=129` at `w005_docs_final.log:311` is that same flake, and the standalone re-run is the measurement, per
+**F-6**.
 
 ### V-2 — coverage delta against the cut (`eb6f2b3`)
 
@@ -335,10 +343,13 @@ engine, and `hardlinkFile` refuses to fall back to a copy so a link failure is l
 into `dev` / `build`: two names for one inode means a tool that edits the served file in place edits the **committed**
 asset. Copy stays the default until someone needs the space.
 
-**F-6 — this box is flaky in the same two ways it was for `WRLD-004`.** `unit_exit=129` (SIGHUP) in the first battery
-and `e2e_exit=129` in the third, each re-run standalone to the green numbers in V-1; the earlier battery's
-`typecheck_exit=1` was a real bug rather than the flake and is recorded as such. Per `PLY-003` **F-3** every V-1 row
-states its log.
+**F-6 — this box is flaky in the same ways it was for `WRLD-004`, and the exit code is never the evidence.** Three
+`_exit=129` (SIGHUP) drops across this packet's batteries — `unit_exit` in the first, `e2e_exit` in the third
+(`w005_gates3.log:299`), `unit_exit` again in the docs-only re-run (`w005_docs_final.log:311`) — each re-run standalone
+to the green numbers now in V-1, and one earlier `typecheck_exit=1` that was a real bug rather than the flake and stays
+recorded as such. The habit this forces is the one `PLY-003` **F-3** already states: name the log per row, and prefer a
+standalone re-run's numbers over a battery's exit code. A shell that reports failure while its own redirected log prints
+`1545 passed` is a measurement instrument with a known defect, and reporting the defect beats reporting the number.
 
 ## Notes / open questions — flagged, not decided
 
