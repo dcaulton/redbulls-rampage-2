@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { RendererCapability, Transform } from "@rbr2/shared";
 import {
   createRendererAdapter,
+  defaultCharacterAssetSource,
   hallwayFallbackStub,
   planPropEntities,
   playerCameraFraming,
@@ -379,6 +380,92 @@ describe("planPropEntities — the WRLD-004 zone split", () => {
     expect(plan.entities).toEqual([]);
     expect(plan.zoneOwned).toEqual([]);
     expect(plan.unusable).toEqual(["prop.locker.no_bounds"]);
+  });
+});
+
+/**
+ * The RNDR-005 read side, seen the way `boot.ts`'s overlay sees it: through a structural cast. The rule at the
+ * top of this file still holds — no `@rbr2/render-three` types here — so the report's fields are restated
+ * rather than named, and what the cases assert is what the shell is responsible for: that the options it sets
+ * are the options the renderer answers with.
+ */
+interface CharacterVisualView {
+  readonly placement: string;
+  readonly source: boolean;
+  readonly instances: number;
+  readonly rigInstanceCount: number;
+  readonly anchor: { readonly x: number; readonly y: number; readonly z: number } | null;
+  readonly fallbacks: readonly {
+    readonly entityId: string | null;
+    readonly assetId: string;
+    readonly reason: string;
+    readonly detail: string;
+  }[];
+}
+
+function characterVisualsOf(adapter: unknown): CharacterVisualView {
+  return (adapter as unknown as { characterVisualReport(): CharacterVisualView }).characterVisualReport();
+}
+
+describe("character visuals at the renderer seam (RNDR-005)", () => {
+  it("puts the game's characters on the camera rig without being asked", () => {
+    // R5-4: D-735 is a rule about the game's characters, and this function is the only place in the repository
+    // allowed to set the placement. The renderer's own default stays `"world"` (asserted in the render
+    // package), so the shell asking is the only thing that puts a character on the rig.
+    const visuals = characterVisualsOf(createRendererAdapter(capability, loaders));
+
+    expect(visuals.placement).toBe("camera-rig");
+    // The game always has an asset source — either the caller's or the served tree — so the renderer never
+    // classifies a character as `no-source` on the shipped path.
+    expect(visuals.source).toBe(true);
+    expect(visuals.rigInstanceCount).toBe(0);
+    expect(visuals.anchor).not.toBeNull();
+  });
+
+  it("forwards a caller-supplied asset source: its answer is the one the report names", async () => {
+    // The forwarding assertion that needs no network. This source answers `null`, which the renderer
+    // classifies `missing`; the default source would have answered a failed fetch, which classifies `load`.
+    // So the reason names whose source the renderer is holding, not merely that some source arrived.
+    const adapter = createRendererAdapter(capability, loaders, {
+      characterAssetSource: { fetchCharacter: async () => null },
+    });
+    adapter.createOrUpdateEntity({
+      entityId: "entity.npc_roger_a",
+      primitive: { kind: "mesh", meshId: "char.roger" },
+      transform: playerAt(0, 0, 0),
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    const visuals = characterVisualsOf(adapter);
+    expect(visuals.placement).toBe("camera-rig");
+    expect(visuals.fallbacks).toHaveLength(1);
+    expect(visuals.fallbacks[0]).toMatchObject({
+      entityId: "entity.npc_roger_a",
+      assetId: "char.roger",
+      reason: "missing",
+    });
+    // The instance never reached the rig, and the character still draws as its box — the degradation is
+    // visible, which is what makes the report worth reading.
+    expect(visuals.rigInstanceCount).toBe(0);
+  });
+
+  it("asks the served asset tree for characters when the caller supplies nothing", async () => {
+    // D-736: the game's characters come from the committed tree `pnpm assets:sync` lays at
+    // `/assets/characters`. Asserted as the url one asset asks for — the layout is the source's own contract,
+    // and a second constant here could only agree with itself.
+    const urls: string[] = [];
+    const fetchImpl = async (input: RequestInfo | URL): Promise<Response> => {
+      urls.push(String(input));
+      return new Response("{}", { status: 404, statusText: "not laid" });
+    };
+    const source = defaultCharacterAssetSource({ fetchImpl });
+
+    // The served layout, read off the url one asset actually asks for: the body glb under the committed
+    // CHRP-003 tree. A 404 is "no bytes served" — the source answers `null`, which is what the renderer turns
+    // into a `missing` fallback rather than a throw. What this pins is that the game's default source points
+    // at `/assets/characters`, which is where `pnpm assets:sync` lays the committed tree.
+    await expect(source.fetchCharacter("char.roger")).resolves.toBeNull();
+    expect(urls).toEqual(["/assets/characters/roger/roger_body_base.glb"]);
   });
 });
 

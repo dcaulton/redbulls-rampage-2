@@ -4,9 +4,11 @@ import {
   createThreeRenderer,
   DEFAULT_CAMERA_PRESET_ID,
   HALLWAY_MAIN_ZONE,
+  httpCharacterAssetSource,
   isHallwayMainZone,
   zonePropStubBuilder,
   type BackendLoaderMap,
+  type CharacterAssetSource,
   type ThreeRendererOptions,
   type ZonePropStubBuilder,
   type ZoneStub,
@@ -144,6 +146,42 @@ export function playerRenderEntity(entityId: EntityId, transform: Transform): Re
 }
 
 /**
+ * Where the committed character tree is served from — D-736's "the only production source" base url.
+ *
+ * `apps/web/public/assets/characters/` is *generated*, not authored: `pnpm assets:sync` lays it from the
+ * committed root `assets/characters/` tree, and root `pnpm dev` / `pnpm build` run the sync first
+ * (WRLD-005). That is why this is a url rather than a path — the browser reads what the dev server (or the
+ * build) laid, and `test/character-assets-serve-consistency.test.ts` is the assertion that the layout
+ * {@link defaultCharacterAssetSource} derives is the layout actually served. A dev server that skipped the
+ * sync 404s every character, which lands on the named `missing` fallback rather than a boot failure
+ * (07:190: degradation is visual only).
+ */
+export const CHARACTER_ASSET_BASE_URL = "/assets/characters";
+
+/**
+ * The character asset source the game uses when a caller does not supply one (RNDR-005 / D-736).
+ *
+ * It is the exact call the decision names — `httpCharacterAssetSource({ baseUrl: "/assets/characters" })` —
+ * with no manifest round-trip in front of the first character frame: `characterAssetPaths` is the layout,
+ * and the serve-consistency test is what pins it to the committed manifest (R5-1).
+ *
+ * `fetchImpl` exists for the same reason the base url is a parameter: an `apps/web` test can watch the two
+ * urls one asset asks for without a network, and a caller that ever wants manifest-driven paths supplies its
+ * own source to {@link createRendererAdapter} rather than teaching the renderer about manifests.
+ */
+export function defaultCharacterAssetSource(
+  options: {
+    readonly baseUrl?: string;
+    readonly fetchImpl?: typeof globalThis.fetch;
+  } = {},
+): CharacterAssetSource {
+  return httpCharacterAssetSource({
+    baseUrl: options.baseUrl ?? CHARACTER_ASSET_BASE_URL,
+    ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
+  });
+}
+
+/**
  * Builds the adapter for the backend the shell decided on.
  *
  * The package takes the decision as a constructor argument — `createThreeRenderer` reads
@@ -169,6 +207,14 @@ export function playerRenderEntity(entityId: EntityId, transform: Transform): Re
  * with, and its `.source` is what makes `stats.propGeometry` report the records behind that geometry rather
  * than a number guessed from the scene graph. Setting one without the other is how a prop ends up drawn
  * twice or counted twice, so `boot.ts` hands this function the builder and never sets either field itself.
+ *
+ * RNDR-005 adds the two character options, and this function is the only place in the repository that sets
+ * them. `characterVisualPlacement: "camera-rig"` is unconditional: D-735 is a rule about *the game's*
+ * characters, `apps/web` is the game, and the renderer's own default stays `"world"` so
+ * `apps/character-designer`'s preview — whose subject is itself a `char.*` descriptor framed by its own
+ * camera — needs no opt-out (R5-4). `characterAssetSource` is the seam D-735's cost clause asked for: a
+ * caller (always a test here) supplies one to drive the success path or the fallback path, and unset means
+ * the game reads the served tree at {@link CHARACTER_ASSET_BASE_URL}.
  */
 export function createRendererAdapter(
   capability: RendererCapability,
@@ -179,6 +225,8 @@ export function createRendererAdapter(
   > & {
     /** Content-fed zone geometry for every zone the content pack holds prop records for (WRLD-004). */
     readonly zonePropStubBuilder?: ZonePropStubBuilder;
+    /** Where `char.*` bytes come from; unset means {@link defaultCharacterAssetSource} (RNDR-005). */
+    readonly characterAssetSource?: CharacterAssetSource;
   } = {},
 ): IRenderer {
   const rendererOptions: ThreeRendererOptions = {
@@ -195,6 +243,8 @@ export function createRendererAdapter(
           propGeometrySource: options.zonePropStubBuilder.source,
         }
       : {}),
+    characterVisualPlacement: "camera-rig",
+    characterSource: options.characterAssetSource ?? defaultCharacterAssetSource(),
   };
   return createThreeRenderer(capability, rendererOptions);
 }

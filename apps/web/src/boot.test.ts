@@ -237,6 +237,12 @@ interface FakeRenderer extends IRenderer {
    * which is the contract's "no camera state yet" answer and must make boot say so.
    */
   cameraState: CameraState | null;
+  /**
+   * The RNDR-005 character-visuals report, present only when the case asked for one. `IRenderer` does not
+   * require the accessor, so the default double has none — which is the shape `packages/testing`'s mock has,
+   * and the shape boot has to keep drawing an overlay line for.
+   */
+  readonly characterVisualReport?: () => FakeCharacterVisualReport;
   /** Fire the handler boot registered through `onDeviceLost`, as a lost GPU would. */
   loseDevice(): void;
 }
@@ -248,6 +254,11 @@ interface FakeRendererOptions {
   readonly failInitFrom?: number;
   /** Hold `init` open this long, so a rebuild can be interrupted by `dispose()`. */
   readonly slowInitMs?: number;
+  /**
+   * Answer `characterVisualReport()` (RNDR-005 **R5-5**). Unset means the renderer has no such accessor —
+   * today's `IRenderer` and `packages/testing`'s mock — which is a case in its own right.
+   */
+  readonly characterVisualReport?: () => FakeCharacterVisualReport;
 }
 
 /**
@@ -258,6 +269,27 @@ interface FakeRendererOptions {
  * fake has to hold is exactly the argument the composition root declared — never a renderer it built.
  */
 type ZonePropStubBuilder = Parameters<NonNullable<BootOptions["createRenderer"]>>[1];
+
+/**
+ * Boot's structural read of `characterVisualReport()` (RNDR-005 **R5-5**), restated rather than imported.
+ *
+ * An `apps/web` test may name `@rbr2/shared`, `@rbr2/testing`, `@rbr2/game-core` and `@rbr2/ui` only
+ * (eslint.config.js), and `boot.ts` itself reads the accessor through a local structural cast for the same
+ * reason. This is the subset of the report the composition root consumes — counts, whether a source exists,
+ * and the fallback fields the degradation line is built from.
+ */
+interface FakeCharacterVisualReport {
+  readonly placement: "world" | "camera-rig";
+  readonly source: boolean;
+  readonly instances: number;
+  readonly rigInstanceCount: number;
+  readonly fallbacks: readonly {
+    readonly entityId: string | null;
+    readonly assetId: string;
+    readonly reason: "no-source" | "missing" | "load" | "binder";
+    readonly detail: string;
+  }[];
+}
 
 interface FakeRendererFactory {
   /** Every renderer boot has built, in order — index 1 is a D-714 replacement. */
@@ -328,6 +360,9 @@ function fakeRenderers(options: FakeRendererOptions = {}): FakeRendererFactory {
         getCameraState(): CameraState | null {
           return renderer.cameraState;
         },
+        ...(options.characterVisualReport !== undefined
+          ? { characterVisualReport: options.characterVisualReport }
+          : {}),
         // `raycastScene` is deliberately left off this double: an `IRenderer` that cannot answer a
         // scene query has to stay a legal renderer (D-728), and boot must never assume otherwise.
         sendCameraCommand(command): void {
@@ -952,6 +987,125 @@ describe("debug overlay visibility rule", () => {
     expect(resolveShowDebugOverlay(false, true)).toBe(false);
     expect(resolveShowDebugOverlay(undefined, true)).toBe(true);
     expect(resolveShowDebugOverlay(undefined, false)).toBe(false);
+  });
+});
+
+/**
+ * RNDR-005 **R5-5** at the composition root: what the shell says about where the character visuals are.
+ *
+ * The renderer owns placement; `apps/web` owns the *telling* — the `chars:` segment on the panel and the
+ * once-per-asset degradation line. Both read the adapter through a structural accessor because the method is
+ * not on `IRenderer`, so these cases pin the three ways that read can answer: a report, a report naming a
+ * fallback, and no accessor at all.
+ */
+describe("character visual report at the boot seam (RNDR-005)", () => {
+  const report = (overrides: Partial<FakeCharacterVisualReport> = {}): FakeCharacterVisualReport => ({
+    placement: "camera-rig",
+    source: true,
+    instances: 4,
+    rigInstanceCount: 4,
+    fallbacks: [],
+    ...overrides,
+  });
+
+  const fallback = {
+    entityId: "entity.npc_roger_a",
+    assetId: "char.roger",
+    reason: "missing" as const,
+    detail: "roger/roger_body_base.glb — no bytes served",
+  };
+
+  it("counts the characters riding the rig on the overlay line", async () => {
+    const bootRig = await rig({ renderer: { characterVisualReport: () => report() } });
+    bootRig.pump(1);
+
+    expect(bootRig.panel()).toContain("chars: 4 rigs · 4 instances");
+    // A clean report must not cost the segments that surround it — the same rule `content:` was caught
+    // breaking, so the line's neighbours are asserted alongside the new segment.
+    expect(bootRig.panel()).toContain("content: FALLBACK stub");
+    expect(bootRig.panel()).toContain("input:");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("names the first fallback on the line, and the missing asset source", async () => {
+    const bootRig = await rig({
+      renderer: {
+        characterVisualReport: () =>
+          report({ instances: 1, rigInstanceCount: 0, fallbacks: [fallback, { ...fallback, assetId: "char.takemichi" }] }),
+      },
+    });
+    bootRig.pump(1);
+
+    expect(bootRig.panel()).toContain(
+      "chars: 0 rigs · 1 instance · 2 fallbacks (char.roger: roger/roger_body_base.glb — no bytes served +1 more)",
+    );
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("says so when the game has no character asset source at all", async () => {
+    // The regression this exists for: someone removes the source from the wiring, every character becomes a
+    // box, and the only visible clue on the panel would otherwise be a number nobody reads.
+    const bootRig = await rig({
+      renderer: { characterVisualReport: () => report({ instances: 0, rigInstanceCount: 0, source: false }) },
+    });
+    bootRig.pump(1);
+
+    expect(bootRig.panel()).toContain("chars: 0 rigs · 0 instances · no asset source");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("reports a persisting fallback once, not once per frame", async () => {
+    const bootRig = await rig({ renderer: { characterVisualReport: () => report({ fallbacks: [fallback] }) } });
+    bootRig.pump(30);
+
+    const lines = bootRig.handle.report.messages.filter((line) => line.startsWith("character-visuals:"));
+    expect(lines).toEqual([
+      "character-visuals: entity.npc_roger_a is drawing its descriptor for char.roger — missing: roger/roger_body_base.glb — no bytes served",
+    ]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("degrades the report for a renderer that cannot answer, rather than printing zeroes", async () => {
+    // The default double has no `characterVisualReport`, which is `packages/testing`'s mock's shape. A zero
+    // would read as "this game has no characters"; suppression says the truth — nobody was asked.
+    const bootRig = await rig();
+    bootRig.pump(5);
+
+    expect(bootRig.panel()).not.toContain("chars:");
+    expect(
+      bootRig.handle.report.messages.some((line) => line.startsWith("character-visuals:")),
+    ).toBe(false);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("keeps reporting after a renderer swap, and does not repeat the old renderer's fallback", async () => {
+    // D-714 rebuilds the adapter on device loss. The segment is re-read every frame, so it follows whichever
+    // renderer is mounted; the once-per-asset guard (keyed on the asset, not the renderer) is what keeps the
+    // replacement's clean answer from being said again as a new fallback.
+    let fallbacks: FakeCharacterVisualReport["fallbacks"] = [fallback];
+    const bootRig = await rig({
+      renderer: { characterVisualReport: () => report({ fallbacks }) },
+    });
+    bootRig.pump(2);
+    expect(bootRig.panel()).toContain("chars: 4 rigs · 4 instances · 1 fallback (char.roger:");
+
+    fallbacks = [];
+    bootRig.renderers[0]?.loseDevice();
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    expect(bootRig.renderers).toHaveLength(2);
+    expect(bootRig.panel()).toContain("chars: 4 rigs · 4 instances");
+    expect(bootRig.panel()).not.toContain("fallback");
+    const lines = bootRig.handle.report.messages.filter((line) => line.startsWith("character-visuals:"));
+    expect(lines).toHaveLength(1);
+    bootRig.stop();
+    bootRig.handle.dispose();
   });
 });
 
