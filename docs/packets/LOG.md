@@ -1076,3 +1076,55 @@ heading above carries the same correction in `WRLD-005` **DEV-4**'s shape. Two b
 `30c1d3e`; moving either is the tracker's call packet by packet, so it is flagged here rather than decided, and
 `docs/context/**` is untouched as always.
 
+`30c1d3e`; moving either is the tracker's call packet by packet, so it is flagged here rather than decided, and
+`docs/context/**` is untouched as always.
+
+---
+
+## PLY-005 — planning and design only: where an NPC's position lives, settled before any code (branch `task/PLY-005-content-bound-character-entities`, cut from `main` at `b1ca346` (`RNDR-005`'s merge, PR #47); `c4e8625` the packet file at pickup + `e298f3f` the design pass; **no code on this branch and no gate run on it**)
+
+**This entry records zero measurements.** Nothing in this branch changes what a booted page does, so there is no gate to
+report and no row added to `PACKETS.md`'s "Gate state on `main`" table; what the branch contains is one packet file and
+its design pass, written in the two-commit shape `RNDR-005` used. It is the row-13 pickup that `RNDR-005`'s **F-3**
+pointed at: shipped content still sends no `char.*` entity, which is the only reason a booted page's `chars:` counts
+read zero, and row 13 is the row that ends that.
+
+**What the design pass settled** — the five questions the packet file left open, each in
+[`PLY-005.md`](./PLY-005.md) as **P5-1…P5-5** plus the e2e consequence **P5-8**:
+
+- **Authorship.** Position goes on the character record, as an optional `placement { zoneId, position, yawRadians }` —
+  not a `json/npcs/` kind (its only content would be a second namespace pointing back at a `char.` id, which is what
+  D-734:234 exists to prevent) and not `zone.crowd` (a population, and 01_sequence.md:203 gives crowd to Wave 4). One
+  record, one instance, so the validator can check the point against the named zone's bounds with no new cross-kind
+  edge. This adds a shape `docs/context/04_content.md §5.1` does not list — cross-owner request **CR-5.1-a**, flagged
+  not applied.
+- **Identity.** The player render entity stays `player.roger` and `char.roger` goes in the descriptor's `meshId`,
+  because the body id, the camera subject (`boot.ts:1173`) and `e2e/smoke.spec.ts:116` already key on the former and
+  RNDR-005 **R5-4** already keys the character predicate on the latter. This retires row 13's "no id rename" line and
+  keeps `04:273`'s sentence about roger, not about the entity.
+- **Transforms are feet-based**, because charpipe hard-validates `bounds.min[1] === 0` — roger is authored 1.755 m
+  from the floor and the physics capsule centre sits near y ≈ 0.95, so parenting the mesh to the body centre floated
+  the model by exactly the gap RNDR-005 **F-3** says nobody measures. The player's feet come off the body centre with
+  the same stance sum that built the collider; the authored NPC point passes through untouched; the camera is not
+  moved, and that is testable — a moved camera moves the whole scene and the standing height would stop being
+  measurable.
+- **The fallback is fixed in geometry, not in the node**: a `char.` descriptor gets a placeholder capsule that stands
+  on its transform, because `attachInstance` (`character-visuals.ts:202`) reads the placeholder's world transform to
+  place the real instance, and lifting the node would survive the swap.
+- **The monitor has no physics body**, per the packet's "no NPC physics" line; the `charpipe`-generated `physics`
+  block is a rig description (`roger_binder.json` points at `armature` and drives no body) and stays untouched —
+  editing generated files is a charpipe change.
+
+**Counts this branch leaves alone, measured on `b1ca346`:** content **12 files / 446 records / 0 errors / 13
+warnings** — a `placement` field adds no record, so the implementation is expected to keep that shape — and assets
+**1 manifest / 2 entries / 0 errors**, both unchanged. `PACKETS.md`'s Wave-3 status paragraph and row 12 were
+reconciled on this branch (twelve merged, 3C three rows in, thirteen of fifteen rows drafted): both went false when
+`RNDR-005` merged as PR #47, the commit this branch is cut from, in the same shape `RNDR-005` **DEV-8** describes.
+
+**Flagged, not fixed.** `docs/STATE_OF_THE_GAME.md:77` still lists "Renderer (hallway stub + one capsule)" against
+`CharacterAssetLibrary`, "so no `.glb` is ever fetched" — that sentence stopped being true when `RNDR-005` merged, and
+`:30`'s pale-blue capsule is still true of Roger himself. Neither is in this packet's owned paths, and AGENTS §1
+forbids while-I-was-here edits, so it goes to a follow-up docs packet rather than into this diff. Likewise
+`PLY-005`'s owned list names `e2e/character-assets.spec.ts` but no other row's e2e claim, and the implementation will
+have to change that spec's "zero character rigs" expectations (**P5-8**) — the two numbers every honest character
+count in the repo is waiting on are **2 rigs · 2 instances · 0 fallbacks**.
