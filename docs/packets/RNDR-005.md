@@ -403,10 +403,12 @@ missing sync 404s every asset while looking like a renderer bug.
 4. Drive with `A`/`D` → **Expected:** the model holds a near-constant screen offset while the world scrolls behind
    it. There is no longer a second body that could drift, which was the doubt.
 
-Steps 3 and 4 are **manual only** today: boot's loop registers physics and heat and there is no input adapter in
-it, which `e2e/README.md:47-52` records as SMOKE-001's coverage gap. Keyboard-driven camera and movement
-assertions belong to the packet that closes that gap, not to this one — do not fake them with `page.keyboard`
-against a loop that never reads it.
+Steps 3 and 4 are the two this delivery did **not** run. The wiring to run them is in the shipped app —
+`boot.ts` attaches the input adapter (`:390`), builds the player movement system (`:878`), gates it behind the
+cutscene gate (`:900`) and registers `[inputSystem, ...gatedSystems]` on the fixed loop (`:943`), which
+`start()` drives off `requestAnimationFrame` (`:1140-1191`). What they need and this box does not have is a
+human at a keyboard: pointer lock, a held `A`/`D`, and "the model holds a near-constant screen offset" are
+observed on a screen. See **F-1**; the arithmetic those steps would watch is pinned by direct tests instead.
 5. Break the source — point `characterAssetSource` at `/assets/characters-nope` or a slug that does not exist →
    **Expected:** the descriptor visual returns, the overlay names `char.roger`, the console warns once, the loop
    keeps running.
@@ -436,37 +438,85 @@ Filled at delivery, not before. Paste the real observed result for each row; `no
 
 | Gate | Command | Result |
 | --- | --- | --- |
-| Lint | `pnpm lint` | not run |
-| Typecheck | `pnpm typecheck` | not run |
-| Unit | `pnpm test` | not run |
-| Integration | `pnpm test:integration` | not run |
-| Asset manifest | `pnpm assets:validate` | not run |
-| Asset tree | `pnpm assets:check` | not run |
-| Content | `pnpm content:validate` | not run |
-| Build | `pnpm build` | not run |
-| Playwright | `pnpm test:e2e` | not run |
-| Manual smoke | the six numbered steps above, `?renderer=webgl2&quality=low` | not run |
+| Lint | `pnpm lint` | **pass** — exit `0` (`/tmp/f_lint2.done`: `LINT_EXIT:0`, run after the third e2e test landed; `pnpm exec eslint e2e/character-assets.spec.ts` alone also exit `0`) |
+| Typecheck | `pnpm typecheck` | **pass** — exit `0` (`/tmp/e_tc.txt`: `TC_EXIT:0`) — every workspace plus the root test project |
+| Unit | `pnpm test` | **pass** — exit `0`; **70 files / 1 581 tests** (`/tmp/final/test.txt`, `/tmp/final/done.txt`: `UNIT:0`) — the +36 over `1c0b758`'s 1 545 are the new `character-visuals.test.ts` with 18 direct tests, plus rig-placement, budget and ledger cases in `gltf-character.test.ts` (+9 → 53), `apps/web/src/boot.test.ts` (+6 → 73) and `apps/web/src/renderer-setup.test.ts` (+3 → 25), each counted with `pnpm exec vitest run --reporter=dot <file>`; `packages/render-three/src/render-three.test.ts` needed no change (63) |
+| Integration | `pnpm test:integration` | **pass** — exit `0`; **15 files / 99 tests** (`/tmp/final/int.txt`: `INT:0`) — note **DEV-6**: the planned `test/character-visuals-boot.test.ts` was not added, so this count is unchanged from `WRLD-005`'s 15 / 99 |
+| Asset manifest | `pnpm assets:validate` | **pass** — exit `0`; 1 manifest, 2 entries, 0 errors, 0 warnings (`/tmp/final/av.txt`: `AV:0`) |
+| Asset tree | `pnpm assets:check` | **pass** — exit `0`; served tree laid, 5 files / 68 831 bytes, no drift (`/tmp/final/ac.txt`: `AC:0`) |
+| Content | `pnpm content:validate` | **pass** — exit `0`; 12 files, 446 records, 0 errors, **13 warnings — the inherited thirteen, none added** (`/tmp/final/cv.txt`: `CV:0`) |
+| Build | `pnpm build` | **pass** — exit `0`; built in **5.21 s**; only the pre-existing large-chunk warnings (`index`, and the rapier chunk) (`/tmp/final/build.txt`: `BUILD:0`) |
+| Playwright | `pnpm test:e2e` (run as `pnpm exec playwright test` — the script is `playwright test`, `package.json:28`) | **pass** — exit `0`; **10 passed (13.0 s)**: 3 in `e2e/character-assets.spec.ts`, 7 in `e2e/smoke.spec.ts`, which is byte-identical (`/tmp/e_pw.txt`) |
+| Manual smoke | the six numbered steps above, `?renderer=webgl2&quality=low` | **not run by hand.** Step 2 (hand-send `char.roger` → exactly the two asset requests → `chars:` counts) is now driven in a real browser by the third test of `e2e/character-assets.spec.ts` instead of by a console; step 5's break-the-source shape is covered by unit tests (`boot.test.ts`'s `0 rigs · 1 instance · 2 fallbacks (…)` segment, `character-visuals.test.ts`'s `missing` / `binder` / `load` cases), not by hand; steps 1, 3 and 4 not run at all — 3 and 4 for the reason in **F-1**, and 1 because it is the same panel line the browser test reads |
 
-## Definition of done checklist
+### What actually shipped, deliverable by deliverable
 
-- [ ] All acceptance tests for this packet pass, and the commands used are recorded above.
-- [ ] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass from the repository root.
-- [ ] No file outside this packet's owned paths is modified — check with `git diff --name-only main...HEAD`.
-- [ ] No `docs/context/**` file is modified by an agent; any needed canon change is requested in the PR instead.
-- [ ] Contract changes are listed in this packet and approved in the PR before merge.
-- [ ] Visible or behavioural changes have smoke evidence attached.
-- [ ] Character visuals ride the render-owned `rbr2.camera-rig` anchor under `characterVisualPlacement:
+| Deliverable | Where it landed | State |
+| --- | --- | --- |
+| 1 — the rig-owned anchor module | `packages/render-three/src/character-visuals.ts` (new): `CHARACTER_VISUAL_ANCHOR_NAME` (`:42` — the node is named `rbr2.camera-rig`), `CharacterVisualPlacement` (`:53`), `CharacterVisualFallbackReason` (`:67`), `CharacterVisualFallback` (`:77`), `CharacterVisualReport` (`:95`), and `class CharacterVisualRig` (`:123`): `anchor` (`:125`), `mount` (`:136`), `followCamera` (`:152`), `owns` (`:162`), `place` (`:174`), `attachInstance` (`:202`), `worldTransformOf` (`:222`), `placeVisual` (`:248`), `clear` (`:255`), `anchorPosition` (`:260`) | shipped — 18 direct tests in the new `character-visuals.test.ts`. `index.ts:173-180` exports the anchor name and the report types; `CharacterVisualRig` stays module-internal — nothing outside the adapter may reparent a character |
+| 2 — rig-owned placement | `render-three.ts`: option `characterVisualPlacement` (`:233`), whose default stays `"world"` (`:445`); the rig field (`:356`) and its single mount (`:446`); `placeCharacterRig()` (`:1235-1241`) as the **one** step that re-reads the camera and re-seats every owned visual, called from every route that moves the camera (`:1096`, `applyResolved` at `:1172`, `reapplyCamera` at `:1199`); `placeTransform` → `placeVisual` for entity poses (`:1224`); `attachInstance` when an asset resolves (`:1308`) | shipped; the adapter reads no quality tier anywhere in this, so a tier change cannot move a character (D-738), and `setQualityTier`'s existing "renders the same scene" test still holds |
+| 3 — the fallback stays D-735's; what is added is the naming | `render-three.ts`: the descriptor fallback itself is untouched; the new part is the failure ledger — `failedAssets` (`:365`), `noteCharacterFailure` (`:1326-1332`) called when no source exists (`:1255`) and when a load throws (`:1272`, classified `binder` / `missing` / `load` at `:1344-1348`), cleared on a later success (`:846`) or a release (`:864`) — re-read into `CharacterVisualFallback[]` by `characterVisualReport()` (`:894-923`), one entry per live entity (`:902`) plus one per failed asset no entity names any more (`:906`, `entityId: null`), sorted (`:908`). Reasons documented at `character-visuals.ts:62-67`; types exported at `index.ts:173-180` | shipped; the descriptor visual, the `console.warn` and the instance-count behaviour are unchanged, the report is what is new |
+| 4 — budget accounting follows the graph | `render-three.ts`: `sceneRenderables()` (`:984-993`) adds `countVisibleRenderables(this.characterRig.anchor)` (`:990`) to its existing `zoneRoot + entityRoot + vfxRoot` sum; that same number is the stats snapshot's `sceneRenderables` (`:938`) and the `drawCalls` handed to `checkBudgets` (`:1405`), with `characterInstances` (`:941`) alongside it | shipped; a rig-attached character cannot go invisible to `checkBudgets`, and there is no second, drift-prone character tally in `budgets.ts` to keep in step — pinned by `gltf-character.test.ts:1127`, "counts rig-parented instances in the draw-call proxy the budget is checked on" |
+| 5 — the shell | `apps/web/src/renderer-setup.ts`: `CHARACTER_ASSET_BASE_URL` (`:159` — `/assets/characters`), `defaultCharacterAssetSource()` (`:172-178`, D-736's `httpCharacterAssetSource` over that base with no manifest round-trip in front of the first character frame), and `createRendererAdapter` setting `characterVisualPlacement: "camera-rig"` and `characterSource` (`:246-247`) — the only place in the repository that sets either. `apps/web/src/boot.ts`: the structural report seam (`:983-986`), one `reportDegradation` per failed asset (`:996-1012`), `characterOverlaySegment` (`:1021-1031`) and its insertion in the debug panel (`:1088-1095`) | shipped; `apps/character-designer` untouched — it sets neither option, so it keeps world placement and no character source |
+| 6 — e2e and paperwork | `e2e/character-assets.spec.ts` (3 tests), `e2e/README.md` (now two specs / ten tests, three new rows), this record, `docs/packets/LOG.md`, `PACKETS.md` | shipped |
+
+### As-built deviations and findings
+
+Where the shipped code and this packet's own `R5-n` decisions part company, and what is knowingly left to
+someone else. Numbered `DEV-n` / `F-n` so a cross-reference in a commit or PR points at a row that exists here.
+
+| As-built deviation | this packet said | shipped | why it is acceptable |
+| --- | --- | --- | --- |
+| **DEV-1** — the anchor is a class, and it stays off the public surface | R5-2 named `createCharacterVisualAnchors(three)` and the `rbr2.camera-rig` id | `class CharacterVisualRig` (`character-visuals.ts:123`) owns the node (`anchor`, `:125`, named by `CHARACTER_VISUAL_ANCHOR_NAME`, `:42`) **and** the set of visuals parented to it: `mount` (`:136`), `followCamera` (`:152`), `owns` (`:162`), `place` (`:174`), `attachInstance` (`:202`), `worldTransformOf` (`:222`), `placeVisual` (`:248`), `clear` (`:255`), `anchorPosition` (`:260`). `index.ts:173-180` exports the anchor name and the report types only — the class is module-internal | "where characters live" and "which visuals currently live there" are one question: the placement step has to re-seat every instance in one motion, and a bare node would have pushed a parallel instance set into the adapter — the desync R5-2 exists to prevent. Keeping the class unexported is R5-4's rule from the other side: nothing outside the adapter reparents a character. `attachInstance` refuses to re-parent what it already owns, and `dispose` calls `clear` (`render-three.ts:637`), so `removeEntity` and teardown cannot orphan nodes |
+| **DEV-2** — the mount is in the constructor, and zone reveal never touches it | R5-2: "the renderer constructs it in its constructor when `characterPlacement === 'camera-rig'`" | kept literally: the rig is a field constructed with the adapter (`render-three.ts:356`) and parented to the scene one line after the option is resolved (`:445-446`, default `"world"`). `placeCharacterRig()` (`:1235-1241`) is the single step that moves the anchor and re-seats every owned visual, reached from every route that moves the camera (`:1096` for the `"renderer"` authority, `:1172` inside `applyResolved`, `:1199` inside `reapplyCamera`) | The anchor is a plain scene-level `Group` with no dependency on zone reveal, so the constructor is where R5-2 put it and a character registered before the first reveal already has somewhere to hang. R5-3's one-step rule holds exactly: one function, three call sites, and no per-kind branch in `update()` — `placeTransform` (`:1223-1225`) asks the rig whether the node is its own |
+| **DEV-6** — the planned integration spec was not created | Owned files listed `test/character-visuals-boot.test.ts` — **new** integration spec (real adapter, `@rbr2/testing` doubles) | no file at that path; the boot-side assertions live in `apps/web/src/boot.test.ts` (owned), which already boots the real composition root with an injected renderer and an injected character source, and the adapter-side placement lives in `packages/render-three/src/gltf-character.test.ts` (+295 lines of `characterVisualPlacement: "camera-rig"` cases) | `apps/web/src/boot.test.ts` *is* the real-composition-root harness for this surface — it drives `boot()` with a source that serves bytes and one that serves none, and asserts the exact `chars:` segments (`4 rigs · 4 instances`, `0 rigs · 1 instance · 2 fallbacks (…)`, `0 rigs · 0 instances · no asset source`, and the suppressed case). A second file under `test/` would have re-founded the same harness for no new assertion, so the coverage moved to the owned file that already had it |
+| **DEV-3** — fallbacks are derived, not stored | R5-5: report `{ entityId, assetId, reason }` for each entity still on its fallback | the adapter keeps `failedAssets` (reason + `detail`) and re-derives the entity list from the live records at read time (`characterVisualReport`, `:894`); `reason` is the category, `detail` the message | An entity that has since been removed or upgraded cannot then be double-reported, and an asset that failed with no entity naming it any more is still a degradation the app should hear about — it reports once with `entityId: null`. The `reason` / `detail` split is what lets boot key its degradation line on the category, so twenty entities naming one missing asset produce one line rather than twenty |
+| **DEV-4** — `source` is reported separately from `placement` | DoD: "a renderer without a character asset source prints no rig counts" | the report carries `source: boolean` and `placement` separately (`character-visuals.ts:97-98`), and the segment prints the real zeros with a `· no asset source` suffix (`boot.ts:1024`) — the full no-source line is `chars: 0 rigs · 0 instances · no asset source`. It is **suppressed** only when the renderer has no `characterVisualReport` at all, which `characterVisualReport()` detects structurally (`boot.ts:983-986`) and `:1088-1095` acts on | "no source", "source with world placement" and "not a ThreeRenderer" are three different answers to a human debugging a missing character, and collapsing them into "no counts printed" would hide the first two. The DoD's intent — never print rig counts that are not true — is enforced by counts printing only from a renderer that answers for them, and by `boot.test.ts` asserting all three shapes |
+| **DEV-7** — `e2e/README.md` grew more than the one row it was allowed | Owned files: "the one new assertion row this spec adds to `e2e/README.md`'s … table (adding a spec without the row makes that heading lie)" | three rows (one per test in the new spec) plus the heading counts corrected to two specs / ten tests | The heading is the thing the owned-path note exists to keep honest, and a third test without a third row would have made it lie in the other direction. Nothing else in that file changed — including the stale coverage sentence below (**F-5**), which was deliberately left for its owner |
+| **DEV-8** — two `PACKETS.md` rows outside this packet's diff were reconciled | Owned files: "`PACKETS.md` and `docs/packets/LOG.md` — this packet's own rows in each" | row 11 (`WRLD-005`) still read "IMPLEMENTED and locally green … the PR handed over as a compare link plus finished body", and the wave-status paragraph above it still read "Ten Wave 3 packets are merged … `WRLD-005` picked up on the branch that is rewriting this sentence" — both became false when `WRLD-005` merged as PR #46 (`1c0b758`), the commit this branch is cut from, so both are corrected here alongside this packet's own row 12 | Same shape as `WRLD-005`'s **DEV-4** and `WRLD-004`'s **DEV-6**: a tracker row that names a PR which has since merged is not another packet's scope to fix, it is the next branch's to state. `docs/context/**` untouched; `PACKETS.md`'s "Gate state on `main`" table and its "Baseline to beat" block were **not** touched — the former has had no row since `PLY-004`, the latter still measures `30c1d3e`, and moving either is a decision this tracker has been making packet-by-packet, not one this packet owns (flagged in the PR, not decided) |
+
+| Finding | what is knowingly not done here | who owns it |
+| --- | --- | --- |
+| **F-1** — manual steps 3 and 4 not run | Orbit with `Q`/`E` and drive with `A`/`D` were never executed. This is **not** a wiring gap: `boot.ts` attaches the input adapter (`:390`), builds and gates the player movement system (`:878`, `:900`) and registers `[inputSystem, ...gatedSystems]` on the fixed loop (`:943`) that `start()` drives off `requestAnimationFrame` (`:1140-1191`) — what is missing is a human watching a screen, because pointer lock, a held key and "a near-constant screen offset" are the observations those steps ask for. What the steps would have caught is pinned by direct tests instead: the rig-relative placement and local-scale-is-one cases in `character-visuals.test.ts`, and the camera-movement / re-place cases in `gltf-character.test.ts`. The third test in `e2e/character-assets.spec.ts` goes as far as a structural browser assertion can: a real page, a hand-sent `char.roger`, and the adapter's own report answering `placement: "camera-rig"` with one rig-anchored instance and both asset urls fetched | a human on the next manual pass, and `RNDR-006` for the browser-side version |
+| **F-2** — no browser assertion about the node graph | the browser proves the adapter's own report answers `placement: "camera-rig"` with a rig-anchored instance, and unit tests prove `apps/web` sets the option and the anchor tracks the camera; nothing in a browser asserts "the anchor node is a child of the camera" or walks a camera to watch it follow | `RNDR-006` |
+| **F-3** — no pixels | no screenshot, and no assertion about what a character looks like. Current shipped content sends no `char.*` entity, so a booted page's honest counts are zeros; a pixel claim needs the entity-to-asset binding `PLY-005`'s row 13 owns | `RNDR-006` |
+| **F-4** — `RNDR-002`'s screenshot is still outstanding | `docs/packets/RNDR-002.md:61`, carried as an unticked box at `:133`. This packet is the first with a live renderer and real bytes to look at, and it is still not attached — an agent cannot attach images, so it is flagged rather than decided (08:388) | whoever runs the next manual pass |
+| **F-5** — `e2e/README.md`'s "what this gate does **not** cover" note is stale | `e2e/README.md:52-57` still says "boot's loop registers only physics and heat — there is no input adapter and no prank executor to drive", recorded as SMOKE-001's coverage gap. `INP-001`, `PLY-003` and `PLY-004` have landed since: the loop registers the input system and the gated movement system (`boot.ts:943`), so only the prank executor half of that sentence is still true. Left as-is rather than corrected here — it is SMOKE-001's claim to retire, and fixing another packet's finding is how an unowned edit lands in a diff | the packet that owns SMOKE-001's coverage gap |
+
+
+
+- [ ] All acceptance tests for this packet pass, and the commands used are recorded above. — **every
+      automatable one does**; manual steps 3 and 4 of the six-step smoke list were not run (**F-1**), and step 1
+      was only read off the panel line the browser test asserts rather than eyeballed. Left open for the human
+      pass rather than ticked on borrowed evidence.
+- [x] `pnpm lint`, `pnpm typecheck` and `pnpm test` pass from the repository root.
+- [x] No file outside this packet's owned paths is modified — check with `git diff --name-only main...HEAD`.
+      Fourteen paths, all listed under **Owned files / paths**; the two places where the shape of the work moved
+      are declared as **DEV-6** (boot-side coverage lives in `apps/web/src/boot.test.ts`, the planned
+      `test/character-visuals-boot.test.ts` was not created) and **DEV-7** (`e2e/README.md` grew three rows and
+      its test-count heading rather than one row).
+- [x] No `docs/context/**` file is modified by an agent; any needed canon change is requested in the PR instead.
+- [x] Contract changes are listed in this packet and approved in the PR before merge. — the surface this packet
+      adds is render-internal (`ThreeRendererOptions.characterVisualPlacement`, `characterVisualReport()`, the
+      anchor name); `packages/shared/**` is untouched, so there is no cross-workstream contract change to approve
+      (R5-7). Approval itself is the reviewer's act, and this box is ticked for the *listing* half.
+- [ ] Visible or behavioural changes have smoke evidence attached. — the evidence is the passing Playwright run
+      and its assertions; **screenshots cannot be attached by an agent**, so the picture `RNDR-002` left
+      outstanding (**F-4**) is still for a human to take.
+- [x] Character visuals ride the render-owned `rbr2.camera-rig` anchor under `characterVisualPlacement:
       "camera-rig"` (what `apps/web` sets): never in `zoneRoot`, never a `raycastScene` target, and the renderer's
       default placement is unchanged so `apps/character-designer` needs no edit.
-- [ ] A character instance's **world** transform equals the sampled entity transform under camera motion —
+- [x] A character instance's **world** transform equals the sampled entity transform under camera motion —
       `?cam=`, `sendCameraState`, and an orbit command between two `sendFrame`s (R5-3).
-- [ ] `sceneRenderables()` still counts rig-attached characters, so `checkBudgets()` cannot go blind (R5-6).
-- [ ] Every fallback path leaves the entity drawing and names `{ entityId, assetId, reason }` in
+- [x] `sceneRenderables()` still counts rig-attached characters, so `checkBudgets()` cannot go blind (R5-6).
+- [x] Every fallback path leaves the entity drawing and names `{ entityId, assetId, reason }` in
       `characterVisualReport()`; `apps/web` turns new entries into exactly one `reportDegradation` each and a
       `chars:` overlay segment (R5-5).
-- [ ] Nothing in `packages/shared/**` changes, and `test/character-assets-serve-consistency.test.ts` plus
+- [x] Nothing in `packages/shared/**` changes, and `test/character-assets-serve-consistency.test.ts` plus
       `pnpm assets:validate` / `assets:check` / `content:validate` stay green untouched (R5-7, D-738).
-- [ ] The branch is pushed and the PR is open against `main`.
+- [ ] The branch is pushed and the PR is open against `main`. — **pushed**; the PR cannot be opened from this
+      box (no `gh` CLI, no `GITHUB_TOKEN` — AGENTS §1), so the compare link and the finished PR body are handed
+      over in the delivery message instead.
 
 ## Scope budget
 
