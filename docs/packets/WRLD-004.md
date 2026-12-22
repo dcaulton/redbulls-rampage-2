@@ -26,7 +26,7 @@ colliders (whose `semanticTag` rule is load-bearing here) and `WRLD-003`'s conta
 integration **14 / 90** (+3 tests, all three in the existing `test/boot-content.test.ts`) · `pnpm lint` exit 0 ·
 `pnpm typecheck` exit 0 · `pnpm build` index 917.63 kB raw / 243.65 kB gz · content 12 / 446 / 0 errors / 13 warnings ·
 assets 1 / 2 / 0 errors · e2e **7 / 7**. The Verification record below carries every row verbatim, the six deviations
-and the four findings. The branch is pushed and the PR is **not** opened: this box still has no `gh` CLI and no
+and the five findings. The branch is pushed and the PR is **not** opened: this box still has no `gh` CLI and no
 `GITHUB_TOKEN` (AGENTS §1), so the compare link and the finished PR body are handed over instead.
 
 The cut starts from the tree the "Baseline to beat" table measures: unit 67 files / 1 468 tests, integration 14 / 87,
@@ -378,16 +378,21 @@ integration.
 - [ ] Branch `task/WRLD-004-north-entrance-geometry` cut from `main`, committed with `[WRLD-004]`, **pushed** — and
       **the PR is not opened**: this box still has no `gh` CLI and no `GITHUB_TOKEN` (AGENTS §1), so the compare link
       plus the finished PR body are handed over instead of a claimed PR. The tick waits for a human.
-- [x] No file outside the owned paths in the diff except the one declared borrow, `test/boot-content.test.ts`
-      (**DEV-3**); `git diff --name-only main...HEAD` read before writing the PR (V-5).
+- [ ] No file outside the owned paths in the diff except the one undeclared borrow,
+      `test/boot-content.test.ts` (**DEV-3**) — **left unticked on purpose.** That half of the claim holds; the other
+      half does not: commit `7a37074` also edits `docs/ARCHITECTURE.md`, `docs/packets/PLY-003.md`,
+      `docs/packets/PLY-004.md` and `docs/packets/RNDR-004.md`, all four named in this packet's **No-touch** list. It is
+      declared as **DEV-6**, dated in place, touches no code and nothing under `docs/context/**`, and a reviewer can drop
+      the commit without disturbing the feature. The tick waits on the human answer to "does a tracker reconciliation
+      belong in this PR?" (V-5).
 
 
 ## Verification record
 
 **Branch** `task/WRLD-004-north-entrance-geometry` · **base** `main` at `30c1d3e` (`PLY-003`, PR #44) · the **implementation
-is one commit**, `feat(render-three): draw zone props from prop records [WRLD-004]`, and this record ships as its own
-`docs(packets):` commit on top of it, both sitting on the two packet-draft commits that wrote this file and reconciled
-the trackers · pushed to `origin`; **the PR is not opened** (no `gh`
+is one commit**, `feat(render-three): draw zone props from prop records [WRLD-004]` (`ea685fd`), and this record ships as
+two `docs(packets):` commits on top of it (`897dcac`, `a723ffc`), all of it sitting on the two packet-draft commits that
+wrote this file and reconciled the trackers · pushed to `origin`; **the PR is not opened** (no `gh`
 CLI, no `GITHUB_TOKEN` — AGENTS §1), so the compare link and the finished PR body are handed over with the push.
 
 `PLY-003` **F-3** says a hand-typed tidy summary is worse than an unrecorded run, so every number below was copied out
