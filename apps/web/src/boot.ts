@@ -42,6 +42,8 @@ import type {
   BackendLoaderMap,
   CameraAuthority,
   CameraInitialFraming,
+  CharacterAssetSource,
+  CharacterVisualReport,
   ZonePropStubBuilder,
 } from "@rbr2/render-three";
 import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
@@ -195,6 +197,18 @@ export interface BootOptions extends BootDependencies {
    * injects through"). Omitted means production: three's real WebGPU/WebGL2 loaders.
    */
   readonly backendLoaders?: BackendLoaderMap;
+  /**
+   * Where the adapter gets `char.*` bytes (RNDR-005, D-736). Omitted means production:
+   * `renderer-setup.ts`'s {@link defaultCharacterAssetSource}, which reads the tree `assets:sync` lays at
+   * `/assets/characters` — the same two GETs per asset `apps/character-designer` issues, with no manifest
+   * round-trip in front of the first character frame.
+   *
+   * This is the seam D-735's cost clause asked for: boot itself never loads a character asset (the adapter
+   * fetches lazily, on the first entity that asks for one), so a boot test that never adds a `char.*`
+   * descriptor never touches the network — and a test that wants either the success path or a named fallback
+   * hands over its own source instead of a fetch mock.
+   */
+  readonly characterAssetSource?: CharacterAssetSource;
   /**
    * Where render-adapter warnings go — an unknown active zone, a draw-call budget violation.
    * Omitted means the adapter's own default (`console.warn`).
@@ -574,6 +588,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         // on the same data — it is what lets the adapter stream a zone's geometry in with the zone — so both
         // seams are passed together, from one builder, or the two would disagree mid-stream.
         zonePropStubBuilder: propSource,
+        // RNDR-005: omitted here means `createRendererAdapter` builds the served-tree source at
+        // /assets/characters; a caller that supplies one is a test wanting a success path or a named fallback.
+        ...(deps.characterAssetSource !== undefined
+          ? { characterAssetSource: deps.characterAssetSource }
+          : {}),
       }));
 
   /**
@@ -951,11 +970,76 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   };
 
   /**
+   * RNDR-005 (R5-5): the adapter's read of where character visuals hang and what is still drawing a
+   * descriptor, taken defensively because the renderer seam does not require the accessor.
+   *
+   * `IRenderer` (`packages/shared`) is not RNDR-005's file to widen, so the method is not on the interface:
+   * `ThreeRenderer` has it, and the render fakes in this app's tests — `packages/testing`'s
+   * `createMockRenderer` included — do not. Absent is not worth a crash, and it is not worth a zero either:
+   * the segment is suppressed rather than drawn as `0 rig · 0 instances`, because a zero reads as "this game
+   * has no characters" when the truth is "this renderer was never asked". A thrown read (the adapter
+   * disposed between two frames) is suppressed the same way.
+   */
+  const characterVisualReport = (): CharacterVisualReport | null => {
+    if (!("characterVisualReport" in renderer)) return null;
+    const read = (renderer as { characterVisualReport?: () => CharacterVisualReport })
+      .characterVisualReport;
+    if (typeof read !== "function") return null;
+    try {
+      return read.call(renderer);
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * RNDR-005 (R5-5): every character fallback the adapter knows about, once, into the boot report.
+   *
+   * This runs from the frame pump rather than only from the overlay, because a character drawing its box is
+   * a degradation and `reportDegradation` is the shell's degradation channel — a message the player has to
+   * open a panel to find would satisfy the rule's letter and not its purpose. The key is per *asset* because
+   * that is how the adapter stores the failure (one `failedAssets` entry per asset), and the `Set` behind it
+   * is what turns a per-frame read into one line rather than one line per frame. The line names the entity
+   * whenever one is still drawing the descriptor, and says so plainly when none is.
+   */
+  const reportCharacterVisualFallbacks = (): void => {
+    for (const fallback of characterVisualReport()?.fallbacks ?? []) {
+      reportDegradation(
+        `character-visuals:${fallback.assetId}`,
+        `character-visuals: ${fallback.entityId ?? "no live entity"} is drawing its descriptor for ${fallback.assetId} — ${fallback.reason}: ${fallback.detail}`,
+      );
+    }
+  };
+
+  /**
+   * RNDR-005 (R5-5): the `chars:` segment — how many characters ride the rig, and the first named fallback.
+   *
+   * The counts are the rig's and the renderer's, not `sceneRenderables`, so the line says what placement is
+   * in force. A removed asset source is legible here too (`· no asset source`) — that is precisely the
+   * regression PAL-1 would otherwise only notice as a hallway full of boxes.
+   */
+  const characterOverlaySegment = (report: CharacterVisualReport): string => {
+    const counted = (count: number, noun: string): string =>
+      `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+    const sourceNote = report.source ? "" : " · no asset source";
+    const head = `chars: ${counted(report.rigInstanceCount, "rig")} · ${counted(report.instances, "instance")}`;
+    const first = report.fallbacks[0];
+    if (first === undefined) return `${head}${sourceNote}`;
+    const extra =
+      report.fallbacks.length > 1 ? ` +${String(report.fallbacks.length - 1)} more` : "";
+    return `${head} · ${counted(report.fallbacks.length, "fallback")} (${first.assetId}: ${first.detail}${extra})${sourceNote}`;
+  };
+
+  /**
    * The overlay line, rebuilt every rendered frame through game-core's formatter — the
    * hand-rolled string and the local `identityOf` are gone (07:389's field list is now
    * the formatter's contract, asserted in `debug-overlay.test.ts`).
    */
   const renderOverlay = (info: FixedFrameInfo, fixedStepMs: number): void => {
+    // RNDR-005 (R5-5): read before the overlay's own gate — a character drawing its descriptor is a
+    // degradation whether or not the panel is mounted, and the renderer's answer is what both the report and
+    // the `chars:` segment below are built from.
+    reportCharacterVisualFallbacks();
     const status = saveStore.status();
     const world = physics.world.status();
     let overlayText = formatDebugOverlay({
@@ -1001,6 +1085,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
     // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
+    // RNDR-005 (R5-5): `chars:` is suppressed when the renderer cannot answer (see `characterVisualReport`)
+    // rather than shown as zeroes, so a boot onto the mock renderer keeps the line it has always had.
+    const characterReport = characterVisualReport();
+    if (characterReport !== null) {
+      overlayText = withOverlaySegment(
+        overlayText,
+        "chars:",
+        characterOverlaySegment(characterReport),
+      );
+    }
     deps.debugRoot.textContent = overlayText;
     if (deps.debugErrorRoot) {
       deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);

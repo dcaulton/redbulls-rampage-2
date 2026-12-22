@@ -1,12 +1,14 @@
 # `e2e/` — the browser gate
 
-One spec, seven tests, one real Chromium-class browser pointed at the **built** game.
+Two specs, ten tests, one real Chromium-class browser pointed at the **built** game.
 [smoke.spec.ts](smoke.spec.ts) is SMOKE-001's gate for 08:446 ("Playwright smoke passes on WebGL2 fallback")
-and is currently the only test anywhere in the repo that runs the actual shipped artifact.
+and [character-assets.spec.ts](character-assets.spec.ts) is RNDR-005's gate for the served character tree and
+what the shell says about the characters it is drawing.
 
 ```bash
-pnpm build && pnpm test:e2e     # → 7 passed (~4s)
+pnpm build && pnpm test:e2e     # → 10 passed (~15s)
 pnpm exec playwright test --grep "cutscene"   # one test
+pnpm exec playwright test --grep "character"  # the RNDR-005 spec
 pnpm exec playwright show-report artifacts/playwright-report
 ```
 
@@ -15,7 +17,7 @@ pnpm exec playwright show-report artifacts/playwright-report
 run first** — `reuseExistingServer` is on locally, which means a stale `dist` can be what the gate tested.
 When in doubt, build again.
 
-## The seven assertions
+## The ten assertions
 
 | Test | What it proves |
 | --- | --- |
@@ -26,6 +28,9 @@ When in doubt, build again.
 | the debug overlay carries backend and quality identity when asked for | `?debug=0` overlay contents |
 | the debug overlay can be switched off, and is on without being asked | overlay default-on and the flag that disables it |
 | a cutscene freezes the simulation, and a real click on the HUD skip button resumes it | ticks stop during a cutscene and a real click reaches the HUD handler |
+| every committed character file answers at the app's own base url | the five urls `characterAssetPaths` builds resolve against the built app, byte for byte against the committed root — byte length and bytes, never `response.ok()` (WRLD-005 **F-3**: the preview server answers an unknown path with the SPA shell) |
+| a booted page names its character visuals on the debug overlay | `?renderer=webgl2&quality=low&debug=1` reaches `loop-started` and the `chars:` segment is the renderer's own counts; with no `char.*` entity bound yet the honest counts are zeros, and a renderer that cannot answer suppresses the segment rather than printing them |
+| a hand-sent `char.roger` becomes a rig instance built from the served bytes | `__rbr2__.renderer.createOrUpdateEntity` with a `char.`-prefixed mesh primitive yields one rig-anchored instance, zero fallbacks, exactly the two asset requests, and `chars: 1 rig · 1 instance` on the panel — RNDR-005's manual step 2 without a dev-only helper |
 
 ## Two things that make this gate fragile — read before "fixing" a red run
 

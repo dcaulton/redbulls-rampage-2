@@ -100,8 +100,15 @@ import {
   type SceneRayFn,
 } from "./occlusion";
 import {
+  type CharacterVisualFallback,
+  type CharacterVisualFallbackReason,
+  type CharacterVisualPlacement,
+  type CharacterVisualReport,
+  CharacterVisualRig,
+} from "./character-visuals";
+
+import {
   applyEntityVisual,
-  applyTransform,
   createEntityVisual,
   swapVisualObject,
   type EntityVisual,
@@ -112,6 +119,7 @@ import {
   CHARACTER_INSTANCE_CEILING,
   CharacterAssetLibrary,
   CharacterAssetLoadError,
+  CharacterBinderError,
   type CharacterAsset,
   type CharacterAssetLibraryStats,
   type CharacterAssetSource,
@@ -202,6 +210,27 @@ export interface ThreeRendererOptions {
    * that runs the loop at 30 Hz without saying so would get a camera that eases at half speed.
    */
   readonly cameraStepMs?: number;
+  /**
+   * Where a `char.*` visual is hung: `"world"` (the default, RNDR-002's behaviour) or `"camera-rig"`.
+   *
+   * Under `"camera-rig"` a **resolved** character instance is parented to the scene-level anchor
+   * `rbr2.camera-rig`, which translates with the camera and never rotates, and the instance's local
+   * transform is stored rig-relatively so its world transform still equals the sampled entity transform.
+   * The reason is D-728's: `raycastScene()`'s probe starts at the follow target's body height and points
+   * at the eye, so a chase camera parked 5.2 m behind Roger draws Roger's own body between the lens and
+   * the scene, and that same body shortens the occlusion arm. The anchor sits outside the roots the probe
+   * walks, so the character stops being geometry the camera can occlude against.
+   *
+   * The default stays `"world"` because `apps/character-designer` (D-734) previews characters in a fixed,
+   * non-chase framing and reads `sceneGraph().children` directly; `apps/web` opts in. A `char.*` entity
+   * whose asset never arrived keeps its descriptor mesh in `rbr2.entities` in *both* modes — a fallback
+   * has no reason to move, and leaving it in the entity root means the probe, and every existing test
+   * about placeholders, sees exactly what it saw before.
+   *
+   * {@link ThreeRenderer.characterVisualReport} is how the overlay and the tests find out which case a
+   * character is in.
+   */
+  readonly characterVisualPlacement?: CharacterVisualPlacement;
 }
 
 /**
@@ -213,6 +242,23 @@ export interface ThreeRendererOptions {
  * equality test impossible to write.
  */
 export const CAMERA_FRAME_STEP_MS = 1000 / 60;
+
+/**
+ * The library's one fixed sentence for "the source returned nothing for this id" — a 404 on the body or
+ * the sidecar (`gltf-character.ts:406`). Matched rather than typed, because the class carrying it is the
+ * generic load error and `gltf-character.ts` is not RNDR-005's file to widen.
+ */
+const CHARACTER_ASSET_UNCOMMITTED = /no committed model\/sidecar/;
+
+/**
+ * A written-off asset id, split so the report keys a degradation on the category (`reason`) while a
+ * developer still reads the transport wording (`detail`).
+ */
+interface CharacterAssetFailure {
+  readonly reason: CharacterVisualFallbackReason;
+  readonly detail: string;
+}
+
 
 export interface RendererStats {
   readonly backend: RendererBackend;
@@ -302,10 +348,21 @@ export class ThreeRenderer implements IRenderer {
   private readonly budgetMonitor: BudgetMonitor;
   /** `null` when no `characterSource` was configured — the box-only, no-glb mode. */
   private readonly characters: CharacterAssetLibrary | null;
+  /**
+   * The `rbr2.camera-rig` anchor and its placement maths (RNDR-005). Constructed always and {@link
+   * CharacterVisualRig.mount}ed only under `"camera-rig"`, so a default adapter's scene children are
+   * exactly what they were before — an unmounted, childless `Group` costs nothing.
+   */
+  private readonly characterRig = new CharacterVisualRig();
+  /** Where `char.*` visuals hang (RNDR-005 R5-1): `"world"` unless the caller opts into the rig. */
+  private readonly characterPlacement: CharacterVisualPlacement;
   /** Asset ids with a load in flight, so twenty generics spawning at once cost one fetch. */
   private readonly pendingAssets = new Set<string>();
-  /** Asset ids written off, with the reason: one warn per asset, never one per entity. */
-  private readonly failedAssets = new Map<string, string>();
+  /**
+   * Asset ids written off, reason included: one warn per asset and never one per entity, and the
+   * categorised reason {@link characterVisualReport} derives fallbacks from.
+   */
+  private readonly failedAssets = new Map<string, CharacterAssetFailure>();
   private readonly warn: (message: string) => void;
   private characterCeilingWarned = false;
 
@@ -382,6 +439,11 @@ export class ThreeRenderer implements IRenderer {
     this.zoneRoot.name = "rbr2.zones";
     this.entityRoot.name = "rbr2.entities";
     this.vfxRoot.name = "rbr2.vfx";
+    // RNDR-005: `"camera-rig"` is opt-in, and the anchor joins the scene graph only for a caller that asks
+    // for it. Under the default the Group exists but is unmounted and childless, so `sceneGraph().children`
+    // — which `apps/character-designer`'s preview harness counts (`preview-runner.ts:122`) — is unchanged.
+    this.characterPlacement = options.characterVisualPlacement ?? "world";
+    if (this.characterPlacement === "camera-rig") this.characterRig.mount(this.scene);
 
     // Two scene lights and no shadow casters: 06 "baked lighting" plus 07's light budgets.
     const hemisphere = new HemisphereLight(
@@ -508,10 +570,10 @@ export class ThreeRenderer implements IRenderer {
     this.stepCamera(frame, true);
 
     for (const [entityId, entry] of this.entities) {
-      const sampled = this.poses.sample(entityId, frame.tick, frame.alpha);
-      // `entry.object` can be a character instance rather than a mesh; both are positioned
-      // the same way, which is the point of keeping the record as an `Object3D`.
-      if (sampled) applyTransform(entry.object, sampled);
+      // `entry.object` can be a character instance rather than a mesh; both go through the one
+      // placement helper, which is also where RNDR-005's rig-relative case lives. `placeTransform`
+      // samples against the tick/alpha stamped a few lines above, so it is the same frame.
+      this.placeTransform(entityId, entry.object);
     }
 
     this.vfx.age(frame.tick);
@@ -558,7 +620,9 @@ export class ThreeRenderer implements IRenderer {
 
     this.zones.dispose();
     this.vfx.clear();
-    for (const entry of this.entities.values()) this.entityRoot.remove(entry.object);
+    // Detach from whichever root actually holds the node: under `"camera-rig"` a resolved instance is a
+    // child of `rbr2.camera-rig`, and `entityRoot.remove()` of a non-child is a silent no-op.
+    for (const entry of this.entities.values()) entry.object.removeFromParent();
     this.entities.clear();
     this.labels.clear();
     this.poses.clear();
@@ -567,6 +631,10 @@ export class ThreeRenderer implements IRenderer {
     this.characterCeilingWarned = false;
     this.vfxRoot.clear();
     this.entityRoot.clear();
+    // Rig instances are already detached by the loop above; this drops the anchor's child list so a
+    // renderer that outlives its entities (a device-loss swap) cannot still be drawing characters whose
+    // assets the next line is about to free.
+    this.characterRig.clear();
     disposeSubtree(this.zoneRoot, this.ledger);
 
     // Instances are already detached, so the assets' geometry and materials now have no
@@ -625,7 +693,10 @@ export class ThreeRenderer implements IRenderer {
     this.assertUsable("removeEntity");
     const entry = this.entities.get(entityId);
     if (!entry) return;
-    this.entityRoot.remove(entry.object);
+    // Detach from whichever root holds it. Under `"camera-rig"` a resolved instance is a child of
+    // `rbr2.camera-rig`, and removing a non-child is a silent no-op that would leave the instance
+    // drawing — and its draw calls counted — after the entity that owns it is gone.
+    entry.object.removeFromParent();
     if (entry.gltf && entry.assetId) {
       this.characters?.releaseInstance(entry.assetId);
       this.checkCharacterCeiling();
@@ -730,7 +801,11 @@ export class ThreeRenderer implements IRenderer {
     const ids = new Map<Object3D, string>();
     // Only the zone and entity roots are walked. The camera and the two lights are scene children but
     // not geometry; the VFX root is skipped on purpose — a marker puff is translucent with
-    // `depthWrite: false`, so it paints over the scene without ever standing in front of it.
+    // `depthWrite: false`, so it paints over the scene without ever standing in front of it; and the
+    // `rbr2.camera-rig` anchor is skipped for RNDR-005's reason — a character parented to the camera's
+    // translation rides *with* the lens, so letting the occlusion probe hit the body the camera is
+    // following would shorten the spring's arm against exactly the entity it is tracking. Its draw calls
+    // still count, in `sceneRenderables()`.
     for (const root of [this.zoneRoot, this.entityRoot]) {
       collectSceneQueryTargets(root, null, null, excluded, onlyTags, targets, ids);
     }
@@ -803,6 +878,52 @@ export class ThreeRenderer implements IRenderer {
     );
   }
 
+  /**
+   * Where the character visuals are, and what stopped being a character (RNDR-005).
+   *
+   * Three answers, because the packet asks three questions: whether a source was configured at all
+   * (`source`), what the caller asked character visuals to be parented to (`placement`), and every entity
+   * still drawing its descriptor fallback (`fallbacks`). Fallbacks are re-derived from the live records
+   * rather than stored, so an entity that has since been removed or upgraded cannot be double-reported; a
+   * failed asset no entity is naming any more is still a degradation the app should hear about, so it
+   * appears once with `entityId: null`.
+   *
+   * `reason` is the category and `detail` the message: boot keys its degradation line on the former, so
+   * twenty entities naming one missing asset report once, and a human reads the latter.
+   */
+  characterVisualReport(): CharacterVisualReport {
+    const fallbacks: CharacterVisualFallback[] = [];
+    const reportedAssets = new Set<string>();
+    for (const [entityId, visual] of this.entities) {
+      if (visual.assetId === null || visual.gltf) continue;
+      const failure = this.failedAssets.get(visual.assetId);
+      if (!failure) continue;
+      reportedAssets.add(visual.assetId);
+      fallbacks.push({ entityId, assetId: visual.assetId, reason: failure.reason, detail: failure.detail });
+    }
+    for (const [assetId, failure] of this.failedAssets) {
+      if (reportedAssets.has(assetId)) continue;
+      fallbacks.push({ entityId: null, assetId, reason: failure.reason, detail: failure.detail });
+    }
+    fallbacks.sort(
+      (left, right) =>
+        left.assetId.localeCompare(right.assetId) ||
+        (left.entityId ?? "").localeCompare(right.entityId ?? ""),
+    );
+
+    return {
+      source: this.characters !== null,
+      placement: this.characterPlacement,
+      instances: this.characterInstances(),
+      rigInstanceCount: this.characterRig.instanceCount,
+      // Under `"camera-rig"` this is the camera's translation. Under the default `"world"` placement the
+      // anchor is never mounted, so this is `null` — the report says there is no anchor rather than
+      // reporting the origin as if some character were hung off it.
+      anchor: this.characterRig.anchorPosition(),
+      fallbacks,
+    };
+  }
+
   /** Counters for the debug overlay and tests. Nothing here changes rendering. */
   get stats(): RendererStats {
     return {
@@ -844,7 +965,9 @@ export class ThreeRenderer implements IRenderer {
       out.push({
         entityId,
         label,
-        position: { x: object.position.x, y: object.position.y, z: object.position.z },
+        // A rig child's `position` is rig-relative; a debug label's position is a world fact, so the
+        // anchor's offset is added back (`worldTransformOf` is a no-op for an `entityRoot` child).
+        position: this.characterRig.worldTransformOf(object).position,
       });
     }
     return out;
@@ -862,6 +985,9 @@ export class ThreeRenderer implements IRenderer {
     return (
       countVisibleRenderables(this.zoneRoot) +
       countVisibleRenderables(this.entityRoot) +
+      // RNDR-005: rig characters are not in `entityRoot`, and their draw calls are real. Under the
+      // default placement the anchor is childless, so this term is 0 and the sum is what it was.
+      countVisibleRenderables(this.characterRig.anchor) +
       countVisibleRenderables(this.vfxRoot)
     );
   }
@@ -965,6 +1091,9 @@ export class ThreeRenderer implements IRenderer {
       return;
     }
     applyCameraState(this.camera, this.cameraState);
+    // The `"renderer"` authority put the camera somewhere new this frame, so the rig's characters follow
+    // it. Every `"shell"` branch above lands in `applyResolved`, which does the same for those.
+    this.placeCharacterRig();
   }
 
   /**
@@ -1036,11 +1165,11 @@ export class ThreeRenderer implements IRenderer {
    * lag and its occlusion pull-in at double speed on whichever machine rendered fastest.
    */
   private applyResolved(): void {
-    if (this.lastEye === null || this.lastFocus === null) {
-      applyCameraState(this.camera, this.cameraState);
-      return;
-    }
-    applyCameraEye(this.camera, this.lastEye, this.lastFocus, this.cameraState);
+    if (this.lastEye === null || this.lastFocus === null) applyCameraState(this.camera, this.cameraState);
+    else applyCameraEye(this.camera, this.lastEye, this.lastFocus, this.cameraState);
+    // Every `"shell"`-authority camera move lands here, so this is where the rig's characters get
+    // re-placed against wherever the anchor has to go now (RNDR-005).
+    this.placeCharacterRig();
   }
 
   /**
@@ -1066,6 +1195,8 @@ export class ThreeRenderer implements IRenderer {
       return;
     }
     applyCameraState(this.camera, this.cameraState);
+    // A caller-imposed shot under the `"renderer"` authority: same reason as `stepCamera`'s exit.
+    this.placeCharacterRig();
   }
 
   /**
@@ -1081,10 +1212,32 @@ export class ThreeRenderer implements IRenderer {
     if (this.recentStates.length > CAMERA_SNAPSHOT_HISTORY_LIMIT) this.recentStates.shift();
   }
 
-  /** Puts a node where its entity's sampled pose says it belongs. */
+  /**
+   * Puts a node where its entity's sampled pose says it belongs — by whichever convention its parent
+   * implies: rig-relative below `rbr2.camera-rig`, world anywhere else. That is the one placement rule
+   * RNDR-005 needed, and it is why `update()` has no per-kind branch.
+   *
+   * `null` (an entity with no pose yet) leaves the node where it is, as before: an unplaced entity draws
+   * at its construction transform rather than teleporting.
+   */
   private placeTransform(entityId: EntityId, object: Object3D): void {
-    const sampled = this.sampledTransform(entityId);
-    if (sampled) applyTransform(object, sampled);
+    this.characterRig.placeVisual(object, this.sampledTransform(entityId));
+  }
+
+  /**
+   * Re-reads the camera's translation and re-places every character the rig owns.
+   *
+   * Called from every route that moves the camera, because rig-relative placement is only correct against
+   * the anchor the camera is at *now*. The rig's maths read `anchor.position` directly rather than world
+   * matrices, so this needs no `updateMatrixWorld` and stays correct when called outside the render loop,
+   * where world matrices are one frame stale at best.
+   */
+  private placeCharacterRig(): void {
+    this.characterRig.followCamera(this.camera);
+    for (const [entityId, entry] of this.entities) {
+      if (!this.characterRig.owns(entry.object)) continue;
+      this.placeTransform(entityId, entry.object);
+    }
   }
 
   /**
@@ -1099,7 +1252,7 @@ export class ThreeRenderer implements IRenderer {
    */
   private requestCharacterAsset(assetId: string): void {
     if (!this.characters) {
-      this.noteCharacterFailure(assetId, "no character asset source is configured");
+      this.noteCharacterFailure(assetId, "no-source", "no character asset source is configured");
       return;
     }
     if (this.failedAssets.has(assetId) || this.pendingAssets.has(assetId)) return;
@@ -1116,7 +1269,11 @@ export class ThreeRenderer implements IRenderer {
       },
       (error: unknown) => {
         this.pendingAssets.delete(assetId);
-        this.noteCharacterFailure(assetId, error instanceof Error ? error.message : String(error));
+        this.noteCharacterFailure(
+          assetId,
+          this.characterFailureReason(error),
+          error instanceof Error ? error.message : String(error),
+        );
       },
     );
   }
@@ -1126,8 +1283,9 @@ export class ThreeRenderer implements IRenderer {
    *
    * Idempotent, and safe to call for an entity created after the asset landed: an upgrade is
    * only ever applied to a visual that is not one yet. Position, orientation, visibility and
-   * the debug label carry across the swap (`swapVisualObject`), so nothing that reads the
-   * graph by entity id — the overlay, an inspector, a test — notices the change of node.
+   * the debug label carry across the swap, so nothing that reads the graph by entity id — the
+   * overlay, an inspector, a test — notices the change of node. RNDR-005 made the *parent* the
+   * one thing that can change, and `CharacterVisualRig.attachInstance` owns that case.
    */
   private installCharacterInstances(assetId: string): void {
     if (!this.characters) return;
@@ -1140,9 +1298,17 @@ export class ThreeRenderer implements IRenderer {
       if (!instance) break;
       // The instance is named for its asset (`char.roger:instance`), which is what an
       // inspector wants when telling a glb from a placeholder box; the entity mapping goes in
-      // `userData`, alongside the debug label `swapVisualObject` carries across.
+      // `userData`, alongside the debug label the swap carries across.
       instance.userData.entityId = entityId;
-      swapVisualObject(this.entityRoot, visual.object, instance);
+      if (this.characterPlacement === "camera-rig") {
+        // RNDR-005: the instance rides the anchor instead of `entityRoot`, so this cannot go through
+        // `swapVisualObject` — that copies the placeholder's *local* transform, which for an
+        // `entityRoot` child is a world transform. `attachInstance` reads the world transform first
+        // and then places the instance rig-relative.
+        this.characterRig.attachInstance(instance, visual.object);
+      } else {
+        swapVisualObject(this.entityRoot, visual.object, instance);
+      }
       visual.object = instance;
       visual.gltf = true;
       upgraded += 1;
@@ -1150,10 +1316,36 @@ export class ThreeRenderer implements IRenderer {
     if (upgraded > 0) this.checkCharacterCeiling();
   }
 
-  private noteCharacterFailure(assetId: string, reason: string): void {
+  /**
+   * Records one failure per asset id and warns once, however many entities named it (07:190, Q6).
+   *
+   * `detail` is the wording the log carries; `reason` is the category the report and the boot
+   * degradation key are built from, so twenty `char.generic_*` entities produce one line and one key
+   * rather than twenty transport strings.
+   */
+  private noteCharacterFailure(
+    assetId: string,
+    reason: CharacterVisualFallbackReason,
+    detail: string,
+  ): void {
     if (this.failedAssets.has(assetId)) return;
-    this.failedAssets.set(assetId, reason);
-    this.warn(`character asset ${assetId} is not available (${reason}); drawing placeholder boxes`);
+    this.failedAssets.set(assetId, { reason, detail });
+    this.warn(`character asset ${assetId} is not available (${detail}); drawing placeholder boxes`);
+  }
+
+  /**
+   * Which kind of failure this is, so a fallback key is a stable category rather than a string that
+   * changes with the deployment.
+   *
+   * Classified from the library's own error types and wording, because a rejected promise carries nothing
+   * else and `gltf-character.ts` is not RNDR-005's file to widen: the body/sidecar miss has one fixed
+   * sentence, a bad rig arrives as {@link CharacterBinderError} from parse or bind, and everything else
+   * was transport or a parse that produced nothing usable.
+   */
+  private characterFailureReason(error: unknown): CharacterVisualFallbackReason {
+    if (error instanceof CharacterBinderError) return "binder";
+    if (CHARACTER_ASSET_UNCOMMITTED.test(error instanceof Error ? error.message : String(error))) return "missing";
+    return "load";
   }
 
   /**
@@ -1322,3 +1514,4 @@ export function createThreeRenderer(
 ): ThreeRenderer {
   return new ThreeRenderer(capability.backend, capability.qualityTier, options);
 }
+

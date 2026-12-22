@@ -926,7 +926,7 @@ opened** — no `gh`, no `GITHUB_TOKEN` (AGENTS §1, still unfixed) — so the c
 over by hand, and it is since merged as PR #45 (`eb6f2b3`), which is where `WRLD-005` is cut from. And nobody has watched anyone walk into the north entrance (**N5**): the claim this branch
 can support is "prop records become zone-scoped meshes inside the budget". The clip is owed by a human.
 
-## WRLD-005 — the character bytes became reachable, and two trackers started telling the truth (branch `task/WRLD-005-serve-character-assets`, pushed; PR handed over by hand, 2026-12-22)
+## WRLD-005 — the character bytes became reachable, and two trackers started telling the truth (PR #46, merged 2026-12-22 at `1c0b758`; the heading said "branch `task/WRLD-005-serve-character-assets`, pushed; PR handed over by hand, 2026-12-22" — reconciled by `RNDR-005`, which is cut from that merge, and the PR itself had to be opened by hand because this box still has no `gh` and no token)
 
 Sub-wave 3C opens with the row that exists so the next four rows do not fail at 404 (`D-735`).
 
@@ -993,3 +993,86 @@ this sentence"*, and row 10 still said `WRLD-004`'s PR "is not opened" — both 
 branch is cut from, so row 10, that paragraph, row 11, this entry and the one Model-assets line of
 `docs/STATE_OF_THE_GAME.md`'s arithmetic table are reconciled here in `WRLD-004` **DEV-6**'s shape, with `docs/context/**`
 untouched. `docs/STATE_OF_THE_GAME.md` is stale in its own right, which is why only the one line moved.
+
+## RNDR-005 — the character bytes finally got hung on something, and the overlay says when they did not (branch `task/RNDR-005-character-visual-camera-rig`, cut from `main` at `1c0b758` (`WRLD-005`'s merge), pushed at `570f873` (implementation) + `6c200ac` (these records); PR handed over by hand, 2026-12-22)
+
+Sub-wave 3C's second row is the first one that has ever asked the running game to fetch a character.
+
+**The gap was a host node, not a loader.** `loadCharacterAsset`, `characterAssetPaths` and
+`httpCharacterAssetSource` all existed before this branch — row 11 proved the bytes are served, `RNDR-002` proved a
+`.glb` can be parsed into a tier-bounded instance — and still no code path in `apps/web` pointed the renderer at
+`/assets/characters/`, so every `char.*` descriptor took D-735's primitive fallback and did it silently. And where
+the instance would *live* was undecided: `placeTransform` parented everything under `entityRoot`, which is world
+space, and D-405's camera rig had no render-owned node for a character to ride.
+
+- **One module answers "where do characters live".** `packages/render-three/src/character-visuals.ts` ships
+  `CharacterVisualRig` (**DEV-1**: the packet named a factory, the class is what shipped, because placement has to
+  re-seat every owned instance in one motion or the two sets desync) around the node `CHARACTER_VISUAL_ANCHOR_NAME`
+  names `rbr2.camera-rig`. `index.ts` exports the anchor name and the report types only — the class stays
+  module-internal, which is R5-4's rule read from the other side: nothing outside the adapter reparents a character.
+- **The anchor is arithmetic, not a policy** (R5-2, R5-3). It tracks the camera's *translation* only, and
+  `placeCharacterRig()` is the single step that re-reads the camera and re-seats every owned visual — one function,
+  three call sites, one per route that moves the camera (`sendFrame`'s `sendCameraState` tail, `applyResolved` after
+  a camera command settles, `reapplyCamera` for the `?cam=` boot pose). A character's **world** transform therefore
+  stays equal to the sampled entity transform no matter where the camera is; local space is a convenience, never a
+  second truth.
+- **Placement is an opt-in, so the designer needed no edit** (R5-4). `ThreeRendererOptions.characterVisualPlacement`
+  defaults to `"world"` — today's behaviour — and `apps/web/src/renderer-setup.ts` is the only caller in the
+  repository that sets `"camera-rig"`. `apps/character-designer`'s preview subject *is* a `char.*` descriptor, so a
+  renderer-wide default would have moved the tool's framing without anyone asking; flipping it is **N4**, a follow-up
+  with an XWR-3 opt-out, not a silent line here.
+- **The source seam is `apps/web`'s.** `CHARACTER_ASSET_BASE_URL` + `defaultCharacterAssetSource()` compose D-734's
+  url layout through `characterAssetPaths` over the literal `CHARACTER_ASSET_BASE_URL`, which is
+  `"/assets/characters"` (`renderer-setup.ts:159`) with no env override and no build-time rewriting of the base, and
+  there is **no runtime `manifest.json` fetch** anywhere: the manifest is a build-time
+  document, and row 11's consistency test is what ties its ids to the records.
+- **The fallback did not change; it got a name.** D-735's descriptor visual, its `console.warn` and its instance
+  counts are untouched. What is new is the ledger — `failedAssets` with reasons `no-source` / `missing` / `binder` /
+  `load`, cleared on a later success or a release — re-derived at read time into `characterVisualReport()` (**DEV-3**:
+  derived from the live records, so a removed or upgraded entity cannot double-report, and an asset nobody names any
+  more still reports once with `entityId: null`). `apps/web` turns each new entry into exactly one
+  `reportDegradation` and a `chars: N rig · N instance · N fallbacks (…)` overlay segment, with `source` and
+  `placement` reported separately (**DEV-4**) so "no source", "source with world placement" and "not a ThreeRenderer"
+  remain three different answers.
+- **Budget accounting followed the graph** (R5-6): `sceneRenderables()` adds the rig anchor to its existing
+  `zoneRoot + entityRoot + vfxRoot` sum,
+  and that same number is both the stats snapshot and the `drawCalls` handed to `checkBudgets()` — moving characters
+  out of `entityRoot` could otherwise have made a full scene report itself empty. Rig-attached visuals also stay out
+  of the `raycastScene` mesh list, which is **N3**'s accepted cost: a character no longer occludes its own camera.
+
+Gate measurements on the final tree, log named per row in [`RNDR-005.md`](RNDR-005.md)'s verification record: unit
+**70 files / 1 581 tests** (+1 file / +36 tests over `1c0b758`'s 69 / 1 545 — the new `character-visuals.test.ts`
+(18 direct tests) plus placement, budget and ledger cases in `gltf-character.test.ts` (+9 → 53), `boot.test.ts`
+(+6 → 73) and `renderer-setup.test.ts` (+3 → 25); `render-three.test.ts` needed no change), integration **15 / 99 unchanged** — declared as **DEV-6**, since the planned
+`test/character-visuals-boot.test.ts` was not created and boot-side coverage lives in the owned `boot.test.ts`, which
+already boots the real composition root and asserts the exact `chars:` segments — lint and every typecheck exit 0,
+build exit 0 in 5.21 s with only the pre-existing large-chunk warnings, content 12 / 446 / 0 errors / **the inherited
+13 warnings**, assets **1 / 2 / 0 errors** with the served tree laid at 5 files / 68 831 B and no drift, and **e2e
+10 passed** (7 → 10, the first new spec this suite has gained): `e2e/character-assets.spec.ts` reads the app's own
+`CHARACTER_ASSET_BASE_URL` out of the built module and asks for **all five manifest-derived urls** — manifest 228 B,
+the two bodies 32 448 / 32 396 B, the two binders 1 848 / 1 911 B — comparing each served body with the committed
+file, the pinned boot (`?renderer=webgl2&quality=low&debug=1`) prints a `chars: N rigs · N instances` segment with no
+fallback named and no console error, and a hand-sent `char.roger` drives the adapter's own report to
+`source: true`, `placement: "camera-rig"`, `rigInstanceCount: 1` and zero fallbacks over exactly roger's two urls,
+with the panel reading `chars: 1 rig · 1 instance`. WRLD-005's **F-3** is honoured throughout: the oracle is byte length, never
+`response.ok()`, because the dev server answers an unknown asset url with 200 and the SPA shell.
+
+What was **not** observed, stated as plainly as the numbers. Manual steps 3 and 4 — orbit with `Q`/`E`, drive with
+`A`/`D`, watch a character hold its screen-relative offset — were never run, and **F-1** is explicit that this is not
+a wiring gap: `boot.ts` attaches the input adapter, gates the movement system and registers it on the fixed loop, so
+what is missing is a human watching a screen (pointer lock, a held key, an offset) rather than code. No browser test
+walks the node graph or a moving camera to watch the anchor follow (**F-2**) and there are no pixels (**F-3**) —
+shipped content still sends no `char.*` entity, so a booted page's honest counts are zeros until `PLY-005`'s row 13
+binds one, and the node-graph and centre-box assertions are `RNDR-006`'s. `RNDR-002`'s outstanding screenshot is
+still outstanding (**F-4**): an agent cannot attach images. `e2e/README.md`'s "what this gate does not cover" note is
+still stale in SMOKE-001's words (**F-5**), and this branch added its three rows and corrected its test-count heading
+(**DEV-7**) without retiring that sentence, because fixing another packet's finding is how an unowned edit lands in a
+diff.
+
+Two tracker reconciliations, declared as **DEV-8**: `PACKETS.md` row 11 and the Wave-3 status paragraph above it both
+went false when `WRLD-005` merged as PR #46 (`1c0b758`) — the commit this branch is cut from — and this entry's own
+heading above carries the same correction in `WRLD-005` **DEV-4**'s shape. Two blocks were deliberately *not* touched:
+`PACKETS.md`'s "Gate state on `main`" table has had no row since `PLY-004`, and its "Baseline to beat" still measures
+`30c1d3e`; moving either is the tracker's call packet by packet, so it is flagged here rather than decided, and
+`docs/context/**` is untouched as always.
+

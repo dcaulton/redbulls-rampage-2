@@ -31,6 +31,7 @@ import type { RenderEntity, RendererBackend } from "@rbr2/shared";
 
 import { type BackendLoaderMap, type BackendRenderStats, type BackendRenderer } from "./backend-port";
 import { DEFAULT_CAMERA_STATE } from "./camera-rig";
+import { CHARACTER_VISUAL_ANCHOR_NAME } from "./character-visuals";
 import { CharacterAssetLibrary, type CharacterAssetSource } from "./gltf-character";
 import {
   CHARACTER_BINDER_SCHEMA_VERSION,
@@ -960,6 +961,300 @@ describe("ThreeRenderer character entities", () => {
     expect(disposals).toBe(1);
   });
 });
+/**
+ * RNDR-005 R5-6: the same adapter with `characterVisualPlacement: "camera-rig"` — the option `apps/web`
+ * passes, and the one that moves a resolved `char.*` visual from `rbr2.entities` to `rbr2.camera-rig`.
+ *
+ * This is a second helper rather than a parameter on {@link characterRig} because the packet's acceptance
+ * test (g) is that the *default* placement did not move: every test above has to keep running against
+ * `characterVisualPlacement` absent, and a defaulted argument would let a future edit flip them all.
+ */
+function rigRenderer(source?: CharacterAssetSource): {
+  renderer: ThreeRenderer;
+  warnings: string[];
+} {
+  const backend: RendererBackend = "webgl2";
+  const fake: BackendRenderer = {
+    backend,
+    resize: () => {},
+    render: () => {},
+    info: (): BackendRenderStats => ({ drawCalls: null, triangles: null }),
+    dispose: () => {},
+  };
+  const warnings: string[] = [];
+  const options: ThreeRendererOptions = {
+    backends: { [backend]: async () => fake } as BackendLoaderMap,
+    characterSource: source,
+    characterVisualPlacement: "camera-rig",
+    warn: (message) => warnings.push(message),
+  };
+  return { renderer: new ThreeRenderer(backend, "high", options), warnings };
+}
+
+/** The rig anchor, asserted rather than cast: a missing anchor should read as "no anchor". */
+function anchorOf(renderer: ThreeRenderer): Group {
+  const found = renderer.sceneGraph().getObjectByName(CHARACTER_VISUAL_ANCHOR_NAME);
+  if (!(found instanceof Group)) {
+    throw new Error(`${CHARACTER_VISUAL_ANCHOR_NAME} is not mounted in the scene graph`);
+  }
+  return found;
+}
+
+/** The camera, which the anchor is expected to share a translation with. */
+function cameraOf(renderer: ThreeRenderer): Object3D {
+  const found = renderer.sceneGraph().getObjectByName("rbr2.camera");
+  if (!found) throw new Error("rbr2.camera is not in the scene graph");
+  return found;
+}
+
+/** What the anchor is drawing for an entity — the rig-placed instance. */
+function rigVisualOf(renderer: ThreeRenderer, entityId: string): Object3D {
+  const found = anchorOf(renderer).children.find((child) => child.userData.entityId === entityId);
+  if (!found) throw new Error(`nothing under the anchor is drawing ${entityId}`);
+  return found;
+}
+
+/** A node's world translation, with the graph's matrices refreshed the way a render pass would. */
+function worldTranslationOf(renderer: ThreeRenderer, node: Object3D): { x: number; y: number; z: number } {
+  renderer.sceneGraph().updateMatrixWorld(true);
+  const elements = node.matrixWorld.elements;
+  return { x: elements[12] ?? 0, y: elements[13] ?? 0, z: elements[14] ?? 0 };
+}
+
+/** A character at the origin and a box entity further along the same ray, for the raycast A/B. */
+function characterAndCrate(renderer: ThreeRenderer): void {
+  renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger", 0));
+  renderer.createOrUpdateEntity({
+    entityId: "entity.crate",
+    primitive: { kind: "box", size: { x: 1, y: 1, z: 1 } },
+    transform: { position: { x: 0, y: 0, z: 10 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
+  });
+}
+
+describe("ThreeRenderer character visuals on the camera rig", () => {
+  it("hangs the instance off the anchor and leaves a non-character entity in the entity root", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer, warnings } = rigRenderer(source);
+    characterAndCrate(renderer);
+
+    await until(() => renderer.stats.characterInstances === 1, "the character instance");
+
+    const instance = rigVisualOf(renderer, "entity.npc_roger_a");
+    expect(instance.name).toBe("char.roger:instance");
+    expect(instance.parent).toBe(anchorOf(renderer));
+
+    // The placeholder the instance replaced is gone from the entity root, and only it is gone: the crate
+    // was never a `char.*` entity, so placement mode has no claim on it (acceptance test (d)).
+    const entityRoot = renderer.sceneGraph().getObjectByName("rbr2.entities");
+    expect(entityRoot?.children.map((child) => child.name)).toEqual(["entity:entity.crate"]);
+    expect(anchorOf(renderer).children).toHaveLength(1);
+
+    const report = renderer.characterVisualReport();
+    expect(report.placement).toBe("camera-rig");
+    expect(report.source).toBe(true);
+    expect(report.instances).toBe(1);
+    expect(report.rigInstanceCount).toBe(1);
+    expect(report.fallbacks).toEqual([]);
+    expect(warnings).toEqual([]);
+    renderer.dispose();
+  });
+
+  it("is not something the scene query can hit once the character rides the anchor", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const world = characterRig(source);
+    characterAndCrate(world.renderer);
+    await until(() => world.renderer.stats.characterInstances === 1, "the world-placed instance");
+
+    // Baseline: with the instance in `rbr2.entities` the probe hits the body first — the near body that
+    // was shortening the occlusion arm. The body parts are co-located, so the nearest one answers with its
+    // own node name; what matters here is the arm length: 9.5 m to the body, 19.5 m to the crate.
+    const worldHit = world.renderer.raycastScene({ x: 0, y: 0, z: -10 }, { x: 0, y: 0, z: 1 }, 40);
+    expect(worldHit?.entityId).toBe("torso");
+    expect(worldHit?.distance).toBeCloseTo(9.5, 6);
+    world.renderer.dispose();
+
+    const { source: rigSource } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer } = rigRenderer(rigSource);
+    characterAndCrate(renderer);
+    await until(() => renderer.stats.characterInstances === 1, "the rig-placed instance");
+
+    // Same world pose (the anchor is still at the origin — no frame has moved the camera), so the only
+    // thing that changed is which roots the probe walks.
+    const rigHit = renderer.raycastScene({ x: 0, y: 0, z: -10 }, { x: 0, y: 0, z: 1 }, 40);
+    expect(rigHit?.entityId).toBe("entity.crate");
+    expect(rigHit?.distance).toBeCloseTo(19.5, 6);
+    expect(worldTranslationOf(renderer, rigVisualOf(renderer, "entity.npc_roger_a"))).toEqual({
+      x: 0,
+      y: 0,
+      z: 0,
+    });
+    renderer.dispose();
+  });
+
+  it("holds a rig character at its sampled pose while the camera travels", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer } = rigRenderer(source);
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger", 4));
+    await until(() => renderer.stats.characterInstances === 1, "the instance");
+
+    const instance = rigVisualOf(renderer, "entity.npc_roger_a");
+    expect(worldTranslationOf(renderer, instance)).toEqual({ x: 4, y: 0, z: 0 });
+
+    renderer.update({
+      tick: 2,
+      alpha: 0,
+      camera: { ...DEFAULT_CAMERA_STATE, target: { x: 12, y: 1, z: -6 }, distance: 9, yaw: 0.75 },
+    });
+
+    // The anchor took the camera's translation and the character's *world* pose did not move: that is the
+    // whole contract, and what acceptance test (f) and the `?cam=` smoke check come down to.
+    const anchor = worldTranslationOf(renderer, anchorOf(renderer));
+    expect(anchor).toEqual(worldTranslationOf(renderer, cameraOf(renderer)));
+    const held = worldTranslationOf(renderer, instance);
+    expect(held.x).toBeCloseTo(4, 9);
+    expect(held.y).toBeCloseTo(0, 9);
+    expect(held.z).toBeCloseTo(0, 9);
+
+    // And the report says so rather than making a caller walk the graph to find out.
+    const report = renderer.characterVisualReport();
+    if (report.anchor === null) throw new Error("a mounted rig reported no anchor");
+    expect(report.anchor.x).toBeCloseTo(anchor.x, 9);
+    expect(report.anchor.y).toBeCloseTo(anchor.y, 9);
+    expect(report.anchor.z).toBeCloseTo(anchor.z, 9);
+    renderer.dispose();
+  });
+
+  it("counts rig-parented instances in the draw-call proxy the budget is checked on", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer } = rigRenderer(source);
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger", 0));
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_b", "char.roger", 2));
+    await until(() => renderer.stats.characterInstances === 2, "both instances");
+
+    // Five nodes each minus the apron the binder hides — the same eight the world-placed adapter reports
+    // (acceptance test (h)): changing a parent must not make a draw call vanish from the budget.
+    expect(countVisibleRenderables(anchorOf(renderer))).toBe(8);
+    expect(renderer.stats.sceneRenderables).toBe(8);
+    expect(renderer.stats.characterDrawCalls).toBe(8);
+    renderer.dispose();
+  });
+
+  it("leaves exactly one instance under the anchor across remove and re-add", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer } = rigRenderer(source);
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger", 4));
+    await until(() => renderer.stats.characterInstances === 1, "the first instance");
+
+    renderer.removeEntity("entity.npc_roger_a");
+    expect(anchorOf(renderer).children).toHaveLength(0);
+    expect(renderer.characterVisualReport().instances).toBe(0);
+    expect(renderer.characterVisualReport().rigInstanceCount).toBe(0);
+
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger", 6));
+    await until(() => renderer.stats.characterInstances === 1, "the re-added instance");
+    const anchor = anchorOf(renderer);
+    expect(anchor.children).toHaveLength(1);
+    expect(anchor.children[0]?.userData.entityId).toBe("entity.npc_roger_a");
+    expect(worldTranslationOf(renderer, rigVisualOf(renderer, "entity.npc_roger_a")).x).toBeCloseTo(6, 9);
+    renderer.dispose();
+  });
+
+  it("childless the anchor and reports nothing riding it once the adapter is disposed", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer } = rigRenderer(source);
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger", 4));
+    await until(() => renderer.stats.characterInstances === 1, "the instance");
+    // Held across `dispose()`, which takes the anchor out of the scene graph with everything else — the
+    // assertion is that the rig let go of the instance, not that the group survived anywhere.
+    const anchor = anchorOf(renderer);
+    expect(anchor.children).toHaveLength(1);
+
+    renderer.dispose();
+    expect(anchor.children).toHaveLength(0);
+    expect(renderer.characterVisualReport().instances).toBe(0);
+    expect(renderer.characterVisualReport().rigInstanceCount).toBe(0);
+    expect(renderer.characterVisualReport().anchor).toBeNull();
+  });
+
+  it("names a no-source fallback in the report and keeps the box in the entity root", async () => {
+    const { renderer, warnings } = rigRenderer();
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger"));
+
+    await until(() => renderer.characterVisualReport().fallbacks.length > 0, "the no-source fallback");
+
+    const report = renderer.characterVisualReport();
+    expect(report.placement).toBe("camera-rig");
+    expect(report.source).toBe(false);
+    expect(report.instances).toBe(0);
+    expect(report.rigInstanceCount).toBe(0);
+    expect(report.fallbacks).toEqual([
+      {
+        entityId: "entity.npc_roger_a",
+        assetId: "char.roger",
+        reason: "no-source",
+        detail: "no character asset source is configured",
+      },
+    ]);
+    // A fallback has no reason to ride the camera, so it stays where RNDR-002 put it (acceptance (k)) —
+    // and boot still gets a named entry to fold into its degradation line.
+    expect(visualOf(renderer, "entity.npc_roger_a")).toBeInstanceOf(Mesh);
+    expect(anchorOf(renderer).children).toHaveLength(0);
+    expect(loaderStub.constructions).toBe(0);
+    expect(warnings).toHaveLength(1);
+    renderer.dispose();
+  });
+
+  it("names the asset rather than an error when a rig scene asks for an undeployed character", async () => {
+    const { source } = fakeSource({ "char.roger": null });
+    const { renderer, warnings } = rigRenderer(source);
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger"));
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_b", "char.roger"));
+
+    await until(() => renderer.characterVisualReport().fallbacks.length === 2, "both fallback entries");
+
+    const report = renderer.characterVisualReport();
+    expect(report.source).toBe(true);
+    expect(report.placement).toBe("camera-rig");
+    expect(report.fallbacks.map((entry) => [entry.entityId, entry.assetId, entry.reason])).toEqual([
+      ["entity.npc_roger_a", "char.roger", "missing"],
+      ["entity.npc_roger_b", "char.roger", "missing"],
+    ]);
+    // One warning per asset id however many entities named it (Q6's one-generic-body rule).
+    expect(warnings).toHaveLength(1);
+    expect(anchorOf(renderer).children).toHaveLength(0);
+    renderer.dispose();
+  });
+
+  it("splits a transport failure from a sidecar failure in the fallback reason", async () => {
+    const transport: CharacterAssetSource = {
+      async fetchCharacter(): Promise<CharacterAssetBundle> {
+        throw new Error("the CDN returned a truncated glb");
+      },
+    };
+    const { renderer } = rigRenderer(transport);
+    renderer.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger"));
+    await until(() => renderer.characterVisualReport().fallbacks.length > 0, "the load fallback");
+    expect(
+      renderer.characterVisualReport().fallbacks.map((entry) => [entry.assetId, entry.reason]),
+    ).toEqual([["char.roger", "load"]]);
+    renderer.dispose();
+
+    // A sidecar that describes a different asset is a binder failure, not a transport one: the bytes
+    // arrived, the contract did not. `parseCharacterBinder` rejects with the typed error the adapter
+    // classifies, so the reason is read off the failure's class rather than its wording.
+    const { source } = fakeSource({
+      "char.roger": { glb: bundleFor().glb, binder: rogerBinder("char.someone_else") },
+    });
+    const { renderer: bound } = rigRenderer(source);
+    bound.createOrUpdateEntity(characterEntity("entity.npc_roger_a", "char.roger"));
+    await until(() => bound.characterVisualReport().fallbacks.length > 0, "the binder fallback");
+    expect(
+      bound.characterVisualReport().fallbacks.map((entry) => [entry.assetId, entry.reason]),
+    ).toEqual([["char.roger", "binder"]]);
+    bound.dispose();
+  });
+});
+
 
 
 

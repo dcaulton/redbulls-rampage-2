@@ -168,6 +168,17 @@ export {
   type HttpCharacterAssetSourceOptions,
 } from "./gltf-character";
 
+// RNDR-005: where character visuals hang (world vs. camera-rig relative) and the read-back that says
+// which is in force and what is still drawing a descriptor. `CharacterVisualRig` itself stays
+// module-internal — `apps/web` and the overlay only ever read the report the renderer hands back.
+export {
+  CHARACTER_VISUAL_ANCHOR_NAME,
+  type CharacterVisualFallback,
+  type CharacterVisualFallbackReason,
+  type CharacterVisualPlacement,
+  type CharacterVisualReport,
+} from "./character-visuals";
+
 export {
   buildHallwayMainStub,
   HALLWAY_DIMENSIONS,
