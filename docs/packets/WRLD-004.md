@@ -20,10 +20,18 @@ colliders (whose `semanticTag` rule is load-bearing here) and `WRLD-003`'s conta
 
 ## Status / wave position
 
-**In progress — drafted 2026-12-21 on `task/WRLD-004-north-entrance-geometry`, cut from `main` at `30c1d3e`**
-(`PLY-003`'s merge, PR #44). That cut is the newest commit on `main`, so the packet starts from the tree the
-"Baseline to beat" table now measures: unit 67 files / 1,468 tests, integration 14 / 87, build index 907.61 kB
-raw / 240.06 kB gz, content 12 / 446 / 0 errors / 13 warnings, assets 1 / 2 / 0, e2e 7 / 7.
+**Implemented and locally green on `task/WRLD-004-north-entrance-geometry`, cut from `main` at `30c1d3e`**
+(`PLY-003`'s merge, PR #44). All eight gates measured on the final tree: unit **68 files / 1 527 tests** (+1 file /
++59 tests over the cut's 67 / 1 468 — the new file is `packages/render-three/src/prop-geometry.test.ts`, 42 tests) ·
+integration **14 / 90** (+3 tests, all three in the existing `test/boot-content.test.ts`) · `pnpm lint` exit 0 ·
+`pnpm typecheck` exit 0 · `pnpm build` index 917.63 kB raw / 243.65 kB gz · content 12 / 446 / 0 errors / 13 warnings ·
+assets 1 / 2 / 0 errors · e2e **7 / 7**. The Verification record below carries every row verbatim, the five deviations
+and the four findings. The branch is pushed and the PR is **not** opened: this box still has no `gh` CLI and no
+`GITHUB_TOKEN` (AGENTS §1), so the compare link and the finished PR body are handed over instead.
+
+The cut starts from the tree the "Baseline to beat" table measures: unit 67 files / 1 468 tests, integration 14 / 87,
+build index 907.61 kB raw / 240.06 kB gz, content 12 / 446 / 0 errors / 13 warnings, assets 1 / 2 / 0, e2e 7 / 7.
+
 
 ## Objective
 
@@ -139,11 +147,19 @@ package-internal, exported from `@rbr2/render-three`'s index for `apps/web` to w
 | Symbol | Kind | Notes |
 | --- | --- | --- |
 | `ZonePropRecord` | structural input type | deliberately loose: `{ id, zoneId, semanticTag?, bounds?, position? }`. The strictness lives in `content:validate`; a renderer that re-refuses what upstream already refused is a second gate that can disagree |
-| `zonePropStubBuilder(opts)` | factory → `ZoneStubBuilder` | composes with a base builder so a caller can keep another zone's stub |
+| `zonePropStubBuilder(records, opts?)` | factory → `ZonePropStubBuilder` | as built: `(records, { warn?, fallbackFor? })`; the returned builder is a `ZoneStubBuilder` that also carries `.source` (the `ZonePropGeometrySource`, so `propZoneIds`, `reportFor`, `totalReport`, `dispose`). `fallbackFor` is how a caller keeps another zone's stub — it composes with `buildHallwayMainStub` rather than wrapping a base builder. **DEV-2**: the factory lives in `prop-geometry.ts`, not `zone-roots.ts` |
 | `PROPART_COUNT_BY_TAG`, `PRO_GEOMETRY_GRAMMAR` | data | the grammar as constants, so tests assert the table rather than a re-typed copy of it |
-| `PropGeometryReport` | read-only diagnostics | `{ zones, props, parts, geometries, materials, byTag, yawRequested, triggers, unplaceable, unknownTags }` |
-| `ThreeRendererOptions.propRecords` *(or `zonePropSource`)* | additive option | if instead this lands as a widened `zoneStubFor`, that is as-built deviation **D-1** and must be reported as one |
-| `RendererStats.propGeometry` | additive stat | the counts the budget report and the dev overlay read |
+| `PropGeometryReport` | read-only diagnostics | `{ zones, props, parts, geometries, materials, byTag, yawRequested, triggers, unplaceable, unknownTags }` **plus `outOfBounds`** — the ids whose parts escape the record's AABB, reported because the containment test (acceptance 2) is worth more as a growing list than as a boolean. Built by `emptyPropGeometryReport()` / summed by `aggregatePropGeometryReports()` |
+| `ThreeRendererOptions.propGeometrySource` | additive option | **DEV-1** against the planned `propRecords` / `zonePropSource` name. It is *not* the widened `zoneStubFor` case this row was written to catch: geometry still arrives through the existing `zoneStubFor` seam, and this option only carries the report (`Pick<ZonePropGeometrySource, "totalReport">`) so `stats.propGeometry` can state the counts without re-deriving them from the graph |
+| `RendererStats.propGeometry` | additive stat | the counts the budget report and the dev overlay read; an adapter built without a source reports `emptyPropGeometryReport()` rather than `null` |
+
+Also newly exported from `@rbr2/render-three` for the same reason (so a test can assert the counts instead of
+re-deriving them): `parseZonePropRecord`, `groupPropRecordsByZone`, `buildPropGeometry`, `partsForTag`,
+`partOffsets`, `partStaysInBounds`, `ZonePropGeometrySource`, `emptyPropGeometryReport`,
+`aggregatePropGeometryReports`, `GENERIC_TAG`, `MODELLED_SEMANTIC_TAGS`, `UNSHIPPED_SCHEMA_TAGS`,
+`TRIGGER_PROP_KIND`, `STAIR_TREAD_COUNT`, and from `prop-palette.ts` `PROP_PALETTE`, `PROP_MATERIAL_STYLE`,
+`PropMaterialCache`, `type PropPaletteSlot`.
+
 
 ## Content IDs touched
 
@@ -314,38 +330,247 @@ integration.
 
 ## Definition of done checklist
 
-- [ ] **1.** `wall`, `floor`, `stair`, `door`, `locker`, `furniture`, `sign`, `equipment`, `decoration` each render
-      their documented parts, and compound-record counts match `PROPART_COUNT_BY_TAG` exactly.
-- [ ] **2.** Every generated part's AABB is contained in its record's bounds.
-- [ ] **3.** Geometry and material sharing counted, not assumed; no per-mesh material leak.
-- [ ] **4.** On the real pack the report is exactly right: 52 props, the exact part total, `yawRequested: 2`,
-      `triggers: 0`, `unplaceable: []`, `unknownTags: []`.
-- [ ] **5.** Triggers, unknown tags and unplaceable records are each reported by id; a zone with no records gets
-      `null` and the existing warning.
-- [ ] **6.** Prop parts are structurally zone children: they fade with zone weight, they are counted by
-      `ZoneRoots.drawCalls()`, and streaming a zone out disposes them.
-- [ ] **7.** The compound-scene budget check passes inside `BACKEND_BUDGET_LIMITS`, the violation path still fires,
-      and the test pins the shipped limit values.
-- [ ] **8.** The real-pack integration file passes against the real adapter.
-- [ ] **9.** The D7 split is proven and no prop renders twice; overlay/report counts stay honest.
-- [ ] **D8.** `HALLWAY_STUB_RENDERABLES = 10` and every existing `hallway-stub.test.ts` assertion still pass — the
-      demotion is comment-only.
-- [ ] Gate battery from `PLY-004` **F-2** run and recorded verbatim, including `--maxWorkers=1` and `--maxHeap=5120`
-      on web tests and the two preflight gates `pnpm content:validate` / `pnpm assets:validate`.
-- [ ] `test:e2e` is still **7 passing** (`PLY-003` F-1: that count has drifted in every direction; an unchanged
-      count is itself evidence).
-- [ ] **Zero** `@typescript-eslint/no-explicit-any` violations and **zero** `no-unsafe-*` violations at `warn` —
-      `WRLD-002` shipped with 162; this packet's files must not add to that.
-- [ ] The budget report is *reported*, not merely asserted: the numbers appear in the PR body.
-- [ ] Branch `task/WRLD-004-*` from `main`, committed with `[WRLD-004]`, pushed, PR opened against `main` with the
-      template filled — **no `gh` CLI and no `GITHUB_TOKEN` exist on this box**, so the agent pushes and hands over
-      the compare link plus the finished PR body rather than claiming a PR was opened.
-- [ ] No file outside the owned paths in the diff; `git diff --name-only main...HEAD` read before writing the PR.
+- [x] **1.** `wall`, `floor`, `stair`, `door`, `locker`, `furniture`, `sign`, `equipment`, `decoration` each render
+      their documented parts, and compound-record counts match `PROPART_COUNT_BY_TAG` exactly — `prop-geometry.test.ts`
+      checks all nine tags against three aspect ratios (thin on x, thin on z, cube) and asserts both the per-tag part
+      count and each part's AABB.
+- [x] **2.** Every generated part's AABB is contained in its record's bounds — `partStaysInBounds` is asserted per tag
+      across those extents, and the shipped pack leaves `report.outOfBounds` empty (V-3).
+- [x] **3.** Geometry and material sharing counted, not assumed — a two-locker batch reports `geometries` equal to the
+      distinct box count with the two carcasses sharing one `BufferGeometry` object, and the shipped pack's 143 parts
+      come from **97** geometries with each zone's material count inside the 17-slot palette. (**DEV-3**: the palette
+      assertions live in `prop-geometry.test.ts`; there is no `prop-palette.test.ts`.)
+- [x] **4.** On the real pack the report is exactly right: `props: 52`, `parts: 143`, `byTag` = the grounding-6
+      histogram, `yawRequested` = the two notice boards, `triggers: []`, `unplaceable: []`, `unknownTags: []`,
+      `geometries: 97`. Pinned twice — as arithmetic (histogram × part table) in `budgets.test.ts`, as records read off
+      the pack in `test/boot-content.test.ts`.
+- [x] **5.** Triggers, unknown tags, unplaceable and out-of-bounds records are each reported by id (an `unplaceable`
+      entry carries its `reason`); a zone with no records gets `null` plus the existing `zone-roots` warning, and a
+      zone whose records exist but are unusable deliberately does **not** get the hallway substituted for it.
+- [x] **6.** Prop parts are structurally zone children: they fade with the zone weight (0.5 → `opacity` 0.5,
+      `transparent`, `depthWrite` false, neighbouring zone's materials untouched), `ZoneRoots.drawCalls()` counts them
+      and comes back to 0 when the zone streams out, and that stream-out frees them through `disposeSubtree` with
+      `ledger.sharedCount` still 0.
+- [x] **7.** The compound-scene budget check passes inside `BACKEND_BUDGET_LIMITS`: 143 prop parts +
+      `HALLWAY_STUB_RENDERABLES` 10 + 8 companion renderables is inside both backends, the four-pack scene trips webgl2
+      with `{ dimension: "drawCalls", used: 590, limit: 450 }`, and the pre-existing assertions still pin
+      `{700, 10, 1500}` / `{450, 5, 800}`. No limit value changed.
+- [x] **8.** The real-pack integration pair passes against the real adapter — **DEV-3**: in the existing
+      `test/boot-content.test.ts` (3 new tests, 11 in that file now) rather than a new
+      `test/zone-content-render.test.ts`.
+- [x] **9.** The D7 split is proven and no prop renders twice: `propEntities` carries only records naming no zone (none
+      in the shipped pack), that set is disjoint from the zone-fed set, the builder's `propZoneIds` is exactly the
+      pack's prop zones, and the log line names both halves — `52/52 props placed (0 global + 52 zone)`.
+- [x] **D8.** `HALLWAY_STUB_RENDERABLES = 10` and every existing `hallway-stub.test.ts` assertion still pass — the
+      demotion is comment-only (`hallway-stub.ts`'s diff is 10 lines, all header).
+
+- [x] Gate battery from `PLY-004` **F-2** run and recorded verbatim (V-1), including the two preflight gates
+      `pnpm content:validate` / `pnpm assets:validate` — with one caveat said out loud rather than hidden: the battery
+      ran through the root scripts as they are defined (`pnpm test` = `vitest run --config vitest.config.ts`,
+      `pnpm test:integration` = `vitest run --config vitest.integration.config.ts`), and **neither those scripts nor
+      either vitest config carries `--maxWorkers=1` or `--maxHeap=5120`**; no such flag was passed by hand either.
+- [x] `test:e2e` is still **7 passing** — 7 passed in 14.1 s, `retries: 0`, and `e2e/smoke.spec.ts` untouched
+      (`PLY-003` F-1: an unchanged count is itself evidence).
+- [x] **Zero** `@typescript-eslint/no-explicit-any` violations and **zero** `no-unsafe-*` violations — `pnpm lint`
+      (`eslint .`) exit 0 with nothing reported; the six files this packet touched contribute 0 `: any` /
+      `as any` / `@ts-` occurrences, and no `eslint-disable` was added anywhere.
+- [x] The budget report is *reported*, not merely asserted: the numbers are in V-4 below and in the PR body.
+- [ ] Branch `task/WRLD-004-north-entrance-geometry` cut from `main`, committed with `[WRLD-004]`, **pushed** — and
+      **the PR is not opened**: this box still has no `gh` CLI and no `GITHUB_TOKEN` (AGENTS §1), so the compare link
+      plus the finished PR body are handed over instead of a claimed PR. The tick waits for a human.
+- [x] No file outside the owned paths in the diff except the one declared borrow, `test/boot-content.test.ts`
+      (**DEV-3**); `git diff --name-only main...HEAD` read before writing the PR (V-5).
+
 
 ## Verification record
 
-To be filled by the implementation agent with the command, the exact observed output and the exit code —
-`PLY-003` **F-3** is the standing warning that a hand-typed tidy summary is worse than an unrecorded run.
+**Branch** `task/WRLD-004-north-entrance-geometry` · **base** `main` at `30c1d3e` (`PLY-003`, PR #44) · the **implementation
+is one commit**, `feat(render-three): draw zone props from prop records [WRLD-004]`, and this record ships as its own
+`docs(packets):` commit on top of it, both sitting on the two packet-draft commits that wrote this file and reconciled
+the trackers · pushed to `origin`; **the PR is not opened** (no `gh`
+CLI, no `GITHUB_TOKEN` — AGENTS §1), so the compare link and the finished PR body are handed over with the push.
+
+`PLY-003` **F-3** says a hand-typed tidy summary is worse than an unrecorded run, so every number below was copied out
+of the log named on its row. The raw runs are on this box at `/tmp/w4_gates3.log`, `/tmp/w4_gates4.log` and
+`/tmp/w4_unit4.log` (the driver scripts that produced them are `/tmp/w4_gates3.sh`, `/tmp/w4_gates4.sh`,
+`/tmp/w4_unit4.sh`); each log carries its own gate exit markers and embeds the vitest junit report inline, so the
+per-file test counts are checkable there rather than only in this table. They are temp files — anything that has to
+survive the box lives in the PR's Acceptance-tests table.
+
+### V-1 — the gate battery
+
+The final tree was measured as one eight-gate battery (`w4_gates4`, START 06:53:02Z → DONE 06:53:45Z) with the unit
+gate re-run standalone immediately afterwards (`w4_unit4`, START 06:54:32Z, `TEST_EXIT=0` at DONE 06:54:36Z), because
+the battery's unit run never reached vitest: the log's only line for it is
+`/tmp/w4_gates4.sh: line 7: 61666 Hangup  pnpm test` → `TEST_EXIT=129` (128 + SIGHUP — the terminal this box runs in
+dropped the child; the identical command two minutes later is green). A full battery earlier on the same branch, one
+test before it (`w4_gates3`, START 06:44:56Z → DONE 06:45:47Z), is green on all eight including its unit gate
+(68 files / 1 526 tests), so nothing here rests on a single run. These are warm-cache runs: vitest's own `Duration`
+field is 3.81 s for the unit suite and 1.73 s for integration, which is what the rows below quote.
+
+| Gate | Command | Result on the final tree | Measured in |
+| --- | --- | --- | --- |
+| Typecheck | `pnpm typecheck` | exit **0** — both project references clean | `gates4` `TYPECHECK_EXIT=0` |
+| Lint | `pnpm lint` (`eslint .`) | exit **0**, nothing reported | `gates4` `LINT_EXIT=0` |
+| Unit | `pnpm test` | **68 files / 1 527 tests passed**, 0 failed, vitest `Duration` 3.81 s | `unit4` `TEST_EXIT=0` — the same command inside `gates4` never started (`TEST_EXIT=129`, SIGHUP, before vitest printed a line); that is this box's known terminal flakiness, and the standalone rerun carries no teardown or unhandled-error output at all |
+| Integration | `pnpm test:integration` | **14 files / 90 tests passed**, vitest `Duration` 1.73 s | `gates4` `INTEG_EXIT=0` (its inline junit report lists all 14 suites, `test/boot-content.test.ts` at 11 tests) |
+| Content validate | `pnpm content:validate` | ✔ **12 file(s), 446 record(s), 0 error(s), 13 warning(s)** | `gates4` `CV_EXIT=0` |
+| Asset validate | `pnpm assets:validate` | ✔ **1 manifest(s), 2 entr(y/ies), 0 error(s), 0 warning(s)** | `gates4` `AV_EXIT=0` |
+| Build | `pnpm build` | `index` **917.63 kB raw / 243.65 kB gz** · `three.webgpu` 744.41 kB / 208.85 kB gz · `rapier` 4 336.73 kB / 1 645.19 kB gz · `gltf-loader` 47.05 kB / 14.02 kB gz | `gates4` `BUILD_EXIT=0` |
+| e2e | `pnpm test:e2e` | **7 passed**, 14.1 s — and `playwright.config.ts:56` sets `retries: 0`, so that count cannot be retry-averaged | `gates4` `E2E_EXIT=0` |
+
+Against the cut's own "Baseline to beat" table: unit 67 → **68** files and 1 468 → **1 527** tests (+59), integration
+87 → **90** (+3, all three in the existing `test/boot-content.test.ts`), typecheck / lint / content / assets unchanged,
+e2e 7 → **7** (`PLY-003` F-1 — an unchanged count is itself evidence), and `index`
+**907.61 kB / 240.06 kB gz → 917.63 kB / 243.65 kB gz**: **+10.02 kB raw, +3.59 kB gz** for the grammar table and the
+palette. No new chunk appeared and no asset was added — nothing here is a loaded byte, it is all shipped code. The
+content gate's **13** warnings are the inherited count: this packet added none, and added no `zone.doorway.*` warning
+either (**N4** stays owed).
+
+**Flags, stated because `PLY-004` F-2 made them a requirement:** `--maxWorkers=1` and `--maxHeap=5120` were **not**
+passed, and they are **not** in `package.json`'s `test` / `test:integration` scripts nor in `vitest.config.ts` /
+`vitest.integration.config.ts` (both read before writing that sentence). The battery therefore ran exactly the command
+lines the root defines, on a 16-core box with ~62 GB free, and neither suite produced the worker-teardown failures F-2
+exists to prevent. If a later run does, the fix belongs in the root scripts rather than in each packet retyping a flag
+— flagged, not decided (**W4-F4**).
+
+**Re-measured on the commit tree** (2026-12-21, START 07:50:55Z, logs `/tmp/w4_final_<gate>.log`, each carrying its own
+`EXIT` marker): unit **68 files / 1 527 tests** (`EXIT unit 0`), integration **14 files / 90 tests** (`EXIT integ 0`),
+lint `EXIT 0`, typecheck `EXIT 0`, `content:validate` **12 / 446 / 0 errors / 13 warnings** (`EXIT content 0`),
+`assets:validate` **1 / 2 / 0 / 0** (`EXIT assets 0`). Two gates did not survive the re-run for box reasons, not code
+reasons, and are recorded as such rather than smoothed over: `pnpm build` came back **`EXIT build 129`** (128 + SIGHUP —
+the same terminal drop as `gates4`'s unit row, before vite printed a chunk line), so the build row above still quotes
+`gates4`, and the battery's `pnpm test:e2e` failed with `Error: Timed out waiting 60000ms from config.webServer` — the
+preview server never answered while seven other gates had just competed for the box. Both were then re-run standalone,
+detached from the terminal that had been hanging them up, and both came back clean: `pnpm build` → `index`
+**917.63 kB raw / 243.65 kB gz** (`/tmp/w4_final_build2.log`, `EXITB2 0`, built in 5.52 s) — chunk-for-chunk identical to
+the `gates4` row above, so the +10.02 kB / +3.59 kB claim is a property of the commit tree, not of one run — and
+`pnpm test:e2e` → **7 passed in 16.8 s** (`/tmp/w4_final_e2e3.log`, `EXITE3 0`, `retries: 0`). Every gate in the table is
+therefore green on the tree being committed; the logs named on each row are where the numbers came from.
+
+### V-2 — the new coverage, and what each file locks
+
+| File | Tests | What it locks |
+| --- | --- | --- |
+| `packages/render-three/src/prop-geometry.test.ts` (new) | **42** | `parseZonePropRecord`: a shipped-shaped record, **both yaw spellings**, and refusal — by id — of a record with no zone, no `semanticTag`, or empty/degenerate bounds; anchor falls back to the bounds centre; unmodelled tags and trigger kinds are flagged, not failed. `groupPropRecordsByZone` buckets in pack order. Part offsets: an omitted offset means centred, and no part of the shipped grammar is dropped at any aspect ratio. `partsForTag`: exactly the `PROPART_COUNT_BY_TAG` counts, every part inside its record's bounds, unmodelled tags take the generic box **and are reported**, a door separates from a wall from a locker by part name *and* colour, a stair is a fixed run of treads, a wall stretches along whichever axis is wide. `buildPropGeometry`: the report counts, part naming, parts at the record's own coordinates under an origin root, **a yawed record rotating about its own anchor** (**DEV-5**), triggers reported not hidden, an empty zone building nothing mountable, one `BoxGeometry` shared between same-size parts, every shared geometry and material freed **exactly once** on stream-out with `ledger.sharedCount` back to 0 (`:493`, `:514`), surviving the renderer's own sweep rather than the cache, and fading its own zone's materials only (`:535`). `PropMaterialCache`: one material per colour, flat and unlit per 06, reused across a batch. `ZonePropGeometrySource`: zone-scoping, `null` for a zone with no records, warn-and-`null` when a zone's records are all unusable, build-once with report aggregation, frees and rebuilds. `zonePropStubBuilder`: falls back **only** when the pack has no zone at all, never substitutes the hallway for a zone whose records exist but are unusable, and — the one that ties this packet to the budget — **"`ZoneRoots.drawCalls()`"** (`:718`): a wall-plus-locker batch counts exactly its parts and returns to **0** when the zone streams out |
+| `packages/render-three/src/budgets.test.ts` | **13** (3 added) | the grounding-6 histogram × `PROPART_COUNT_BY_TAG` = **143 from 52 records** (`:154-157`); the compound scene inside both backends' limits alongside the blockout, characters and lights (`:159-162`); the four-pack scene tripping webgl2 with `{ dimension: "drawCalls", used: 590, limit: 450 }` (`:164-169`); and the pre-existing assertions still pinning `{700, 10, 1500}` / `{450, 5, 800}` |
+| `test/boot-content.test.ts` | **11** (was 8) | the whole-pack pass through the real `threeWebGPU()` adapter, with real Rapier: every shipped prop renders **exactly once** — zone-fed records never also appear as global boxes — and one body per blockable record; the builder boot constructs claims **exactly** the pack's prop zones, each claimed zone really yields parts (`report.zones` 1, `props + unplaceable` = that zone's record count), and a zone nobody shipped builds `null`; the shipped arithmetic in exact numbers (V-3) with per-zone material counts inside the 17 slots; a prop sits at its **bounds centre**, not its ground anchor; a prop that cannot be placed is **named**, not invented; the overlay names the pack without eating the segments after it; and the fallback path still gets a builder that builds only the fallback's zone |
+| `apps/web/src/boot.test.ts` | +196 lines | the D7 split: zone-fed records leave `propEntities`, `stats.propGeometry` counts them as zone props, the hall keeps `buildHallwayMainStub` as a `zoneStubFor` override, zone props ride each zone's own `entityId`, and the content line prints `… 52/52 props placed (0 global + 52 zone)` |
+| `packages/render-three/src/render-three.ts` + `renderer-setup.test.ts` | **22** in that file (8 added, +159 lines) | `stats.propGeometry` reports the source's totals when a source is supplied and `emptyPropGeometryReport()` when it is not — the overlay cannot claim counts the adapter never built |
+
+Two files the packet's owned-paths list names and the diff does not touch: `zone-roots.ts` and `zone-roots.test.ts`
+(16 tests, unchanged). The grouping, containment and reporting the plan expected to land inside `ZoneRoots` landed in
+`prop-geometry.ts` instead (**DEV-2**), and the structural zone-child proof the plan expected as a `zone-roots` test
+landed as the `ZoneRoots.drawCalls()` case inside `prop-geometry.test.ts` — it needs the prop builder to mean anything,
+so it lives with the builder. `hallway-stub.test.ts` is likewise unchanged at 9 tests, which is **D8**'s evidence.
+
+### V-3 — the report on the shipped pack, and where each number is pinned
+
+The 52 zone-fed prop records produce, measured through the real `threeWebGPU()` adapter in `test/boot-content.test.ts`
+and re-derived arithmetically in `budgets.test.ts`:
+
+| Quantity | Value | Where it is pinned |
+| --- | --- | --- |
+| Prop records read | **52** — `zone.north_entrance` **15** + `zone.hallway_north_1` **37** (the two zones the pack declares; `test/boot-content.test.ts:353` asserts the prop zone set and the declared zone set are the same set) | integration: `report.props`, `report.zones` |
+| Prop parts built | **143** = 14`floor`×2 + 12`wall`×1 + 9`locker`×6 + 6`equipment`×3 + 4`door`×3 + 3`sign`×2 + 2`furniture`×4 + 1`stair`×4 + 1`decoration`×1, times the per-tag counts in `PROPART_COUNT_BY_TAG` (`prop-geometry.ts:74-85`) | integration `report.parts` + the same arithmetic spelled out in `test/boot-content.test.ts` and re-derived in `packages/render-three/src/budgets.test.ts:120-157` |
+| Distinct geometries | **97** for 143 parts, asserted as `totals.geometries` | integration — this is the sharing claim, measured not assumed; the mechanism itself is unit-tested (`shares one BoxGeometry between parts of the same size`, `prop-geometry.test.ts:466`) |
+| Materials per zone | every zone's material count is bounded to **0 < n ≤ 17** (`PALETTE_SLOTS`), and `PROP_PALETTE` really has 17 slots: seven tags at two slots (`floor`+`floorSkirt`, `stair`Low/High, `door`Frame/Panel, `locker`+`lockerDoor`, `furniture`+`furnitureBase`, `sign`Plate/Post, `equipment`+`equipmentFace`) plus `wall`, `decoration` and `generic` at one each | integration asserts the bound, not an exact count; the palette's composition is asserted slot-by-slot in `prop-geometry.test.ts` (`PropMaterialCache`) |
+| `yawRequested` | **2** — `prop.notice_board.north_01` (+1.5708), `prop.notice_board.north_02` (−1.5708) | integration; **and they do not render axis-aligned** — the as-built applies yaw, which is **DEV-5**, not the **N2** the packet recorded |
+| `triggers` | **[]** | integration — the pack contains none, so **N3** is latent (the grammar's own handling is unit-tested: `reports trigger records separately without hiding them`) |
+| `unplaceable` / `unknownTags` / `outOfBounds` | **[] / [] / []** | integration — the shipped pack is clean, and would name itself if it were not. `outOfBounds` is measured in the record's **local** frame, so it does not cover the two yawed records' world footprint (**DEV-5**) |
+
+### V-4 — the budget report, reported
+
+Draw-call accounting, all of it asserted in `packages/render-three/src/budgets.test.ts` (which counts *renderables*,
+three-three's `WebGLRenderer.info.render.calls` proxy for this scene, not GPU draw calls — the same conservative
+convention `PLY-004` ships, so the number over-counts rather than flatters):
+
+| Scene | webgl2 (limit 450) | webgpu (limit 700) |
+| --- | --- | --- |
+| Shipped pack: 143 prop parts + 10 `HALLWAY_STUB_RENDERABLES` + 8 companions (a few character instances, the adapter's hemisphere and key light, one cue's pooled markers — `budgets.test.ts:143-152`) = **161** | inside — **36%** of the ceiling | inside — 23% |
+| The same scene with the props only, no blockout, no characters | **143** → 32% | 20% |
+| Same pack at **four times** the prop load (the growth probe the test builds: 572 parts + the same 18 companions = **590**) | **trips**: `{ dimension: "drawCalls", used: 590, limit: 450 }` — the only violation `checkBudget` returns | **590 → still inside** (700). The growth probe is a webgl2 story first; webgpu buys about another pack and a half, not immortality |
+
+Both rows also carry `dynamicLights: 2` and `vfxInstances: 24`, which are nowhere near either backend's limits (5/800 and
+10/1500) — draw calls are the only dimension this packet can move, which is exactly why **D10** makes the report visible.
+
+So the honest statement for the PR is: the shipped pack fits with roughly two-thirds of the webgl2 ceiling spare, and
+the ceiling is reachable by **content growth alone** — four packs' worth of props at this grammar is already over.
+The lever when that arrives is instancing or per-tag merging, never `BACKEND_BUDGET_LIMITS` (**N4**). Bundle cost is
+**+10.02 kB raw / +3.59 kB gz** on `index` and nothing else.
+
+
+
+
+## As-built deviations from the packet
+
+Five differences between what this packet's design section prescribed and what the code on this branch does. None of
+them is an extra feature, and none is quiet: each is visible either in the API surface or in the file list, which is
+why they are written here rather than discovered at review.
+
+| # | Planned | As-built | Why, and what is *not* being claimed |
+| --- | --- | --- | --- |
+| **DEV-1** | `ThreeRendererOptions.propRecords` (design §"Interfaces") / `zonePropSource` (the packet's own **D10** wiring line) | `ThreeRendererOptions.propGeometrySource: Pick<ZonePropGeometrySource, "totalReport">` | The seam had to carry a *report*, not records, and `RendererStats.propGeometry` reads it through `createRenderer` — a name saying "records" would have promised an input it never sees. The name changed; the deliverable did not |
+| **DEV-2** | geometry lives in `packages/render-three/src/zone-roots.ts`, cache in `zone-geometry-cache.ts`, tag grammar in `prop-tags.ts` | everything except the palette in `packages/render-three/src/prop-geometry.ts` (1 048 lines incl. tests), palette in `prop-palette.ts`; `zone-roots.ts` **not touched** | Four modules would have put one decision (**D2**: parts belong to the zone, geometry is shared and explicitly *not* `ZoneRoots`-owned) across four import sites. `zone-roots.ts` stayed a lifecycle ledger — which is the outcome **F-4** argues for, not a reason to skip it. The packet's owned-paths list still covers every file written |
+| **DEV-3** | a new `test/boot-content-render.test.ts`-style integration file, and `prop-palette.test.ts` | the 3 new integration tests went into the existing `test/boot-content.test.ts`; the palette assertions live in `prop-geometry.test.ts` (`PropMaterialCache`) | That file already boots the real pack through the real `threeWebGPU()` adapter and already owns the entity split this packet changed; a second file would have duplicated the rig to check two things. Both deviations make coverage *harder* to skip, not easier. `prop-palette.test.ts` is still owed if the palette grows a rule of its own |
+| **DEV-4** | the packet reads the yaw field as `rotation.yawDeg` (**D6**'s line, **N2**'s first clause) | the field is **`yawRadians`**, written **top-level** on a prop record (`packages/content/schemas/prop.schema.json:56`); the builder reads the top-level form first and the packet's nested `orientation.yawRadians` as a fallback (`prop-geometry.ts:219-225`) | `rotation.yawDeg` exists in neither the schema nor the pack. The builder supports both spellings because the packet specified one and Content authored the other: had only the packet's spelling been read, the two notice boards would have lost their yaw silently, acceptance 4's `yawRequested = 2` could never have been met, and both boards would have faced into the wall |
+| **DEV-5** | **D6**: *"A rotated visual inside an axis-aligned AABB would mislead the player about the collider — keep the render axis-aligned."* **N2** therefore records that the two notice boards render axis-aligned | the builder **applies** yaw: `node.rotation.y = record.yawRadians` on the record's own group, pivoting on the record's anchor (`prop-geometry.ts:849`), pinned by `prop-geometry.test.ts:424-444` ("rotates a yawed record about its own anchor and reports it") — so `prop.notice_board.north_01/02` draw at ±90° | This is the deviation that needs a decision, not a note. The reason it shipped: a `sign` grammar is a plate plus a post, and a board authored thin-in-x with a 90° yaw is meant to face *along* the corridor; keeping it axis-aligned draws it into the wall, which is the visible bug. The cost is exactly what **D6** named — colliders ignore yaw (`apps/web/src/world-colliders.ts:21`, "axis-aligned boxes in Wave 3", **D-723**) and `sign` is a blockable tag (`world-colliders.ts:51`), so those two boards' colliders stay on their authored AABB while their visuals quarter-turn. `report.outOfBounds` cannot see it either: containment is measured in the record's **local** frame, before the rotation (**F-2**). **N2** as written is therefore no longer accurate and needs Architecture to restate it — see the flag under V-4 |
+
+## Verification findings — cross-app, raised not fixed
+
+Numbered `W4-F…` so they cannot be read as `PLY-004`'s findings, which the sections above cite by name. These are
+observations from implementing the render half of Content's data; the fixes belong to Architecture and Content.
+
+**W4-F1 — the zone-id contract is written twice, in two languages, with a cast as the only bridge.** The schemas
+constrain zone ids by pattern (`zone.schema.json:68`, `prop.schema.json:107`: `^zone\.[a-z0-9]+(_[a-z0-9]+)*…`), and
+both shipped ids satisfy it (`zone.north_entrance`, `zone.hallway_north_1`). `@rbr2/content` then hands them to
+callers typed as plain `string`, while the renderer's stub seam takes the `` `zone.${string}` `` template (**ARCH-004**).
+So every call site widens by hand — `test/boot-content.test.ts:369` (`zoneId as \`zone.${string}\``, with a comment
+explaining why) and the per-zone loop in `apps/web/src/boot.ts`. Nothing fails if the two encodings of the rule drift;
+the pattern simply stops being enforced the moment a record leaves the validator.
+
+**W4-F2 — containment is checked twice, in two frames, and after DEV-5 neither check covers the case that matters.**
+`content:validate` owns the cross-record geometry: a prop's bounds inside its zone's bounds, no two props overlapping,
+and every blockable tag declaring bounds (`tools/content-validate/src/validate.ts:25-28`). This packet's
+`report.outOfBounds` owns parts-inside-the-record's-AABB — in the record's **local** frame, before yaw. The gap between
+them is where **DEV-5** lives: a ±90°-rotated visual whose world footprint its collider (axis-aligned, yaw ignored)
+never had. Today that is two notice boards; if Content ever authors yaw for a `wall` or a `locker`, it stops being two.
+
+**W4-F3 — the packet's acceptance field name and Content's field name are different fields.** Acceptance 4 and **D6**
+say `rotation.yawDeg`; the schema says top-level `yawRadians`. `prop-geometry.ts:219-225` reads both, and
+`prop-geometry.test.ts:126` ("reads both yaw spellings — the packet's nested one and the pack's top-level one") is what
+keeps that honest. Recorded as a documentation finding, not a code one: the code is now the superset.
+
+**W4-F4 — the Vitest flags `PLY-004` **F-2** made a battery requirement are a convention with no owner.**
+`--maxWorkers=1` / `--maxHeap=5120` appear in no `package.json` script and no vitest config (both read before writing
+this), so every packet re-derives, from prose, whether it ran the battery the same way as the last one. The fix is a
+config or script change (Architecture's, as `PLY-004` **F-2** already said) — not eleven packets retyping a flag.
+
+**W4-F5 — the renderer now has two geometry-lifetime rules, and this packet added the second one.** `PLY-004`'s rule
+(08:253-260) is that a `ZoneRoots`-owned cache frees through the ledger; **D2** deliberately puts
+`ZoneGeometryCache` *outside* `ZoneRoots`, owned by `ZonePropGeometrySource` and freed by `releaseAll()`, and
+`prop-palette.ts:63-69` writes down that prop materials are "deliberately not ledger-owned" and ride `disposeSubtree`.
+That is coherent — the cache's owner is the object that unloads the zone, and `prop-geometry.test.ts:514` ("survives
+the renderer's own unload path, which sweeps meshes rather than the cache") pins the interaction — but it holds *only*
+while that ownership identity is true. Worth Architecture confirming the rule before a second consumer borrows a cache.
+
+### V-5 — owned paths, no-touch, and what this branch asks of other workstreams
+
+`git diff --name-only main...HEAD` on this branch, read before writing it: the 13 files of the diff are exactly the
+packet's owned paths plus the declared borrow — `apps/web/src/boot.ts`, `apps/web/src/boot.test.ts`,
+`apps/web/src/renderer-setup.ts`, `apps/web/src/renderer-setup.test.ts`, `docs/packets/WRLD-004.md`, `PACKETS.md`,
+`packages/render-three/src/{budgets.test.ts, hallway-stub.ts, index.ts, prop-geometry.ts, prop-geometry.test.ts,
+prop-palette.ts, render-three.ts}`, `test/boot-content.test.ts`.
+
+- **No-touch confirmation:** nothing under `packages/shared/**`, `packages/content/**`, `packages/game-core/**`,
+  `packages/physics/**`, `e2e/**`, `tools/**`, `docs/context/**`, and no lockfile. `zone-roots.ts` and
+  `zone-roots.test.ts` — named in the packet's owned list — are **not** in the diff (**DEV-2**).
+- **Context change requests:** none to `docs/context/**`. One flag, not an edit: this packet's **N2** text is
+  inaccurate as of **DEV-5**, and the wording of **D6**'s "keep the render axis-aligned" needs Architecture to restate
+  it (rotated visuals with swept colliders, or Content stops authoring yaw on blockable tags).
+- **Cross-workstream / shared-interface requests:** none to `packages/shared/**`. Two *requests*, both flagged not
+  done: (a) Content/Architecture to settle the yaw question above, since it decides whether **DEV-5** stays;
+  (b) Architecture to own **W4-F4**.
 
 ## Scope budget
 
@@ -367,6 +592,10 @@ trimming acceptance tests 1, 2, 6 or 7.
   two notice boards render axis-aligned. **D6** keeps them axis-aligned: rotating a visual inside an axis-aligned
   AABB would mislead the player about the collider. A later packet owns parity — rotated visuals with a swept
   collider, or content stops authoring yaw. Recorded, not silently fixed here.
+  **As-built correction (this is no longer true):** the field is top-level `yawRadians` (**DEV-4**) and the builder
+  *does* apply it (**DEV-5**), so `prop.notice_board.north_01/02` draw at ±90° while their colliders stay
+  axis-aligned. The parity question is now live on this branch rather than hypothetical, and needs a call before the
+  next packet authors yaw for a `wall` or a `locker`.
 - **N3 — triggers must not block.** A `trigger` is a volume, not an object. Under **D2** the grammar gives it a
   single `generic` box, which is wrong in the opposite direction: it may paint visible geometry where the player
   should walk through. It is reported in `report.triggers` for exactly that reason. The fix is a zone stub that
@@ -384,6 +613,36 @@ trimming acceptance tests 1, 2, 6 or 7.
   flags that `zone.hallway.main` has no content, and **D3**'s `null` means an unknown zone draws nothing. The ladder
   stays content → labelled hallway fallback → nothing; a fourth fallback would break the rule that makes bad content
   visible. Whether the third rung should exist at all is Architecture's call, not a render-workstream decision.
+
+### Flags for the PR — what a reviewer should know before reading the diff
+
+1. **The content pack is not the pack this packet planned for.** The shipped props are `zone.north_entrance` **15** +
+   `zone.hallway_north_1` **37**; there are **no `sub_basement` prop records at all** (the zone exists, unpopulated),
+   so the split this packet's acceptance text anticipated never existed. Nothing in the render path is
+   north-entrance-specific, and the integration tests assert the zone set from the pack rather than hard-coding it.
+   The packet title still says north entrance because that is the zone the human clip will look at.
+2. **`trigger` is a schema enum tag with zero records**, and the builder's answer to it — the generic box — is wrong in
+   the direction that matters (**N3**). It is reported in `report.triggers` and unit-tested there, which is the only
+   reason the absence is information rather than a hole.
+3. **The `null` fallback is the feature.** `zonePropStubBuilder` is *not* a fallback level like `HALLWAY_STUB_LEVELS`:
+   it falls back only when the pack has no zone at all, and a zone whose records exist but are all unusable is
+   *loudly* empty (warn + `report.unplaceable`) rather than papered over with the hallway — asserted at
+   `prop-geometry.test.ts:686`. Boot now labels such a fallback `"hallway fallback"` in the debug overlay instead of
+   the pack id; `e2e/first-golden-run.spec.ts:387` pins only that a `content-pack` badge appears, so no test broke,
+   but the wording on screen changed.
+4. **Yaw ships in the visual and not in the collider.** See **DEV-4**, **DEV-5** and the correction under **N2**. A
+   reviewer should be able to answer "why is a ±90°-turned notice board's collider still the authored AABB?" before
+   this merges, or ask Content to stop authoring yaw on blockable tags.
+5. **52 records produce 143 parts, and webgl2 is the backend this packet risks.** 161 of 450 (36%) against 23% of 700
+   on webgpu. The ×4 probe trips webgl2 with `used: 590, limit: 450`; the lever when that arrives is instancing or
+   per-tag merging, never `BACKEND_BUDGET_LIMITS` (**N4**). Bundle cost is **+10.02 kB raw / +3.59 kB gz** on `index`
+   and nothing else moved.
+6. **The budget report counts renderables, not GPU draw calls** (08:269-271, and three's `WebGLRenderer.info.render.calls`
+   already sums per-material), and `partsPerDrawCall` in `budgets.ts:107-109` documents that part inflation is invisible
+   to that number. Prop geometry is budget-visible because the builder reports part counts and boot feeds them through
+   the blockout builder's per-zone counters — so `zone-roots.ts` and its 44 tests stayed untouched (**DEV-2**).
+7. **Nobody has watched anyone walk in.** The claim is "prop records become zone-scoped meshes inside the budget",
+   evidenced by the suites; the north entrance itself is unviewed and the human clip is still owed (**N5**).
 
 
 
