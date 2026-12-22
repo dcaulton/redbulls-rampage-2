@@ -14,3 +14,8 @@ test-results/
 # run summary. Local scratch, never committed.
 artifacts/
 
+# The served copy of the committed character assets (WRLD-005 / D-736): `pnpm assets:sync` mirrors
+# `assets/characters/` into the shell's publicDir and Vite copies it into `dist/`. The copy is
+# derived, not canon — committing it is the second source of truth the WRLD-004 finding is about.
+apps/web/public/assets/
+

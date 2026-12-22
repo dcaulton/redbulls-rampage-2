@@ -42,6 +42,21 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # WRLD-005 / D-736: `assets/characters/` is committed, the shell's publicDir is not, and
+      # packages/render-three fetches bodies and binders from `/assets/characters/...`. The mirror
+      # therefore runs before every later gate, not just before the build: the integration test that
+      # asserts the served tree is the committed tree, `pnpm build`, the container build and the
+      # browser smoke all read the directory this step lays down. The two assertions right after it
+      # are the idempotence check (a second look at the tree finds no drift) and the manifest check
+      # under the served root rather than the committed one.
+      - name: Serve the committed character assets
+        run: pnpm assets:sync
+
+      - name: Served character asset tree is the committed tree
+        run: |
+          pnpm assets:check
+          pnpm assets:validate apps/web/public
+
       - name: Lint (eslint + import-boundary rules)
         run: pnpm lint
 

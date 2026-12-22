@@ -867,7 +867,7 @@ instead of `4d81f56`. The merge closes no debt: the manual PAL-2 walk and its me
 Architecture still owes the answers to Notes 1 (whether **D-737** means "listeners that feed the simulation") and
 Notes 3 (a recenter the `CameraCommand` union can express, **F-2**).
 
-## WRLD-004 — prop records draw a room now, and `hallway-stub` is only what it always was (branch `task/WRLD-004-north-entrance-geometry`, pushed; PR pending tooling, 2026-12-21)
+## WRLD-004 — prop records draw a room now, and `hallway-stub` is only what it always was (PR #45, merged 2026-12-22 at `eb6f2b3`; the heading said "pushed; PR pending tooling" — reconciled by `WRLD-005`, which is cut from that merge, and the PR itself had to be opened by hand because this box still has no `gh` and no token)
 
 **The north entrance stops being a hallway with a label on it.** Fifty-two prop records in the shipped pack become
 **143 parts**, drawn as zone children under each zone's `zone:<zoneId>` root — `zone.north_entrance` and
@@ -921,9 +921,75 @@ wave-3 trackers this packet's own no-touch list names — `docs/ARCHITECTURE.md`
 `RNDR-004.md` — because `PLY-003` merged between drafting and cutting and left false present-tense claims behind (row 9
 said "IN REVIEW / the PR is not created"; `ARCHITECTURE.md:97` still described boot pushing camera state "while
 `RNDR-004` is unclaimed"). Nothing under `docs/context/**` was touched, and the implementation commit does not depend on
-that reconciliation — a reviewer can drop `7a37074` and the feature stands. One box stays unticked on purpose: **the PR is not
-opened** — no `gh`, no `GITHUB_TOKEN` (AGENTS §1, still unfixed) — so the branch is pushed and the compare link plus the
-finished body are handed over. And nobody has watched anyone walk into the north entrance (**N5**): the claim this branch
+that reconciliation — a reviewer can drop `7a37074` and the feature stands. One box stayed unticked on that branch: **the PR was not
+opened** — no `gh`, no `GITHUB_TOKEN` (AGENTS §1, still unfixed) — so the compare link and the finished body were handed
+over by hand, and it is since merged as PR #45 (`eb6f2b3`), which is where `WRLD-005` is cut from. And nobody has watched anyone walk into the north entrance (**N5**): the claim this branch
 can support is "prop records become zone-scoped meshes inside the budget". The clip is owed by a human.
 
+## WRLD-005 — the character bytes became reachable, and two trackers started telling the truth (branch `task/WRLD-005-serve-character-assets`, pushed; PR handed over by hand, 2026-12-22)
 
+Sub-wave 3C opens with the row that exists so the next four rows do not fail at 404 (`D-735`).
+
+**The gap was reachability, not authorship.** `assets/characters/` has held 5 files / 68,831 bytes since `CHRP-003`
+(`c223e7d`) and no HTTP server had ever been pointed at them; `STATE_OF_THE_GAME.md` said so in as many words — *never
+fetched at runtime*. Nothing in `assets/**` needed to change, and nothing did: the committed tree is the only source of
+truth in this diff, and the served copy is derived and ignored.
+
+- **One module owns both spellings.** `tools/asset-manifest/src/sync.ts` exports the subtree segments and both root
+  helpers, and the module's own test asserts `SERVED_ASSET_ROOT_REL == PUBLIC_DIR_REL + "/" + ASSET_ROOT_REL + "/" +
+  ASSET_SUBTREE` — a typo in that constant is a tool that syncs perfectly into a directory nobody serves, and the
+  assertion is the only thing standing between a green tool and a blank character.
+- **Three verbs, one engine.** `assets:sync` copies (`D-736`: no symlink, because CI checkouts differ), `assets:link`
+  lays hard links and refuses to fall back to a copy, `assets:check --fail-on-change` writes nothing and reports drift
+  as an error. The destination is a mirror, never a second author: unchanged bytes keep their inode (a second run
+  changes nothing down to mtimes), `prune()` deletes what the committed tree no longer has, `IGNORED_DEST_SEGMENTS`
+  keeps `node_modules` and `.DS_Store` out of both trees and out of the drift report, and a missing source subtree
+  fails loudly instead of reporting an empty success.
+- **The sync runs where serving happens.** Root `pnpm dev` and `pnpm build` are prefixed with `pnpm assets:sync`, so CI,
+  the container build (`RUN pnpm build`) and every developer laptop get it for free. CI lays the tree immediately after
+  Install, before lint, then proves it with `assets:check` **and** `assets:validate apps/web/public` — the integration
+  gate, the build, `vite preview` and the browser smoke all read that directory, and a step after them is too late.
+- **Derived means ignored, twice.** `.gitignore` because `apps/web/public/` carries no committed file on any branch and
+  committing the copy creates the second source of truth `D-736` exists to prevent; `.dockerignore` because the image
+  lays the tree itself, so shipping the host copy would let a container serve bytes it never built — `.dockerignore`'s
+  existing `dist/` rule, moved one stage earlier.
+- **The served-tree gate needed no validator change.** `manifest.ts` takes a root and reports `manifests` **relative to
+  that root**, so `pnpm assets:validate apps/web/public` yields 1 manifest / 2 entries / 0 errors with
+  `manifests: ["assets/characters/manifest.json"]` — the url path, seen from the other end. That relative-path shape is
+  what made this packet's first fresh-clone run red: the assertion was written off the committed root's output (**F-2**,
+  and the test got fixed, not the report).
+- **The tie is proved across both trees.** `test/character-assets-serve-consistency.test.ts` (9 tests) runs the **real
+  CLI** into a temp public-shaped tree and never writes `apps/web/public`, so it is parallel-safe and green on a fresh
+  clone: byte-for-byte equality of all 5 files, every manifest entry answerable at the url `httpCharacterAssetSource`
+  will ask for, a sibling binder naming the same asset id, all 5 shipped `char.*` records covered **exactly once**
+  through binder `sourceRecords` — `char.roger` alone on roger's body, the other four sharing the generic tier — the
+  served copy validating as an asset root, a drifted served byte refused **and named**, the default destination pointed
+  at the app's `publicDir`, and the wiring asserted from `package.json` and `ci.yml` themselves. The
+  `<name>/<name>_body_base.glb` grammar is **re-derived locally** because `eslint.config.js`'s `test/**` import-boundary
+  block does not allow `@rbr2/render-three`, and that allow-list is Architecture's to widen, not this packet's.
+
+Gate measurements on the final tree, log named per row in [`WRLD-005.md`](WRLD-005.md)'s V-1 (per `PLY-003` **F-3**):
+unit **69 files / 1 545 tests** (+1 file / +18 tests over the cut's 68 / 1 527 — `sync.test.ts`), integration
+**15 / 99** (+1 file / +9 tests), lint and every typecheck exit 0, content 12 / 446 / 0 errors / the inherited 13
+warnings, assets **1 / 2 / 0 errors** on the committed root **and** the served root, build index 917.63 kB raw /
+243.65 kB gz — **identical in hash and size to `eb6f2b3`'s**, because the assets are copied rather than bundled — and
+**e2e 7 / 7** with `e2e/smoke.spec.ts` untouched. The box misbehaved on cue twice (`unit_exit=129`, `e2e_exit=129`);
+both re-ran standalone to the numbers above, and an earlier battery's `typecheck_exit=1` was a real bug rather than the
+flake, so it stays in the record.
+
+Then the finding worth handing to `RNDR-006`: `vite preview` answers `/assets/characters/roger/MISSING.glb` — a url for a
+file that does not exist — with **200** and the SPA shell (**F-3**). Status is not an asset assertion; byte length or
+content type is. The five real urls came back 200 at 228 / 32,448 / 1,848 / 32,396 / 1,911 bytes, and that is the shape
+of check the first renderer-side packet has to make, in the browser, against the app's own base url — this packet proves
+the bytes are served, not that anything fetches them: `httpCharacterAssetSource` still has no caller, and
+`packages/render-three/**` was not touched. The container gate is the other open box: this box has no `docker` CLI, and
+`deploy/**` is not this packet's to change (**N1**).
+
+Two declarations, not discoveries. **DEV-1**: the packet file was written *after* the implementation rather than
+immediately before pickup, so this entry is a measurement of a finished tree rather than a prediction of an intended one
+— the grounding table was still read off `main` at `eb6f2b3` before the first edit. **DEV-4**: `PACKETS.md`'s Wave-3
+status paragraph still said *"Nine Wave 3 packets are merged … and `WRLD-004` picked up on the branch that is rewriting
+this sentence"*, and row 10 still said `WRLD-004`'s PR "is not opened" — both false since `eb6f2b3`, the commit this
+branch is cut from, so row 10, that paragraph, row 11, this entry and the one Model-assets line of
+`docs/STATE_OF_THE_GAME.md`'s arithmetic table are reconciled here in `WRLD-004` **DEV-6**'s shape, with `docs/context/**`
+untouched. `docs/STATE_OF_THE_GAME.md` is stale in its own right, which is why only the one line moved.

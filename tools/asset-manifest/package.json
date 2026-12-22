@@ -12,7 +12,10 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "start": "node --experimental-strip-types src/cli.ts"
+    "start": "node --experimental-strip-types src/cli.ts",
+    "serve": "node --experimental-strip-types src/sync.ts",
+    "link-assets": "node --experimental-strip-types src/sync.ts --link",
+    "check-served": "node --experimental-strip-types src/sync.ts --fail-on-change"
   },
   "bin": {
     "rbr2-asset-manifest": "./src/cli.ts"

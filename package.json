@@ -10,8 +10,8 @@
     "pnpm": ">=12.0.0"
   },
   "scripts": {
-    "dev": "pnpm --filter @rbr2/web dev",
-    "build": "pnpm --filter @rbr2/web build",
+    "dev": "pnpm assets:sync && pnpm --filter @rbr2/web dev",
+    "build": "pnpm assets:sync && pnpm --filter @rbr2/web build",
     "preview": "pnpm --filter @rbr2/web preview",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
@@ -22,6 +22,9 @@
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "content:validate": "pnpm --filter @rbr2/content-validate start",
     "assets:validate": "pnpm --filter @rbr2/asset-manifest start",
+    "assets:sync": "pnpm --filter @rbr2/asset-manifest run serve",
+    "assets:link": "pnpm --filter @rbr2/asset-manifest run link-assets",
+    "assets:check": "pnpm --filter @rbr2/asset-manifest run check-served",
     "test:e2e": "playwright test",
     "e2e:report": "playwright show-report artifacts/playwright-report",
     "docker:build": "bash tools/ci/docker-build.sh",
