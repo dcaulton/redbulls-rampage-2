@@ -994,7 +994,7 @@ branch is cut from, so row 10, that paragraph, row 11, this entry and the one Mo
 `docs/STATE_OF_THE_GAME.md`'s arithmetic table are reconciled here in `WRLD-004` **DEV-6**'s shape, with `docs/context/**`
 untouched. `docs/STATE_OF_THE_GAME.md` is stale in its own right, which is why only the one line moved.
 
-## RNDR-005 — the character bytes finally got hung on something, and the overlay says when they did not (branch `task/RNDR-005-character-visual-camera-rig`, cut from `main` at `1c0b758` (`WRLD-005`'s merge), pushed; PR handed over by hand, 2026-12-22)
+## RNDR-005 — the character bytes finally got hung on something, and the overlay says when they did not (branch `task/RNDR-005-character-visual-camera-rig`, cut from `main` at `1c0b758` (`WRLD-005`'s merge), pushed at `570f873` (implementation) + `6c200ac` (these records); PR handed over by hand, 2026-12-22)
 
 Sub-wave 3C's second row is the first one that has ever asked the running game to fetch a character.
 

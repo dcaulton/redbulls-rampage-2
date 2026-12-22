@@ -514,7 +514,8 @@ someone else. Numbered `DEV-n` / `F-n` so a cross-reference in a commit or PR po
       `chars:` overlay segment (R5-5).
 - [x] Nothing in `packages/shared/**` changes, and `test/character-assets-serve-consistency.test.ts` plus
       `pnpm assets:validate` / `assets:check` / `content:validate` stay green untouched (R5-7, D-738).
-- [ ] The branch is pushed and the PR is open against `main`. — **pushed**; the PR cannot be opened from this
+- [ ] The branch is pushed and the PR is open against `main`. — **pushed** at `570f873` (implementation) and
+  `6c200ac` (these records); the PR cannot be opened from this
       box (no `gh` CLI, no `GITHUB_TOKEN` — AGENTS §1), so the compare link and the finished PR body are handed
       over in the delivery message instead.
 
