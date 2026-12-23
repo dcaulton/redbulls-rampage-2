@@ -1193,3 +1193,76 @@ something — a shipped character on screen, drawn from bytes under the served u
 is still outstanding for the wave is `RNDR-006`'s pixels (the box in the frame centre, the wall stop, the orbit), the
 `STATE_OF_THE_GAME.md` paragraph this row made wrong in two more places (**F-6**), and the human pass on a page where
 somebody actually walks up to the hall monitor.
+## RNDR-006 — the wave's only "is anything actually on screen" gate gets numbers beside it (branch `task/RNDR-006-visual-smoke-e2e`, cut from `main` at `2f24843` (`PLY-005`'s merge PR #49); **pushed**, PR **not opened** — this box has no `gh` CLI and no `GITHUB_TOKEN`, so the compare link and the finished body are handed over by hand)
+
+Ten tests in one new file, `e2e/visual-smoke.spec.ts`, and no other code in the diff. This is the row `01_sequence.md`
+§4 wrote because every earlier e2e gate asserted that state *changed* — ticks advanced, bodies settled, the overlay
+printed a number — while nothing asserted that a player would **see** a character standing in the room.
+
+**There are no golden screenshots here, and that was the design, not a shortcut.** A frame produced by SwiftShader is
+not reproducible across a Chrome update, so the frame is judged by counted statistics in a fixed `240×360` centre box:
+warm-pixel count (`≥ 3 000` against `10 826` measured), distinct-colour count (`≥ 120` against `265`) and modal-colour
+share (`≥ 20 %` against `49.8 %`). The honest part is the **control box** 200 px above centre: it measured `549` warm
+pixels and `202` distinct colours, so the gate asserts **ceilings on a region that should hold no character** rather
+than pretending some region is flat (**F-4** — there is no truly flat box in this frame; `RNDR-004` R4's "known flat
+background" is a ceiling, not a property).
+
+**The character half is a differential, not a picture.** The same geometry is measured on a page whose
+`**/assets/characters/**.glb` requests abort: it must **lose** the warm pixels (measured `0`) while keeping
+`loop-started`, still ticking, `instances === 0` and both bound asset ids named with reasons — so "the assets went
+away" and "the app broke" cannot print the same result (D-735's diagnosability rule, `06:310`). The manifest turned out
+not to be the lever: aborting `manifest.json` changes nothing observable, because the renderer's default deterministic
+layout reproduces the same urls (**F-3**), which is why the abort targets the model files and the assertion pins
+`instances === 0`.
+
+**The camera half asserts the authored gains to `1e-6`, on purpose, on the no-lock path.** Headless Chrome *grants*
+`requestPointerLock` and then starves the shipped input adapter of deltas — `document.pointerLockElement` is the canvas
+while the adapter's own `pointerlockchange` handler never fires — so every drag measures zero (**F-1**, addressed to
+`RNDR-007`). `refusePointerLock()` drives the adapter's ordinary client-translation path instead, which is a real
+supported mode of the shipped controller. The clamp legs scroll in 600-px notches with ticks between them because
+`camera-gestures.ts:96` drops gesture pixels past `1200` per tick: one enormous wheel event measures **that cap**
+(`6.0 m` of travel, stopping at `8.5`) and reads as a broken clamp (**F-7**).
+
+**The wall half measures the wall, not a bounds clamp.** Roger is teleported to `z = -18` and walked north with `KeyW`;
+the stop is derived from the north prop's own bounds (`packages/content/json/props/`) plus the capsule radius
+(`packages/physics-rapier/src/backend.ts:25`) and he rests at **`-23.4479`** against the geometric `-23.45` — Rapier
+settles him about 2 mm off the face (**F-5**) — unchanged across 600 further ticks, with no side-slide. The radius is
+**restated with its source line because it cannot be read**: `requireBody("player.roger")` answers a wrapper whose
+prototype is `Object.prototype`, `colliderDescFor` answers `null` and `getBodyColliderRecords` answers `[]`, and the
+record holding `collider.shape` is private to `RapierPhysicsWorld` (**F-6**). A9 is therefore a **behavioural** guard —
+a capsule that moved 5 cm would push the derived stop out of its ±0.05 m window — and the packet says that out loud
+instead of calling it a read.
+
+
+**The WebGPU half runs in its own browser process and is allowed to report that the machine cannot do the thing.**
+`--enable-unsafe-webgpu` is deliberately not added to the shared `CHROME_ARGS`; the case launches its own Chrome, asks
+`navigator.gpu.requestAdapter()` — the API is on `Navigator`, and an earlier draft probed `globalThis.gpu`, which is
+`undefined` on every page, so that draft skipped itself on the one machine that had been booting `webgpu` under these
+exact flags for two hours (**F-8**) — and skips with the probe's own JSON when there is no adapter, while a probe that
+*throws* goes red, because "no WebGPU" and "this gate broke" must never print the same word. Then it watches the loop
+and branches, which is the part worth reading twice: this box's software WebGPU boots the app (`loop-started`, `webgpu`,
+`low`), presents **3 or 7 frames**, and stops the loop dead there while the page throws `createBuffer … too large for the
+implementation when mappedAtCreation == true` from three.js' WebGPU backend, refused by Dawn on SwiftShader — and
+`boot.report().errors` stays **empty** the whole time (**F-9**). Demanding the usual 240 ticks there would have gated on
+the rasteriser; accepting the stall in silence would have gated on nothing, since a dead WebGPU loop and a live one look
+identical from the boot record. So: a loop that advances has to be silent and reach the target, a loop that stalls has to
+have said why in GPU terms, and the stall is annotated onto the run — **a green A10 on this machine is not evidence that
+the WebGPU backend renders**, and `e2e/README.md`'s fifth fragility note says so where someone would otherwise "fix" it.
+
+**Gate measurements on the final tree**, transcript in the packet file's verification record: build exit 0 (`101 modules
+transformed`, `✓ built in 2.71 s`) · lint exit 0 with no diagnostics · typecheck every workspace plus the root test
+project exit 0 · unit **43 files / 598 tests** · integration **22 tests** · content **12 / 446 / 0 errors / 13
+warnings** — the inherited thirteen, none added, nothing here touches content · assets **1 / 2 / 0 errors** · **e2e
+21 / 21 in 1.8 m, 0 failed, 0 skipped** (4 `character-assets` + 7 `smoke` + the 10 new `visual-smoke`; the WebGPU case
+spent 31.7 s of it). No production, package, config, content or asset file is touched: the diff is one spec, one
+README, and packet paperwork, with `packages/shared/**` and `playwright.config.ts` empty. `e2e/README.md` changed beyond
+"add a row" (**DEV-1**) because its "what this gate does not cover" still claimed Roger cannot be walked by an e2e test —
+this packet's own north-wall case walks him — and **DEV-2** is the request-abort technique the differential needs.
+
+**What this changes for `main`.** Sub-wave 3C's exit gate stops being a claim: the box in the frame centre, the wall
+stop and the orbit are now measured, and 3C's outstanding item list loses its pixels entry. Two things are still open
+and both belong to `RNDR-007`: **F-1**, the pointer-lock path no e2e gate can currently reach, and **F-9**, a WebGPU
+backend that dies mid-boot without telling `boot.report().errors` — a stalled GPU loop should be reported by the app,
+not inferred from a frozen clock by a test. The screenshot/video pass is still a human's; an agent can attach counted
+statistics, not a picture.
+
