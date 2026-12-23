@@ -14,10 +14,18 @@ import type {
 import { ALL_INPUT_ACTIONS, DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
 import {
   createCutsceneManager,
+  createCutsceneShotTracker,
+  createReplayableCutsceneWatchedStore,
   createSimulationGate,
   parseCutsceneTimeline,
   type CutsceneManager,
 } from "@rbr2/cutscene";
+import {
+  createCutsceneCameraPark,
+  type CutsceneRigFraming,
+} from "./cutscene-camera-park";
+import { createCutsceneScreen } from "./cutscene-screen";
+import { PAUSE_CATCH, subscribeBustedCutsceneTrigger } from "./cutscene-trigger";
 import {
   GameEventBus,
   createFixedLoop,
@@ -288,6 +296,24 @@ export interface BootOptions extends BootDependencies {
    * boot report says so, and the camera still orbits from the unlocked client-coordinate diff.
    */
   readonly pointerLockCanvas?: PointerLockRequestTarget;
+
+  /**
+   * CUT-002: `#cutscene-overlay`, the node a `panel` step's card is drawn into (`apps/web/index.html`).
+   *
+   * Optional in the shape {@link hudSurface} is: the unit project boots in `environment: "node"` with no DOM,
+   * so a case that wants the card layer hands over an element and every other case boots a game with no card
+   * layer rather than a crash. `main.ts` supplies all three shipped nodes; boot builds the screen only when
+   * all three are present, because a card with no dim and a dim with no sink are half a screen. Omitting them
+   * costs a timeline its presentation only — the pause, the skip, the parked camera and the watched
+   * bookkeeping still run, which is what lets the camera half of CUT-002 be tested without a DOM.
+   */
+  readonly cutsceneOverlay?: HTMLElement;
+  /** CUT-002: `#cutscene-fade`, the full-screen dim `fadeOut`/`fadeIn` drive. See {@link cutsceneOverlay}. */
+  readonly cutsceneFade?: HTMLElement;
+  /**
+   * CUT-002: `#input-veil`, the pointer sink held up for the duration of a shot. See {@link cutsceneOverlay}.
+   */
+  readonly inputVeil?: HTMLElement;
 
   /**
    * CUT-001: the raw cutscene records to install (07 'Cutscenes'). Records rather than a loader:
@@ -699,6 +725,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       }
       renderer = next;
       capability = replacement;
+      // CUT-002: a parked camera did not survive the adapter — the new rig booted on the player's preset and
+      // the park believes its claim is already in force. Forgetting the claim, rather than the whole bracket,
+      // is what makes the next frame re-send `setPreset` for a shot still playing, while a shot that already
+      // went back keeps its "nothing to undo" answer (apps/web/src/cutscene-camera-park.ts).
+      cutsceneCameraPark.refresh();
       // The contract's event (packages/shared/src/events.ts): the notice below is for a
       // player, systems that need to react to a lost device subscribe to this.
       bus.emit("renderer.deviceLost", { backend: mounted.backend });
@@ -822,9 +853,75 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       messages.push(`cutscene: dropped an unparseable record — ${String(cause)}`);
     }
   }
+  // The card / fade / veil layer, mounted only where a host supplied all three nodes — the same arrangement
+  // as `hud` below. A DOM-less boot keeps the timeline, the pause and the camera and has no screen to draw on.
+  // Declared ahead of the manager because its `onStep` is the screen's only source of steps.
+  const { cutsceneOverlay, cutsceneFade, inputVeil } = deps;
+  const cutsceneScreen =
+    cutsceneOverlay !== undefined && cutsceneFade !== undefined && inputVeil !== undefined
+      ? createCutsceneScreen({ overlay: cutsceneOverlay, fade: cutsceneFade, veil: inputVeil })
+      : null;
+  // CUT-002: what the timeline currently has on screen. `onStep` is the manager's only report of a step and
+  // the tracker is its only reader, so "what is showing right now" is never a second guess rebuilt from
+  // `stepIndex` and a copied timeline (packages/cutscene/src/shot.ts).
+  const cutsceneShots = createCutsceneShotTracker();
+  // The watched store (03:200, D-119) is in force for story beats — `cutscene.class_bored` plays once — and
+  // deliberately lifted for the one shipped beat that presents a *recurring* world state: every bust gets its
+  // catch, not only the first bust of the session (packages/cutscene/src/watched.ts). Nothing reads the save
+  // field here: `SaveEnvelope.watchedCutscenes` (07:342) is game-core's to read and write, and this
+  // session-scoped store is what lets a save-backed one be passed in later without the manager moving (XWR-3).
+  const watchedCutscenes = createReplayableCutsceneWatchedStore({ replayable: [PAUSE_CATCH] });
   const cutscene: CutsceneManager = createCutsceneManager({
     bus,
     definitions: cutsceneDefinitions,
+    watched: watchedCutscenes,
+    onStep: (info) => {
+      cutsceneShots.onStep(info);
+      // The screen reads the step itself (`panel`/`fadeOut`/`fadeIn`), not the tracker's summary of it, so
+      // the card and the dim change on the frame the timeline asked for them — before the `sync` below.
+      cutsceneScreen?.applyStep(info.step);
+    },
+    warn: (message) => messages.push(`cutscene: ${message}`),
+  });
+  // 03:204 / D-119: "cutscene triggers are contextual (BUSTED state entry, ...)". The BUSTED trigger is one
+  // subscription and one request; the refusal rules stay the manager's (apps/web/src/cutscene-trigger.ts).
+  const unsubscribeCutsceneTrigger = subscribeBustedCutsceneTrigger({ bus, manager: cutscene });
+  /**
+   * The rig's live wheel distance and drag angle, or `null`s where the adapter cannot report them.
+   * `IRenderer.getCameraState` is optional by contract (D-731) — `movementCameraYaw` below reports a missing
+   * read because yaw 0 silently breaks walking; here the same answer only costs the restore half its
+   * precision, so `null` is the report.
+   */
+  const rigFraming = (): CutsceneRigFraming => {
+    try {
+      const state = renderer.getCameraState?.();
+      if (state === undefined || state === null) return { distance: null, pitch: null };
+      return {
+        distance: Number.isFinite(state.distance) ? state.distance : null,
+        pitch: Number.isFinite(state.pitch) ? state.pitch : null,
+      };
+    } catch {
+      return { distance: null, pitch: null };
+    }
+  };
+  // The camera park (apps/web/src/cutscene-camera-park.ts): `setCamera close` is one command, and boot
+  // re-describes `playerCameraFraming(player, cameraFraming.presetId)` every frame, so without something
+  // holding the claim the close-up would last exactly one frame.
+  const cutsceneCameraPark = createCutsceneCameraPark({
+    // Through the `renderer` binding and never a captured adapter: a D-714 rebuild swaps the rig underneath
+    // this host mid-session (see the `refresh()` in recoverFromDeviceLoss).
+    camera: {
+      send: (command) => {
+        renderer.sendCameraCommand(command);
+      },
+    },
+    // The preset is boot's own record of what the player asked for (`?cam=` > saved > `over_shoulder`); the
+    // rig's live preset would read back the cutscene's own claim. The numbers can only come from the rig.
+    playerFraming: () => {
+      const live = rigFraming();
+      return { presetId: cameraFraming.presetId, distance: live.distance, pitch: live.pitch };
+    },
+    currentFraming: rigFraming,
     warn: (message) => messages.push(`cutscene: ${message}`),
   });
 
@@ -845,10 +942,12 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
    * `test/player-movement.test.ts` pinning a staged non-zero yaw as well as zero.
    *
    * In today's shipped build that answer starts at the yaw the rig booted with, and it stays there only until
-   * the player says otherwise: since `PLY-003` the sole caller of `sendCameraCommand` is the gesture path in
-   * {@link createFixedRateLoop}, so nothing in `apps/web` can turn the camera out from under a player who has
-   * not touched the mouse. The basis is wired to the live rig state rather than to a frame counter, so it
-   * tracks the camera exactly as the player swings it.
+   * the player says otherwise: since `PLY-003` the only *player-driven* caller of `sendCameraCommand` is the
+   * gesture path in {@link createFixedRateLoop}, so nothing in `apps/web` can turn the camera out from under a
+   * player who has not touched the mouse. CUT-002's camera park (`apps/web/src/cutscene-camera-park.ts`) is
+   * the one other caller, and it brackets rather than takes over: it saves this yaw's framing and puts it back
+   * when the shot ends. The basis is wired to the live rig state rather than to a frame counter, so it tracks
+   * the camera exactly as the player swings it.
    */
   const movementCameraYaw = (): number => {
     try {
@@ -1184,6 +1283,25 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // While a device-loss recovery is in flight the frame is held rather than pushed at
           // a dead device; the tick and the panel above it keep running (see
           // recoverFromDeviceLoss).
+          // CUT-001: the timeline steps from the frame callback rather than a tick — a cutscene is what
+          // freezes sim time, so a tick-driven timeline could never advance while it plays. Outside the
+          // `recovering` guard: advancing a timeline is not a GPU call (see the gate below).
+          //
+          // CUT-002 moved it to the top of the callback: `cutscene-screen.ts`'s contract is that a step and
+          // the card it puts up reach the same frame, and the camera park's `sendCameraCommand` lands on the
+          // rig at the start of the *next* `renderer.update` (packages/render-three/src/camera-history.ts) —
+          // which is the only ordering the camera itself asks for, so nothing here has to race the composite.
+          cutscene.advance(info.frameMs);
+          // Then the presentation, in the order its effects depend on the shot. Clearing whenever the manager
+          // is not `playing` is what stops a skipped or finished timeline from holding a card up, a veil over
+          // the canvas, or the rig parked (packages/cutscene/src/shot.ts rule 2).
+          if (cutscene.state !== "playing") cutsceneShots.clear();
+          const cutsceneShot = cutsceneShots.shot;
+          cutsceneScreen?.sync(cutsceneShot);
+          // Ahead of the composite below on purpose: the frame re-describes the player's framing every frame,
+          // and the park's release commands (`setPreset` back to the player, then their wheel distance) want
+          // to be the last commands in the queue the next `update` drains.
+          cutsceneCameraPark.sync(cutsceneShot);
           if (!recovering) {
             const player = physics.world.getTransform(PLAYER_ENTITY_ID);
             // PLY-005: the pack says what the player's body is drawn as — `playerAssetId` is the `char.*` id of
@@ -1215,10 +1333,6 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // system could expire them from (UI-001 Note 7). It sits outside the `recovering` guard:
           // the HUD is DOM, so a lost GPU device is no reason for it to go stale.
           hud?.frame();
-          // CUT-001: the timeline steps from the frame callback rather than a tick — a cutscene is what
-          // freezes sim time, so a tick-driven timeline could never advance while it plays. Outside the
-          // `recovering` guard: advancing a timeline is not a GPU call (see the gate above).
-          cutscene.advance(info.frameMs);
         },
       });
       loop = active;
@@ -1250,6 +1364,15 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // it (the input manager above, the Rapier world below), which is what a plain tick system owes.
       // The HUD before the renderer: it holds bus subscriptions, and tearing it down while events
       // could still arrive would leave listeners on a dead overlay (UI-001).
+      // CUT-002 ahead of everything else here: the trigger is a bus listener, the park may be holding the rig
+      // on a cutscene preset, and the screen may be holding a veil over the canvas. Left behind, the veil is a
+      // page-wide dead click target and the parked framing is a camera the player cannot get back — and
+      // `main.ts` re-boots on hot reload, so a leaked veil would be permanent, not one reload's worth. The park
+      // goes before the renderer it sends to, for the same reason the HUD goes before it (UI-001).
+      unsubscribeCutsceneTrigger();
+      cutsceneShots.clear();
+      cutsceneCameraPark.dispose();
+      cutsceneScreen?.dispose();
       // The cutscene before the HUD: the manager holds a bus subscription and can be holding the
       // simulation gate shut, and either left behind outlives this handle as a hidden pause.
       cutscene.dispose();

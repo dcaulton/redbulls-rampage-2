@@ -124,6 +124,7 @@ export const resumeGame: CutsceneStep = { type: "resumeGame" };
 export const setCamera = (preset: string): CutsceneStep => ({ type: "setCamera", preset });
 export const panel = (asset: string): CutsceneStep => ({ type: "panel", asset });
 export const fadeOut = (ms: number): CutsceneStep => ({ type: "fadeOut", ms });
+export const fadeIn = (ms: number): CutsceneStep => ({ type: "fadeIn", ms });
 export const anim = (actor: string, clip: string): CutsceneStep => ({ type: "anim", actor, clip });
 export const bark = (speaker: string, barkId: string): CutsceneStep => ({
   type: "bark",

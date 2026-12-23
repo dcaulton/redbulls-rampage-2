@@ -828,10 +828,12 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    // One bus listener by the time the loop is running: the cutscene manager subscribes to
-    // `cutscene.requested` on construction (07:156's inbound event, CUT-001), and nothing else at boot
-    // subscribes to the bus.
-    expect(bootRig.panel()).toContain("listeners 1");
+    // Two bus listeners by the time the loop is running: the cutscene manager subscribes to
+    // `cutscene.requested` on construction (07:156's inbound event, CUT-001), and CUT-002's BUSTED trigger
+    // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts). Nothing else at boot subscribes to
+    // the bus — the screen layer and the camera park are driven from the frame pump, not from events, which
+    // is why this count is still two and not one per cutscene feature.
+    expect(bootRig.panel()).toContain("listeners 2");
     bootRig.stop();
     bootRig.handle.dispose();
   });
