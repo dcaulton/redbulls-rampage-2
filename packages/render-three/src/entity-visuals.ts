@@ -92,14 +92,64 @@ export function primitiveKeyOf(primitive: RenderPrimitive): string {
 
 /**
  * What a `{ kind: "mesh", meshId }` descriptor renders as when no character asset backs
- * it: a unit box. Since RNDR-002 a `char.*` id normally resolves to the committed glb, so
+ * it: a unit box for a mesh id that is not a character's, and
+ * {@link characterPlaceholderGeometry}'s stance for a `char.*` one (PLY-005 decision P5-4).
+ * Since RNDR-002 a `char.*` id normally resolves to the committed glb, so
  * this is now the *fallback* rather than the whole story — but it stays reachable on
  * purpose. 07:190 ("degradation is visual only") and the packet's "an unknown `meshId`
  * must still draw something visible" both mean an absent, unreadable or unconfigured
- * asset must produce this box, never an invisible entity and never a broken frame.
+ * asset must produce a visible body, never an invisible entity and never a broken frame.
  */
 export const MESH_STUB_NOTE =
   "mesh primitives render as a placeholder box until a glTF loader lands";
+
+/**
+ * The stance a `char.*` descriptor draws before its committed asset replaces it (PLY-005, decision P5-4).
+ *
+ * GRND-001's default player capsule, which is what the two capsule senders in the repo are spelled from —
+ * `apps/web`'s `PLAYER_CAPSULE` (radius 0.35, halfHeight 0.6) and the `RenderPrimitive` capsule a pre-binding
+ * player sends (`renderer-setup.ts`'s `playerRenderEntity`, same numbers through `capsuleMiddleLength`).
+ * Written here as a stance plus the cylindrical middle Three wants, so the shape and its height cannot be
+ * adjusted independently and stop matching.
+ */
+export const CHARACTER_PLACEHOLDER_STANCE = { radius: 0.35, middleLength: 1.2 } as const;
+
+/**
+ * Tip-to-tip height of {@link CHARACTER_PLACEHOLDER_STANCE} — 1.9 m, the same total `capsuleMiddleLength`
+ * keeps a `kind: "capsule"` descriptor at for `height: 2 * (0.6 + 0.35)`.
+ */
+export const CHARACTER_PLACEHOLDER_HEIGHT =
+  CHARACTER_PLACEHOLDER_STANCE.middleLength + 2 * CHARACTER_PLACEHOLDER_STANCE.radius;
+
+/**
+ * How far {@link characterPlaceholderGeometry} lifts its vertices — `radius + middle / 2`, which for this
+ * stance is 0.95 m, the exact distance {@link "character-visuals.ts"}'s report calls `lift` and the distance
+ * Rapier's capsule centre sits above the floor it rests on.
+ */
+export const CHARACTER_PLACEHOLDER_LIFT =
+  CHARACTER_PLACEHOLDER_STANCE.radius + CHARACTER_PLACEHOLDER_STANCE.middleLength / 2;
+
+/**
+ * The placeholder stance as a geometry standing **on** the origin of the transform it is given.
+ *
+ * Three builds `CapsuleGeometry` centred on its own origin, so an unlifted capsule at a character's ground
+ * point would bury half of itself in the floor. The lift is baked into the vertices, not into the node, which
+ * is the whole decision: `render-three.ts`'s per-frame `placeTransform` keeps writing the record's own position
+ * onto the node, the same numbers `gltf-character.ts`'s `attachInstance` puts on a loaded rig (no lift anywhere
+ * in either path), and a placeholder therefore swaps for its asset without a visible hop. The cache is shared
+ * and node transforms are the only thing that ever differ — a per-node offset would mean a per-node geometry,
+ * and the stance is the same for every character that has no model yet.
+ */
+export function characterPlaceholderGeometry(): BufferGeometry {
+  const geometry = new CapsuleGeometry(
+    CHARACTER_PLACEHOLDER_STANCE.radius,
+    CHARACTER_PLACEHOLDER_STANCE.middleLength,
+    8,
+    16,
+  );
+  geometry.translate(0, CHARACTER_PLACEHOLDER_LIFT, 0);
+  return geometry;
+}
 
 /**
  * Which committed character asset a descriptor names, or `null` when it does not name one.
@@ -181,6 +231,13 @@ function buildSharedGeometry(primitive: RenderPrimitive, ledger: ResourceLedger)
         new CapsuleGeometry(primitive.radius, capsuleMiddleLength(primitive.radius, primitive.height), 8, 16),
       );
     case "mesh":
+      // A `char.*` id is a character that has not finished loading (or has no asset on disk), and it draws the
+      // default player stance standing on its ground point — decision P5-4. Anything else arriving as a mesh —
+      // `prop.locker`, a mistyped id — keeps the unit box permanently, which is the honest visible answer until
+      // a prop pipeline exists.
+      if (characterAssetIdOf(primitive) !== null) {
+        return ledger.adopt(characterPlaceholderGeometry());
+      }
       return ledger.adopt(new BoxGeometry(1, 1, 1));
   }
 }

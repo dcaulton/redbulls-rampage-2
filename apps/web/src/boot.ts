@@ -56,8 +56,11 @@ import {
   createRendererAdapter,
   hallwayFallbackStub,
   packZoneIds,
+  placedCharacterEntities,
   planPropEntities,
   playerCameraFraming,
+  playerCharacterAssetId,
+  playerCharacterRenderEntity,
   playerRenderEntity,
   recoveryCapability,
   withContentSegment,
@@ -543,6 +546,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const propStubSource = newPropStubSource();
   const propZoneFedZones = new Set(propStubSource.source.propZoneIds);
   const propPlan = planPropEntities(contentProps, propZoneFedZones);
+  // PLY-005: the same records also decide who is on screen. `playerAssetId` is the `char.*` id of the one
+  // record the pack marks `playerCharacter`, `placedNpcs` is one static entity per record carrying a
+  // `placement` — both read off `contentCharacters`, neither naming a character (decision P5-1). A rebuild
+  // re-mounts through `mountRenderer`, which is where `placedNpcs` is sent.
+  const playerAssetId = playerCharacterAssetId(contentCharacters);
+  const placedNpcs = placedCharacterEntities(contentCharacters);
+  if (contentCharacters.length > 0 && playerAssetId === null) {
+    // The pack has characters and none of them claims to be the player. Nothing here promotes a record to
+    // fill the gap — the player keeps the capsule, which is D-735's fallback rather than a guess — and the
+    // line is what makes the content fault visible in `?debug=1` (D-723).
+    messages.push(
+      "character-binding: no character record in the pack sets playerCharacter — " +
+        "the player draws as its physics capsule",
+    );
+  }
   // The reported total counts both halves: a prop drawn by its own zone is as placed as a prop drawn by the
   // global box path. `propsPlaced === contentProps.length - propPlan.unusable.length` is the identity the
   // smoke test asserts (test/boot-content.test.ts), and this is the line that keeps it honest.
@@ -641,6 +659,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // reaches this loop. Doing it here rather than in the adapter keeps the content→entity mapping in the
     // composition root, where a test can see it (see `test/boot-content.test.ts`).
     for (const entity of propPlan.entities) {
+      instance.createOrUpdateEntity(entity);
+    }
+    // PLY-005: one static render entity per character record that carries a `placement`. These go through
+    // `IRenderer` and nothing else — no body, no capsule (decision P5-5) — so a placed NPC cannot move the
+    // overlay's `bodies` count or its prop-collider segment. This is also the rebuild path: a device-loss
+    // mount re-reads the same records rather than the previous adapter's scene graph.
+    for (const entity of placedNpcs) {
       instance.createOrUpdateEntity(entity);
     }
     instance.onDeviceLost?.(() => {
@@ -1161,7 +1186,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // recoverFromDeviceLoss).
           if (!recovering) {
             const player = physics.world.getTransform(PLAYER_ENTITY_ID);
-            renderer.createOrUpdateEntity(playerRenderEntity(PLAYER_ENTITY_ID, player));
+            // PLY-005: the pack says what the player's body is drawn as — `playerAssetId` is the `char.*` id of
+            // the record it marks `playerCharacter`, and no character name in this file picks it. The same body
+            // transform is re-described either way, and only this entity's copy of it is dropped to its feet
+            // (`playerCharacterRenderEntity`): the framing below keeps reading the raw centre, so dressing the
+            // player does not move the lens (acceptance test 9).
+            renderer.createOrUpdateEntity(
+              playerAssetId === null
+                ? playerRenderEntity(PLAYER_ENTITY_ID, player)
+                : playerCharacterRenderEntity(PLAYER_ENTITY_ID, playerAssetId, player),
+            );
             // RNDR-004's half of the ownership pair: the frame still carries a complete `CameraState`,
             // because `RenderFrame.camera` requires one and a renderer with no rig of its own must keep
             // working off it, but the framing in it is the boot preset re-described, not a claim. Once the

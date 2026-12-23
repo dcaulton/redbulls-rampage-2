@@ -18,6 +18,11 @@
  *   - at most one character record claiming `playerCharacter` pack-wide (02 D-201: Roger
  *     Clapsaddle is the player character, so a second claim is two records wanting the same body),
  *   - every prop attached to a zone that exists,
+ *   - every prop attached to a zone that exists,
+ *   - every character that places itself (`placement`, PLY-005) placed in a declared zone and inside that
+ *     zone's bounds — a placed figure loads with the zone that owns its ground point,
+ *   - zone connections bidirectional once both ends are declared (05: "Zone-to-zone
+
  *   - zone connections bidirectional once both ends are declared (05: "Zone-to-zone
  *     connections are explicit and bidirectional"),
  *   - every declared zone owned by exactly one manifest pack (07: "A content manifest
@@ -116,8 +121,13 @@ const stringsBeneath = (value: unknown): string[] => {
  * Fields pass 4 skips. `hooks` values are free-form hook targets ("prank.locker_open",
  * "zone.enter('zone.classroom_104')"), which 05:273-279 defines as an escape hatch no content pack
  * will ever resolve against a record — same reason `recordsIn` refuses to traverse them.
+ *
+ * A character's `placement` (PLY-005) is skipped because its one reference — `placement.zoneId` — is
+ * already resolved by the placement rule, which reports an undeclared zone there as an error and names
+ * the character and the coordinate along with it. Letting pass 4 also meet it produced a second line
+ * about the same typo, in reference words, attributed to the field rather than to the record's intent.
  */
-const REFERENCE_UNCHECKED_FIELDS: ReadonlySet<string> = new Set(["hooks"]);
+const REFERENCE_UNCHECKED_FIELDS: ReadonlySet<string> = new Set(["hooks", "placement"]);
 
 /**
  * Does this field value hold sub-records rather than leaf values?
@@ -359,14 +369,24 @@ interface Aabb {
  * must not constrain, and which prop.schema.json:53 records as deliberately not reference-checked.
  * Traversing them made every hook string look like a cross-reference to a record that no content
  * pack will ever declare (CONTENT-002 found this while wiring the hallway's locker and alarm hooks).
+ *
+ * A character's `placement` (PLY-005) is skipped for the same kind of reason with a different shape:
+ * it is a triple of coordinates and a zone name, not a record. Traversing it would add two phantom
+ * entries to `recordCount` per placed character — `placement` and its `position` — and `recordCount` is
+ * already only "every object this walker met" (CONTENT-001 note 7 warns against reading it as a record
+ * tally); LOG.md's PLY-005 entry expects the pack's line to be unchanged by a placement field. The
+ * zone id inside it is left to the placement rule below, which reports an undeclared zone as an error —
+ * see `REFERENCE_UNCHECKED_FIELDS`, which keeps pass 4 off the same field.
  */
+const NON_RECORD_FIELDS = new Set(["hooks", "placement"]);
+
 function recordsIn(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.flatMap(recordsIn);
   if (!isRecord(value)) return [];
   const nested = Object.entries(value)
     .filter(
       ([key, entry]) =>
-        key !== "hooks"
+        !NON_RECORD_FIELDS.has(key)
         && (Array.isArray(entry) || (isRecord(entry) && typeof entry.id !== "string")),
     )
     .map(([, entry]) => entry);
@@ -802,6 +822,53 @@ export function validateContentRoot(root: string, options: ContentValidateOption
       });
     }
   }
+
+  // PLY-005: a character record that carries `placement` says where it stands, and the shell sends that
+  // position straight to the renderer (`placedCharacterEntities` in `apps/web/src/renderer-setup.ts`), so the
+  // two things that make the sentence true are exactly the two a prop already has to get right: the zone
+  // exists, and the ground point is inside its box. Streaming loads a zone by its bounds (07 "Zone
+  // streaming"), so a placement in an undeclared or distant zone describes a figure standing in space that
+  // never loads with it. Both are errors on the model of the prop rule above — the "not written yet" reading
+  // that lets a dangling id stay a warning does not stretch to a position the boot path would walk up to.
+  for (const character of [...declared.values()].filter(
+    (entry) => contentIdPrefixOf(entry.id) === "char." && isRecord(entry.record.placement),
+  )) {
+    // `isRecord` in the filter above does not narrow `character.record.placement`, which stays `unknown`.
+    const placement = character.record.placement;
+    if (!isRecord(placement)) continue;
+    const zoneId = typeof placement.zoneId === "string" ? placement.zoneId : null;
+    // An absent or ill-shaped zoneId/position belongs to the schema pass; re-reporting it here would turn
+    // one malformed record into two issues with different words for the same mistake.
+    if (zoneId === null) continue;
+    if (!allIds.has(zoneId)) {
+      issues.push({
+        file: character.file,
+        id: character.id,
+        severity: "error",
+        message:
+          `placement.zoneId "${zoneId}" names no declared zone — a placed character streams with the zone it ` +
+          "stands in, so this one would never load (PLY-005)",
+      });
+      continue;
+    }
+    // A zone with no usable bounds is the bounds pass's own report; the position check has nothing to
+    // contain it against until that is fixed.
+    const zoneBox = zoneBoxes.get(zoneId);
+    if (zoneBox === undefined) continue;
+    const position = vec3Of(placement.position);
+    if (position !== null && !vecWithin(position, zoneBox)) {
+      issues.push({
+        file: character.file,
+        id: character.id,
+        severity: "error",
+        message:
+          `placement.position ${fmtVec(position)} is outside ${zoneId}'s bounds ${fmtBox(zoneBox)} — ` +
+          "a character stands on the floor of the zone that places it (PLY-005)",
+      });
+    }
+  }
+
+
 
   // Rule 4 of the blockout contract (CONTENT-002): no two prop AABBs in a zone intersect. WRLD-003
   // narrowed which pairs are compared, to pairs of *blockable* props. The rule exists because one volume

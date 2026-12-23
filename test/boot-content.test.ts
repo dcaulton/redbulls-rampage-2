@@ -97,6 +97,19 @@ const ZONE_FED_PROPS = SHIPPED_PROPS.filter(
 );
 const UNZONED_PROPS = SHIPPED_PROPS.filter((record) => !ZONE_FED_PROPS.includes(record));
 
+/**
+ * The shipped records PLY-005 stands in the scene — a `placement`, and no claim on the player.
+ *
+ * Derived from the pack for the same reason the prop lists around it are: a character placed tomorrow widens
+ * the render-entity identity pinned in the test below, rather than requiring a number to be edited here. The
+ * player's own record is excluded because its entity is keyed `PLAYER_ENTITY_ID`, not by content id.
+ */
+const PLACED_SHIPPED_CHARACTER_IDS = new Set(
+  SHIPPED_CHARACTERS.filter(
+    (record) => record.playerCharacter !== true && record.placement !== undefined,
+  ).map((record) => String(record.id)),
+);
+
 /** The zones the stub builder should claim, in first-seen pack order. */
 const PROP_ZONE_IDS = [...new Set(ZONE_FED_PROPS.map((record) => String(record.zoneId)))];
 /**
@@ -320,12 +333,16 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
       `(${String(UNZONED_PROPS.length)} global + ${String(ZONE_FED_PROPS.length)} zone)`,
     );
 
-    // Every render entity is a prop or the player: colliders are bodies, not render entities, so the
-    // two lists stay distinguishable (`propEntities` reads renderer calls only, never the world).
+    // Every render entity is a prop, the player, or a character Content places (PLY-005): colliders are
+    // bodies, not render entities, so the two lists stay distinguishable (`propEntities` reads renderer calls
+    // only, never the world). PLY-005 widened this from "prop or player" — a placed character is a third kind
+    // of render entity, and the body count below is what shows it brought no collider with it.
     expect(
       rig.renderer.calls.entities.every(
         (entity) =>
-          (entity.entityId as string).startsWith("prop.") || entity.entityId === PLAYER_ENTITY_ID,
+          (entity.entityId as string).startsWith("prop.") ||
+          entity.entityId === PLAYER_ENTITY_ID ||
+          PLACED_SHIPPED_CHARACTER_IDS.has(entity.entityId as string),
       ),
     ).toBe(true);
     // WRLD-001: the capsule plus one fixed body per blockable record. The one record that is not

@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BufferGeometry } from "three";
 import type { RenderEntity, RenderPrimitive, Transform } from "@rbr2/shared";
 
 import {
   applyEntityDescriptor,
   applyTransform,
   capsuleMiddleLength,
+  CHARACTER_PLACEHOLDER_HEIGHT,
+  CHARACTER_PLACEHOLDER_LIFT,
+  CHARACTER_PLACEHOLDER_STANCE,
+  characterPlaceholderGeometry,
   createEntityMesh,
   DEFAULT_ENTITY_COLOR,
   ENTITY_MATERIAL_STYLE,
@@ -76,6 +81,69 @@ describe("primitiveKeyOf / primitiveScaleOf", () => {
     );
     expect(primitiveKeyOf({ kind: "mesh", meshId: "prop.locker" })).not.toBe(
       primitiveKeyOf({ kind: "mesh", meshId: "prop.bin" }),
+    );
+  });
+});
+
+/**
+ * The placeholder a `char.*` descriptor draws before its asset replaces it — PLY-005 decision P5-4.
+ *
+ * The claim under test is the one acceptance test 8 makes visible: the placeholder's **feet are at its
+ * transform**, so the node keeps carrying the content record's ground point and the swap to a loaded rig
+ * (`gltf-character.ts`'s `attachInstance`, which stamps the same pose with no lift) is not a jump. Height is
+ * read off the vertices rather than a bounding box because "the lowest vertex is the ground" is the exact
+ * convention `tools/charpipe` enforces of the assets this stands in for.
+ */
+describe("character placeholder stance", () => {
+  const ROGER = { kind: "mesh", meshId: "char.roger" } satisfies RenderPrimitive;
+  const MONITOR = { kind: "mesh", meshId: "char.generic_hall_monitor" } satisfies RenderPrimitive;
+  const CRATE = { kind: "mesh", meshId: "prop.crate_stack" } satisfies RenderPrimitive;
+
+  function ySpan(geometry: BufferGeometry): { lowest: number; highest: number } {
+    const positions = geometry.getAttribute("position");
+    const span = { lowest: Infinity, highest: -Infinity };
+    for (let i = 0; i < positions.count; i += 1) {
+      const y = positions.getY(i);
+      span.lowest = Math.min(span.lowest, y);
+      span.highest = Math.max(span.highest, y);
+    }
+    return span;
+  }
+
+  it("stands on the origin of its transform and is the default stance's 1.9 m tall", () => {
+    const { ledger, visuals } = cache();
+    const geometry = visuals.geometryFor(ROGER);
+    const { lowest, highest } = ySpan(geometry);
+    expect(geometry.type).toBe("CapsuleGeometry");
+    expect(lowest).toBeCloseTo(0, 6);
+    expect(highest).toBeCloseTo(CHARACTER_PLACEHOLDER_HEIGHT, 6);
+    expect(CHARACTER_PLACEHOLDER_HEIGHT).toBeCloseTo(1.9, 6);
+    expect(CHARACTER_PLACEHOLDER_LIFT).toBeCloseTo(0.95, 6);
+    // Adopted by the ledger, because the cache is shared and entity churn must never free it.
+    expect(ledger.owns(geometry)).toBe(true);
+  });
+
+  it("keeps the unit box straddling its origin for a mesh id that is not a character", () => {
+    const { visuals } = cache();
+    const { lowest, highest } = ySpan(visuals.geometryFor(CRATE));
+    expect(lowest).toBeCloseTo(-0.5, 6);
+    expect(highest).toBeCloseTo(0.5, 6);
+  });
+
+  it("builds the same stance for every character id, and one geometry per descriptor", () => {
+    const { visuals } = cache();
+    expect(ySpan(visuals.geometryFor(MONITOR))).toEqual(ySpan(visuals.geometryFor(ROGER)));
+    // Repeated descriptors — what N entities of one character send every frame — reuse one geometry object.
+    expect(visuals.geometryFor(ROGER)).toBe(visuals.geometryFor(ROGER));
+  });
+
+  it("is the geometry the stance constants describe", () => {
+    const { lowest, highest } = ySpan(characterPlaceholderGeometry());
+    expect(CHARACTER_PLACEHOLDER_STANCE).toEqual({ radius: 0.35, middleLength: 1.2 });
+    expect(lowest).toBeCloseTo(0, 6);
+    expect(highest).toBeCloseTo(
+      CHARACTER_PLACEHOLDER_STANCE.middleLength + 2 * CHARACTER_PLACEHOLDER_STANCE.radius,
+      6,
     );
   });
 });

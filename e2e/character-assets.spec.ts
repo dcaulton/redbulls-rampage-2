@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,10 +27,14 @@ import { fileURLToPath } from "node:url";
  * structural: this gate runs the host's Chrome on software WebGL2 (`e2e/README.md`), and "Roger is visible" is
  * `RNDR-006`'s pixel claim, not this one's.
  *
- * The third case joins the two: it hands the live adapter a `char.roger` descriptor through `__rbr2__.renderer`
- * — the packet's manual step 2, which it allowed a dev-only helper for — and asserts the served bytes came back
- * as one rig instance with zero fallbacks, two requests, and the counts on the panel. Still no pixels: that is
- * `RNDR-006`'s, and it needs the entity-to-asset binding `PLY-005` owns.
+ * The last two cases are about the page's own characters, which [PLY-005](../docs/packets/PLY-005.md) row 13
+ * created: boot now hands the adapter one entity per bound character record, so the bound set is read from the
+ * content pack here (`boundCharacterIds`) rather than hard-coded, and the served tree has to cover every one of
+ * them. Case three asserts what the booted page fetches and builds for itself — the packet's manual step 2
+ * without a hand-sent descriptor or a dev-only helper. Case four is its pair: with the character tree blocked,
+ * every bound character is named in the report and on the panel, which is the half that lets case three assert
+ * zero fallbacks at all (PAL-1's named risk is the fallback engaging silently). Still no pixels: that is
+ * `RNDR-006`'s.
  */
 
 const REPO_ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -97,6 +101,30 @@ function servedAssets(): ServedAsset[] {
   return entries.map((entry) => ({ ...entry, bytes: readFileSync(entry.committedPath) }));
 }
 
+/**
+ * The characters the booted page binds: the content pack's `playerCharacter` claim plus every record carrying a
+ * `placement`, read from the same pack files the app reads.
+ *
+ * [PLY-005](../docs/packets/PLY-005.md) row 13 is what makes this derivable: boot's character entities now come
+ * from the pack (`bootCharacters` in `apps/web/src/boot.ts`) rather than from a test hand-sending one
+ * descriptor, so the spec reads the pack instead of hard-coding `char.roger` and guessing how many characters a
+ * page load is entitled to fetch. It is a file read, not an app import — `e2e/**` stays outside the boundary.
+ */
+function boundCharacterIds(): string[] {
+  const charactersDir = join(REPO_ROOT, "packages", "content", "json", "characters");
+  const ids: string[] = [];
+  for (const file of readdirSync(charactersDir)) {
+    if (!file.endsWith(".json")) continue;
+    const pack = JSON.parse(readFileSync(join(charactersDir, file), "utf8")) as {
+      characters?: readonly { id: string; playerCharacter?: boolean; placement?: unknown }[];
+    };
+    for (const record of pack.characters ?? []) {
+      if (record.playerCharacter === true || record.placement !== undefined) ids.push(record.id);
+    }
+  }
+  return ids.sort();
+}
+
 /** The boot the overlay assertion runs against: authoritative WebGL2, pinned quality, panel on. */
 async function bootPinned(page: Page): Promise<void> {
   await page.goto("/?renderer=webgl2&quality=low&debug=1", { waitUntil: "domcontentloaded" });
@@ -128,10 +156,16 @@ test("every committed character file answers at the app's own base url, byte for
   page,
 }) => {
   // A gate that walks an empty manifest proves nothing, so the tree under test is pinned to the known two.
-  expect(manifest.assets.map((entry) => entry.id).sort()).toEqual([
+  const assetIds = manifest.assets.map((entry) => entry.id).sort();
+  expect(assetIds).toEqual([
     "char.generic_hall_monitor",
     "char.roger",
   ]);
+  // P5-8: the served tree and the bound set are the two halves of one claim. A placed record with no committed
+  // asset is legal in the pack today (its Notes 4 reserve assetless records for the real pipeline) and would
+  // draw a named fallback on the panel; this is the loud version of that. If it fires, either the pack gained a
+  // character boot will bind or WRLD-005's committed asset set shrank.
+  expect(assetIds, "every character boot binds has a committed asset").toEqual(boundCharacterIds());
 
   // One navigation puts the page on the origin every url below is resolved against; nothing is rendered.
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -193,17 +227,26 @@ test("a booted page names its character visuals on the debug overlay, at the pin
 
   // R5-5: the segment is there, and the numbers in it are the renderer's — `characterVisualReport()` is the
   // only thing that writes them, and boot suppresses the segment when a renderer cannot answer (so a
-  // `createMockRenderer`-shaped renderer never prints a confident zero). PLY-005, row 13, has not bound
-  // `char.roger` to the player entity yet, so today's honest counts are zeros: the shape is the assertion, and
-  // `RNDR-006` owns the pixel claim.
+  // `createMockRenderer`-shaped renderer never prints a confident zero).
+  //
+  // R5-5 measured `0 rigs · 0 instances` and pinned only the shape, because row 13 was open and the numbers
+  // were expected to move. [PLY-005](../docs/packets/PLY-005.md) row 13 has now bound the record marked
+  // `playerCharacter` and placed the one carrying a `placement`, so the honest numbers are the pack's bound
+  // count, and they are asserted in the shell's own words — a looser pattern would survive the shell losing the
+  // counts, which is the regression this line exists to catch. The count is both numbers because the two bound
+  // records wear two distinct assets; case three pins that distinction.
+  const bound = boundCharacterIds().length;
   const overlay = page.locator("#debug-root");
   await expect(overlay).toBeVisible();
   // Auto-retrying rather than a single read: the panel is rewritten every frame, and this is the segment
   // `characterOverlaySegment` appends last.
-  await expect(overlay).toHaveText(/chars: \d+ rigs · \d+ instances/);
+  await expect(overlay).toHaveText(
+    new RegExp(`chars: ${String(bound)} rigs · ${String(bound)} instances`),
+  );
   const text = (await overlay.textContent()) ?? "";
-  // No `char.*` entity has been sent, so nothing should be claiming a fallback. Red here with a name in it is
-  // the named-fallback path working — read which asset, then whether it was served.
+  // Every bound character's asset is committed and served — case one is the half that makes that true — so
+  // nothing should be claiming a fallback. Red here with a name in it is the named-fallback path working: read
+  // which asset, then whether it was served.
   expect(text).not.toContain("fallback");
 
   test.info().annotations.push({
@@ -217,24 +260,17 @@ test("a booted page names its character visuals on the debug overlay, at the pin
 /**
  * The live adapter, as the page holds it.
  *
- * `__rbr2__.renderer` is the `GameHandle` getter (`apps/web/src/boot.ts:1106`), which returns the *current*
- * adapter — the same one a D-714 rebuild would swap. `createOrUpdateEntity` is on `IRenderer`
- * (`packages/shared/src/renderer.ts:308`); `characterVisualReport` deliberately is not — it is a
- * `ThreeRenderer` accessor the shell reads structurally, exactly as boot's own character report does, so it is
- * optional here too and a renderer without one reads as `null` rather than as a failure.
+ * `__rbr2__.renderer` is the `GameHandle` getter in `apps/web/src/boot.ts`, which returns the *current* adapter
+ * — the same one a D-714 rebuild would swap. Only the report is read here: since PLY-005 row 13 the page names
+ * its own characters, so no spec calls `createOrUpdateEntity` any more. `characterVisualReport` deliberately is
+ * not on `IRenderer` — it is a `ThreeRenderer` accessor the shell reads structurally, exactly as boot's own
+ * character report does, so it is optional here too and a renderer without one reads as `null` rather than as a
+ * failure.
  *
  * Read through a cast rather than `smoke.spec.ts`'s `declare global`: that declaration types the handle as the
  * slice *it* reads, and a second `var __rbr2__` in the same program would be a redeclaration, not a widening.
  */
 interface CharacterRendererHandle {
-  createOrUpdateEntity(entity: {
-    readonly entityId: string;
-    readonly primitive: { readonly kind: "mesh"; readonly meshId: string };
-    readonly transform: {
-      readonly position: { readonly x: number; readonly y: number; readonly z: number };
-      readonly rotation: { readonly x: number; readonly y: number; readonly z: number; readonly w: number };
-    };
-  }): void;
   characterVisualReport?(): {
     readonly source: boolean;
     readonly placement: string;
@@ -249,7 +285,9 @@ interface CharacterRendererHandle {
   };
 }
 
-test("a hand-sent char.roger becomes a rig instance built from the served bytes", async ({ page }) => {
+test("a booted page fetches its own characters and builds every one from the served bytes", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
   page.on("console", (message) => {
@@ -265,22 +303,6 @@ test("a hand-sent char.roger becomes a rig instance built from the served bytes"
   });
 
   await bootPinned(page);
-  // Nothing asks for a character until something names one: the tree is served, not prefetched. This is also
-  // the record that the counts below start at zero rather than at whatever a warm cache fetched earlier.
-  expect(assetRequests).toEqual([]);
-
-  // Manual step 2 of the packet, without a dev-only helper: the descriptor `characterAssetIdOf`
-  // (`packages/render-three/src/entity-visuals.ts:112`) recognises as a character is a `mesh` primitive whose
-  // `meshId` carries the `char.` prefix, so this is the whole of what the renderer needs — no content record,
-  // and no standing on `PLY-005`'s row-13 job of binding the asset to the player entity.
-  await page.evaluate(() => {
-    const handle = (globalThis as unknown as { __rbr2__: { renderer: CharacterRendererHandle } }).__rbr2__;
-    handle.renderer.createOrUpdateEntity({
-      entityId: "char.roger",
-      primitive: { kind: "mesh", meshId: "char.roger" },
-      transform: { position: { x: 0, y: 1, z: 0 }, rotation: { x: 0, y: 0, z: 0, w: 1 } },
-    });
-  });
 
   const readReport = () =>
     page.evaluate(
@@ -289,44 +311,119 @@ test("a hand-sent char.roger becomes a rig instance built from the served bytes"
           .characterVisualReport?.() ?? null,
     );
 
+  // P5-8: this case used to open with `expect(assetRequests).toEqual([])` — "nothing asks for a character until
+  // something names one" — which was only true while row 13 was undone, and continued by hand-sending a
+  // `char.roger` descriptor through `__rbr2__.renderer`. Boot now names one entity per bound record
+  // (`bootCharacters` in `apps/web/src/boot.ts`), so what is asserted is the page's own entitlement: each bound
+  // character's `_body_base` glb and its `_binder` sidecar, and nothing else.
+  const wanted = boundCharacterIds()
+    .flatMap((assetId) => {
+      const paths = assetPathsFor(assetId);
+      return [paths.glb, paths.binder];
+    })
+    .sort();
+  const bound = boundCharacterIds().length;
 
-  // Polled, not slept: the load is two fetches plus a glTF parse on a software GL stack, and the number that
-  // matters is the renderer's own. A timeout here means the bytes arrived (case one) and the loader or the rig
-  // did something with them wrong, which is exactly what this case exists to catch.
+  // Polled, not slept: two fetches per character plus a glTF parse each, on a software GL stack. A timeout here
+  // means the bytes are served (case one) and the loader or the rig did something with them wrong — exactly what
+  // this case exists to catch.
+  await expect
+    .poll(() => [...new Set(assetRequests)].sort().join(","), { timeout: 30_000 })
+    .toBe(wanted.join(","));
+
   await expect
     .poll(async () => (await readReport())?.instances ?? 0, { timeout: 30_000 })
-    .toBe(1);
+    .toBe(bound);
 
   const report = await readReport();
   expect(report).not.toBeNull();
   // The two options `createRendererAdapter` is the only place in the repository that sets
-  // (`apps/web/src/renderer-setup.ts:246-247`), seen from the other side of a real mount.
+  // (`createRendererAdapter` in `apps/web/src/renderer-setup.ts`), seen from the other side of a real mount.
   expect(report?.source, "the game's default character asset source is configured").toBe(true);
   expect(report?.placement, "apps/web asks for camera-rig placement").toBe("camera-rig");
-  expect(report?.rigInstanceCount, "the instance hangs off the rig anchor, not entityRoot").toBe(1);
-  expect(report?.instances).toBe(1);
+  // One rig per bound character, because the two bound records wear two distinct assets. A third record wearing
+  // an asset already in use would read here as fewer rigs than instances — the distinction the panel prints.
+  expect(report?.rigInstanceCount, "one rig per distinct bound asset").toBe(bound);
+  expect(report?.instances).toBe(bound);
   expect(report?.fallbacks, JSON.stringify(report?.fallbacks ?? [])).toEqual([]);
 
-  // Exactly the two files the asset is made of, in the layout the manifest names — the Network-panel half of
-  // the packet's step 2, and the reason case one's byte check is not the whole story: that proves the urls
-  // answer, this proves the loader is the thing that asked for them.
-  expect([...new Set(assetRequests)].sort()).toEqual([
-    "roger/roger_binder.json",
-    "roger/roger_body_base.glb",
-  ]);
+  // Exactly the files the assets are made of, in the layout the manifest names — the Network-panel half of the
+  // packet's step 2, and the reason case one's byte check is not the whole story: that proves the urls answer,
+  // this proves the loader is the thing that asked for them.
+  expect([...new Set(assetRequests)].sort()).toEqual(wanted);
 
-  // The same counts on the panel a human reads, in the shell's own words (`characterOverlaySegment`,
-  // `apps/web/src/boot.ts:1021`) — singular forms included, which is why this asserts the shell's string
-  // rather than a looser pattern that would survive the shell's wording changing.
-  await expect(page.locator("#debug-root")).toContainText("chars: 1 rig · 1 instance");
+  // The same counts on the panel a human reads, in the shell's own words (`characterOverlaySegment` in
+  // `apps/web/src/boot.ts`) — plural forms included, which is why this asserts the shell's string rather than a
+  // looser pattern that would survive the shell's wording changing.
+  await expect(page.locator("#debug-root")).toContainText(
+    `chars: ${String(bound)} rigs · ${String(bound)} instances`,
+  );
 
   test.info().annotations.push({
     type: "note",
     description:
-      `Hand-sent char.roger through __rbr2__.renderer.createOrUpdateEntity: report ` +
-      `${String(report?.rigInstanceCount)} rig instance of ${String(report?.instances)}, ` +
-      `${String(report?.fallbacks.length ?? 0)} fallbacks; the page fetched ${assetRequests.join(", ")}.`,
+      `Booted page, no hand-send: bound records ${boundCharacterIds().join(", ")}; report ` +
+      `${String(report?.rigInstanceCount)} rigs / ${String(report?.instances)} instances / ` +
+      `${String(report?.fallbacks.length ?? 0)} fallbacks; the page fetched ` +
+      `${[...new Set(assetRequests)].sort().join(", ")}.`,
   });
+
+  expect(errors).toEqual([]);
+});
+
+test("an unreachable character tree names every bound character instead of falling back silently", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(`pageerror: ${error.message}`));
+  page.on("console", (message) => {
+    // The blocked requests are the intervention, not a regression. Chromium logs each aborted fetch as
+    // "Failed to load resource: net::ERR_FAILED" with the url in the message's *location*, not its text, so the
+    // filter reads the location. Everything else about this boot still has to be clean.
+    if (message.type() === "error" && !message.location().url.includes(`${SERVED_BASE_URL}/`)) {
+      errors.push(`console.error: ${message.text()} @ ${message.location().url}`);
+    }
+  });
+
+  // The other half of why the case above may assert zero fallbacks at all: this is the load that produces them
+  // (P5-8). PAL-1's named risk is the box fallback engaging *silently*, so the gate is that a page which cannot
+  // reach the tree says so on the panel and in the report — naming the characters — while still booting to a
+  // real frame.
+  await page.route("**/assets/characters/**", (route) => void route.abort());
+
+  await bootPinned(page);
+
+  const readReport = () =>
+    page.evaluate(
+      () =>
+        (globalThis as unknown as { __rbr2__: { renderer: CharacterRendererHandle } }).__rbr2__.renderer
+          .characterVisualReport?.() ?? null,
+    );
+
+  await expect
+    .poll(async () => (await readReport())?.fallbacks.map((entry) => entry.assetId).sort() ?? [], {
+      timeout: 30_000,
+    })
+    .toEqual(boundCharacterIds());
+
+  const report = await readReport();
+  // Nothing was built: the box fallback draws the entity's descriptor, it does not produce rig instances.
+  expect(report?.instances ?? 0, JSON.stringify(report ?? {})).toBe(0);
+  for (const entry of report?.fallbacks ?? []) {
+    // Named rather than swallowed. `reason` is the adapter's taxonomy and `detail` the sentence boot's
+    // degradation line carries; which value a blocked url lands on is the deployment's business, being non-empty
+    // is not.
+    expect(entry.reason, JSON.stringify(entry)).not.toBe("");
+    expect(entry.detail, JSON.stringify(entry)).not.toBe("");
+  }
+
+  // The panel says it too. The shell names the first fallback and counts the rest, so this asserts the count and
+  // the one name the shell prints — the report above is what names them all.
+  const segment =
+    (((await page.locator("#debug-root").textContent()) ?? "").match(/chars:[^|]*/) ?? [""])[0] ?? "";
+  expect(segment).toContain(`${String(boundCharacterIds().length)} fallbacks`);
+  expect(segment, `panel segment: ${segment}`).toContain(report?.fallbacks[0]?.assetId ?? "");
+  expect(segment).toContain(`${String(boundCharacterIds().length - 1)} more`);
 
   expect(errors).toEqual([]);
 });

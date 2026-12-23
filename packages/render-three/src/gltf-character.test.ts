@@ -825,7 +825,7 @@ describe("CharacterAssetLibrary instances", () => {
 });
 
 describe("ThreeRenderer character entities", () => {
-  it("draws a placeholder box for a char.* entity, then the glb as soon as the asset lands", async () => {
+  it("draws a placeholder capsule for a char.* entity, then the glb as soon as the asset lands", async () => {
     const { source, requested } = fakeSource({ "char.roger": bundleFor() });
     const { renderer, warnings } = characterRig(source);
 
@@ -834,7 +834,10 @@ describe("ThreeRenderer character entities", () => {
 
     const placeholder = visualOf(renderer, "entity.npc_roger_a") as Mesh;
     expect(placeholder.name).toBe("entity:entity.npc_roger_a");
-    expect(placeholder.geometry.type).toBe("BoxGeometry");
+    // PLY-005 P5-4: before the asset lands the entity draws the default player stance standing on its own
+    // transform, not a unit box straddling it — and the node carries the entity's transform with no lift, so
+    // the instance `attachInstance` places at that same pose does not jump when it swaps in.
+    expect(placeholder.geometry.type).toBe("CapsuleGeometry");
     expect(placeholder.userData.entityId).toBeUndefined();
     expect(renderer.stats.characterInstances).toBe(0);
 
