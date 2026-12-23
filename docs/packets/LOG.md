@@ -1128,3 +1128,68 @@ forbids while-I-was-here edits, so it goes to a follow-up docs packet rather tha
 `PLY-005`'s owned list names `e2e/character-assets.spec.ts` but no other row's e2e claim, and the implementation will
 have to change that spec's "zero character rigs" expectations (**P5-8**) — the two numbers every honest character
 count in the repo is waiting on are **2 rigs · 2 instances · 0 fallbacks**.
+
+---
+
+## PLY-005 — a content record is a character on screen: the player wears the record that claims him, and the hall monitor stands where its own record says (branch `task/PLY-005-character-binding`, cut from `main` at `d7ff4b0` — this packet's own docs PR #48, sitting on `RNDR-005`'s `b1ca346`; **pushed**, PR **handed over by hand**: no `gh` CLI and no `GITHUB_TOKEN` on this box, AGENTS §1)
+
+The entry above is this packet's paperwork half; this is the code half. It is the branch that turns `04:273`'s sentence
+about roger into a statement about a *record* rather than about a missing file: two shipped content records now drive
+two figures on the page. The record with `playerCharacter: true` supplies the asset id the player's render entity wears;
+the one record carrying a `placement` — `char.generic_hall_monitor` — draws itself at its own ground point. Nothing in
+`apps/web` names either character any more.
+
+**Gate measurements on the final tree**, log named per row in [`PLY-005.md`](./PLY-005.md)'s verification record: unit
+**70 files / 1 613 tests** (**+32** over `b1ca346`'s 1 581 with **no new unit file**) · integration **16 / 106** (+1 file
+/ +7 tests — the `test/character-binding-boot.test.ts` this packet planned, and the arrival `RNDR-005` **DEV-6**
+predicted) · lint exit 0 with no diagnostics at all · typecheck every workspace plus the root test project, which now
+also covers `e2e/**/*.ts` because `tsconfig.tests.json` includes it · build exit 0 · content **12 / 446 / 0 errors / 13
+warnings** — the inherited thirteen, none added, and the record count unmoved exactly as the planning entry predicted a
+`placement` would leave it · assets **1 / 2 / 0 errors** with the served tree unmoved at 5 files / 68 831 B under
+`--fail-on-change` · **e2e 11 / 11**. `packages/shared/**` and `packages/physics-rapier/**` are empty diffs, and the
+overlay's `bodies` and `colliders: NN of MM props` counts did not move, which is acceptance test 7 as a fact about the
+diff rather than only about a test.
+
+**What the mechanism is.** `char.schema.json` gained an optional top-level `placement { zoneId, position, yawRadians }`,
+and `tools/content-validate` now errors twice over it — a `placement.zoneId` naming no declared zone, and a
+`placement.position` outside that zone's `bounds` — on the reasoning that a character inside a wall is a content bug and
+not a render tweak. `apps/web` got the whole derivation (`placementOf`, `characterIdOf`, `yawQuaternion`,
+`characterFeetY`, `playerCharacterAssetId`, `playerCharacterRenderEntity`, `placedCharacterEntities`), and `boot.ts`
+sends in the two stages `01_sequence.md` §5 R5 allows: the placed NPCs once inside `mountRenderer` (so a device-loss
+re-mount re-reads the records), and the player's descriptor in the frame callback, where the body transform is
+re-described *for that entity only* and the camera framing below still reads the raw centre. `packages/render-three`'s
+character placeholder finally stands on its own transform: the standing capsule is 1.9 m of the default stance's
+`0.35 / 1.2`, and since `attachInstance` reads the placeholder's world transform to place the real instance, fixing the
+geometry rather than the node is what survives the asset swap — the metre of float `RNDR-005` **F-3** said nobody
+measures is now measured in `entity-visuals.test.ts`.
+
+**The e2e gate stopped describing a hand-built page.** `e2e/character-assets.spec.ts` no longer sends a character
+descriptor at the renderer: the page boots, decides what to bind from its own content pack, and the assertions are about
+what it did. A healthy boot now reads `chars: 2 rigs · 2 instances` — the overlay's `chars:` segment asserting non-zero
+for the first time since the segment existed — and the served-file assertion is derived from the bound set rather than
+from the manifest alone, so a fifth character record that nobody binds cannot slip through quietly. The fourth test blocks
+`/assets/characters/**` and still expects both asset ids named, with a reason, at zero instances: the fallback stays
+named when the page has no bytes to work with (PAL-1's named risk, watched cheaply).
+
+**Trap worth recording for the next browser-facing packet.** That blocked-tree test failed for a while for a reason that
+looks like a product bug and is not: Chromium reports an aborted subresource as a console error whose *text* is the
+generic `Failed to load resource: net::ERR_FAILED`, with the actual url only in `message.location().url`. A filter written
+against `message.text()` therefore cannot distinguish "the character tree was blocked" from any other network noise, and
+the fallback assertion looks like a missing fallback. Filter blocked-request errors by location; filter genuine
+`character:` diagnostics by text. `e2e/README.md` carries that rule as the third item in its fragility list.
+
+**Deviation worth reading before approving.** `test/boot-content.test.ts` is not on this packet's owned paths and moved
+anyway (**DEV-1**): its "every render entity is a prop or the player" predicate is true only while row 13 is undone, so it
+would have gone red on success. Its body and collider numbers — the thing it exists to protect — are untouched. **DEV-2**
+is the scope budget (1 394 insertions against a 600-line target, of which 1 013 are test lines and 364 are production,
+schema and content); **DEV-4** is one extra `character-binding:` degradation line boot pushes when a pack has characters
+and none claims the player, which the deliverables did not ask for and D-723's diagnosability wanted. Findings are
+numbered **F-1…F-7** in the packet file; the two that matter are **F-1**, that nobody has looked at the running page yet
+and an agent cannot attach a picture, and **F-7**, that `docs/context/04_content.md` §5.1 still does not list a
+`placement` — **CR-5.1-a** is filed and uncollected, so this shape is schema-canonical before it is context-canonical.
+
+**What this changes for `main`.** Sub-wave 3C's third row is done, and the assertion that makes 3C's exit gate mean
+something — a shipped character on screen, drawn from bytes under the served url — is now true rather than pending. What
+is still outstanding for the wave is `RNDR-006`'s pixels (the box in the frame centre, the wall stop, the orbit), the
+`STATE_OF_THE_GAME.md` paragraph this row made wrong in two more places (**F-6**), and the human pass on a page where
+somebody actually walks up to the hall monitor.
