@@ -1357,3 +1357,14 @@ and the packet's Deferred section says which half is still owed. Three questions
 `pause_catch` replays at all (Notes 1), whether a race-phase BUSTED gets the same beat (F-4), and whether heat should
 keep decaying through a beat when boot's simulation gate holds it with movement and physics (F-3). The screenshot/video pass is still a
 human's: the close-up, the `BUSTED` card and the skip are exactly the things an agent cannot attach.
+
+
+**A correction, recorded where it happened.** After the branch was pushed, the justification this packet had given its
+own input veil — in `cutscene-screen.ts`, in the test beside it, and in the packet's C2-5 and F-3 — turned out to be
+invented. It said heat keeps decaying under a cutscene card and cited `heat.freeze` / `heat.freezetime` at 03:142;
+neither symbol exists in `packages/game-core`, and 03:142 is about zone-break escape. `apps/web/src/boot.ts` gates
+`heat` with movement and physics while a cutscene holds the simulation, so the beat defers cooling rather than burning
+it, and the veil's real job is the pointer that gesture gate does not cover: `attachPointerLockRequest` is a canvas
+click no sim gate reaches. `cd8621c` restates C2-5, rewrites F-3 as the true observation, corrects this entry's
+skip-affordance paragraph and the tracker row, and re-runs the whole gate set against the corrected tree with
+unchanged results. Recorded rather than quietly amended: a rationale that never existed deserves the reader's attention.
