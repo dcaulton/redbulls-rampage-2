@@ -252,13 +252,49 @@ nobody has watched anyone walk into the north entrance (**N5**), so the human cl
 > in this wave makes the game cross a zone boundary. Either name the packet that owns them or record
 > them as an explicit Wave 3 non-goal; this tracker does not decide it.
 
-**Wave 4 is pre-booked, not planned.** This tracker reserves no Wave 4 packet IDs; the handoff list is
-`docs/ws3/01_sequence.md` §6, which names five things this wave deliberately leaves undone: `PRNK-001`
-(the prank executor needs the interactable-prompt path in UI and `interactable` tags on props before it has
-anything to aim at), crowd movement and NPC pathfinding (`D-440`, `D-455` — `PLY-005` places one static
-hall monitor and no more), the cafeteria and every other canon zone plus inter-floor travel, prop *meshes*
-(`prop.schema.json` has no model field; a `modelRef` is its own packet), and `UI-003` minimap / `D-712`
-cel-shading / `D-710` audio / a save-envelope version bump / cross-backend shader parity.
+## Wave 4 — make it alive (planning)
+
+Planned in [`docs/ws4/README.md`](docs/ws4/README.md), ratified in
+[`docs/ws4/00_decisions.md`](docs/ws4/00_decisions.md) — Wave 4 opens **D-740…D-755**, contiguous
+after Wave 3's D-720…D-739 — and sequenced in
+[`docs/ws4/01_sequence.md`](docs/ws4/01_sequence.md), whose §§2–4 are the only build order: **4A**
+orders 1–3 (prompt → prank → score), **4B** 4–7 (crowd → animation → patrol → dressing), **4C** 8–9
+(audio engine → bark/cue records). The wave is judged on ALIVE-1…ALIVE-5: one prank you can see and
+score, six students walking the hallway's authored polyline, a patrolling hall monitor, procedural
+walk/idle on the rig's own nodes, and an audio graph that is either audible or honestly silent. The
+asks it files rather than edits — shared interfaces, content schema, context docs — are in
+[`docs/ws4/02_change_requests.md`](docs/ws4/02_change_requests.md), and three questions
+(`mumble-voice-lab`, bark delivery, crowd size/navigation) stay with the human, each with a
+provisional default the packets are wired to. It was written against `1ef0e30` (PR #51, `CUT-002`
+merged, 2026-12-23), whose live boot zone is `zone.hallway_north_1`, not the manifest's
+`zone.north_entrance` (README §baseline).
+
+**Nine packets are booked and none is drafted.** Exactly as in Waves 2 and 3, a packet file is
+written immediately before pickup, so `docs/packets/` has no `INT-001.md` … `BARK-001.md` yet; that
+absence is the state, not a gap. Rows 1–3 are sub-wave 4A, 4–7 are 4B, 8–9 are 4C.
+
+| # | Packet | Title | Owner | Status |
+| --- | --- | --- | --- | --- |
+| 1 | INT-001 | Interaction prompt authority: nearest interactable, `interaction.prompted`, `interact` edge → prank start | Game core + Architecture (shell) | **PLANNED** — spec at `ws4/01_sequence.md` §2 order 1 |
+| 2 | PRNK-002 | Prank executor in the world: `SHIPPED_PRANKS` registration, VFX sink, heat port, HUD callout | Game core + Content | **PLANNED** — spec at `ws4/01_sequence.md` §2 order 2 |
+| 3 | SCI-001 | The smallest score system: the executor's points once per prank, `score.awarded` | Game core | **PLANNED** — spec at `ws4/01_sequence.md` §2 order 3 |
+| 4 | CRWD-001 | Crowd spawner and route follower: zone `crowd` → walking students, despawn, overlay count | Game core + Render | **PLANNED** — spec at `ws4/01_sequence.md` §3 order 4 |
+| 5 | ANIM-001 | Procedural locomotion on the rig's own nodes — walk, idle, lean, head turn | Render | **PLANNED** — spec at `ws4/01_sequence.md` §3 order 5 |
+| 6 | AUTH-001 | One authority entity on the loop: `patrol` block in the zone record, `idle`/`patrol` states, overlay | Game core + Content | **PLANNED** — spec at `ws4/01_sequence.md` §3 order 6 |
+| 7 | ENVD-001 | Per-`kind` prop silhouettes so the hallway reads as a school | Render | **PLANNED** — spec at `ws4/01_sequence.md` §3 order 7 |
+| 8 | AUD-001 | `@rbr2/audio` implements `IAudio`: buses, gain, the first-gesture unlock, a logged silence for missing ids | Audio + Architecture (shell) | **PLANNED** — spec at `ws4/01_sequence.md` §4 order 8 |
+| 9 | BARK-001 | `bark.*` / `cue.*` records and the one dispatcher that turns a prank's ids into `playBark` / `playCue` | Content + Audio | **PLANNED** — spec at `ws4/01_sequence.md` §4 order 9 |
+
+**What this retires from the handoff.** `docs/ws3/01_sequence.md` §6 left five things undone; Wave 4
+picks up four of them: the prank executor nothing calls (rows 1–2), crowd content nobody animates
+(row 4), the audio stub and its promised gate (rows 8–9), and the hall monitor that was content and
+not a patrol (row 6). What it does **not** pick up stays Wave 5's: the cafeteria and every other canon
+zone plus inter-floor travel, prop *meshes* (`prop.schema.json` has no model field; a `modelRef` is
+its own packet), `UI-003`'s minimap / `D-712` cel-shading / a save-envelope version bump /
+cross-backend shader parity, and — newly named rather than hidden — crowd physics, catch-and-BUSTED,
+and the actual bark bytes, which are waiting on Q1/Q2, not on the dispatcher. The plan itself ships
+as the docs-only branch `plan/WS4-make-it-alive` (the Wave 2 and 3 plans used `plan/`, not `task/`,
+because a plan carries no packet ID).
 
 
 ## Off-wave packets (off the Wave 3 sequence)
