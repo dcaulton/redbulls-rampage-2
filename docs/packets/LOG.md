@@ -1269,31 +1269,36 @@ statistics, not a picture.
 ## CUT-002 — the BUSTED beat finally has somewhere to happen: `cutscene.pause_catch` plays with the camera parked (branch `task/CUT-002-pause-catch-camera-park`, cut from `main` at `4eb9bfb` (`RNDR-006`'s merge PR #50); **pushed**, PR **not opened** — this box has no `gh` CLI and no `GITHUB_TOKEN`, so the compare link and the finished body are handed over by hand)
 
 `01_sequence.md` §4 put this row outside the §1 dependency graph and made it the only packet allowed to lag, which is why
-it is cut from whatever `main` merged last rather than from a named predecessor. What it closes is the gap two earlier
-packets flagged and neither could fix: `CUT-001` F1 (a complete runtime with no consumer) and `PLY-005` F-1 (a shell that
-never asks for a timeline).
+it is cut from whatever `main` merged last rather than from a named predecessor. What it closes is the gap `CUT-001` left
+standing in its own objective: the runtime was "complete and unreachable" — `cutscene.class_bored` parsed, paused and
+skipped perfectly, and nothing in the shipped game ever asked for it. There was no consumer half to repair because nobody
+had written one.
 
-**One subscription is the whole trigger.** `apps/web/src/cutscene-trigger.ts` takes the bus and the `CutsceneRuntime`,
-keeps no state, and calls `runtime.start("cutscene.pause_catch")` from a single `busted.started` listener; the runtime's
-own "one at a time" guard (`packages/cutscene/src/runtime.ts`) absorbs a busted during an intro, two busteds in one
-second, and a busted during this very cutscene. There is deliberately **no phase guard in the app**: the payload is
-`{ reason, durationMs }` (`packages/shared/src/events.ts:76`) and carries no phase (asserted by
-`apps/web/src/cutscene-trigger.test.ts`), and the only phase-aware gate `apps/web` could reach
-(`isCutsceneFixedLoopSystemGated`, `packages/game-core/src/system-registry.ts:264`) reads a system **name**, not a game
-state. Whether a race-phase BUSTED should get this beat is Notes 2 / F-4 — flagged, not decided.
+**One subscription is the whole trigger.** `subscribeBustedCutsceneTrigger` (`apps/web/src/cutscene-trigger.ts`) takes the
+bus and the manager, holds no state, reads no payload, and calls `manager.request("cutscene.pause_catch")` from one
+`busted.started` listener. Every refusal (`already watched`, `not registered`, `already playing`) stays the manager's, and
+`CutsceneRuntime` refusing a second request while one is playing is what absorbs a busted during an intro, two busteds in
+a second, and a busted during this very cutscene. There is deliberately **no phase guard in the app**:
+`GameEventMap["busted.started"]` is `{ reason, durationMs }` (`packages/shared/src/events.ts:76`) — no phase field to
+read — and `catchTarget()` (`packages/game-core/src/authorities/state-machine.ts:392`) is the only publisher in the repo,
+so today a `busted.started` *is* the street catch of Roger. Whether a race-phase BUSTED should get the same beat is
+Notes 2 / F-4, flagged and not decided.
 
 **`packages/cutscene/src/shot.ts` is the one account of what the timeline has on screen** —
-`{ cutsceneId, stepIndex, cameraPreset, panelAsset }`, O(1) per tick, derived from a `CutsceneStep[]` the caller already
-holds — and both new shell consumers read that object instead of each other: `apps/web/src/cutscene-screen.ts` paints the
+`{ cutsceneId, stepIndex, cameraPreset, panelAsset }`, hanging off `onStep` with the manager's own signature and no
+adapter, because "a `setCamera` holds until the step that replaces it, and `resumeGame` ends the shot" is a fact about the
+timeline grammar rather than about the shell — and both new consumers read that one answer instead of each other: `apps/web/src/cutscene-screen.ts` paints the
 `#cutscene-fade` / `#cutscene-overlay` / `#input-veil` nodes the packet added to `index.html`, and
 `apps/web/src/cutscene-camera-park.ts` decides what the camera owes. "The panel and the camera are out of step" is now a
 bug the types refuse to write.
 
-**The camera is parked by holding a claim, not by owning the camera.** Boot's `camera` fixed-loop system re-describes the
-player's framing **every frame** (`apps/web/src/boot.ts:706-740`), so the park sends `setPreset close` whenever the
-shot's preset changes and **repeats the claim** on a cadence while a step holds it — cheap, idempotent, and the only way
-D-714's mid-session renderer rebuild (new rig, dropped claims, no error) gets survived: `refresh()` on the device-loss
-path re-asserts it (**F-5** / C2-11). Restore does not re-send the player's opening preset: the rig answers for its own clamps
+**The camera is parked by holding a claim, not by owning the camera.** Boot's `camera` fixed-loop system re-describes
+`playerCameraFraming(player, cameraFraming.presetId)` every single frame, so a lone `setCamera close` would be true for
+exactly one frame. The park sends `{ kind: "setPreset", presetId }` once when a shot names a preset, does nothing while
+the same preset stays claimed, and on release puts the player's framing back — no preset table, no camera arithmetic,
+every number it sends a delta against what the rig reported (D-730). D-714's mid-session renderer rebuild (new rig,
+dropped claims, no error) is answered the same way: `refresh()` on the device-loss path re-asserts the live claim
+(**F-5** / C2-11). Restore does not re-send the player's opening preset: the rig answers for its own clamps
 (D-730), so a player who scrolled or dragged inside the 2.4 s keeps what the rig let them keep, given back as
 rig-measured `pitch` / `zoom` deltas. When `getCameraState` is absent the park cannot diff, and it says so once —
 preset-only restore plus one degradation report — because silently re-sending a preset would quietly eat a player's
@@ -1310,9 +1315,11 @@ page-wide dead click target that survives `main.ts`'s hot-reload re-boot and a l
 get back (C2-10). The seventh case of the new integration gate is what proves the whole ordering: dispose and the screen
 is blank, the veil is down, the camera is unclaimed, the bus has no listener left.
 
-**The skip affordance is consumed, not re-owned.** D-315 / 09:105 already gave the HUD its skip button; what this packet
-adds is that `cutscene-screen.ts` swallows the `click` and `Escape` the cutscene layer receives, which is the only thing
-that separates "the sim is paused and the player can get out" from a cutscene nobody can skip.
+**The skip affordance is consumed, not re-owned.** `packages/ui` built and wired the HUD's skip button at creation
+(`hud-mount.ts` → `state.requestSkip()`, D-315 / 09:105) and its diff here is empty; the escape hatch was already there.
+What this packet owed it was *not to cover it* — the veil it introduces is a page-wide `pointer-events` sink, and the
+`.ui-root { z-index: 55 }` rule is what keeps `.rbr2-hud__button--skip` above that sink. That is finding **F-1**, and the
+existing e2e click is the only gate in the repo that can see it.
 
 **`createReplayableCutsceneWatchedStore` (`packages/cutscene/src/watched.ts`) is an interpretation, and the packet says so
 where the decision lives.** 03:200 / D-119's "cutscenes are infrequent and do not repeat" was written about story beats;
@@ -1348,5 +1355,5 @@ line closes on the consumer half only — nothing in `apps/web` constructs game-
 normal play nothing publishes `busted.started` yet (Debt §1, "Authorities / NPCs (WS5)"); the gates publish it by hand,
 and the packet's Deferred section says which half is still owed. Three questions go up rather than down: whether
 `pause_catch` replays at all (Notes 1), whether a race-phase BUSTED gets the same beat (F-4), and whether heat should
-freeze through a paused beat (F-3 — today a BUSTED card is also a countdown). The screenshot/video pass is still a
+keep decaying through a beat when boot's simulation gate holds it with movement and physics (F-3). The screenshot/video pass is still a
 human's: the close-up, the `BUSTED` card and the skip are exactly the things an agent cannot attach.

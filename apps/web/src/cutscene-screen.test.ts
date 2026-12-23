@@ -9,10 +9,10 @@
  * content asks for: `timeline.ts` parses `ms` and nothing interpolates it, so a test expecting a ramp
  * would be testing a feature nobody wrote.
  *
- * The veil is the one that saves the beat from the rest of boot. `heat.freeze` decays every tick (03:142
- * — only `heat.freezetime` is frozen) and `heat.busted` ends a street BUSTED at zero, so a card that
- * leaves the wheel live turns a 2.4-second beat into an eight-second countdown the player scrolls through.
- * Both ends are asserted: held for the shot, gone with the shot. The release matters because a veil that
+ * The veil is the DOM-level half of holding a shot: a `pointer-events` sink over the page for exactly as
+ * long as a shot is up, so a click during the beat reaches neither the canvas's pointer-lock request nor
+ * the UI the beat has stopped. Both ends are asserted: held for the shot, gone with the shot. The release
+ * matters because a veil that
  * outlives the beat eats the player's clicks, and nothing else owns `pointer-events` on the canvas.
  */
 

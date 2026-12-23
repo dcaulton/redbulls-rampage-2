@@ -268,8 +268,8 @@ describe("the BUSTED catch drives the cutscene screen and the camera through the
     expect(overlay.textContent).toBe("BUSTED");
     expect(overlay.attrs.get("data-panel-asset")).toBe("busted");
     expect(overlay.visible()).toBe(true);
-    // The veil is up with it — the reason `setCamera` survives the beat: `camera-gestures.ts` only holds the
-    // pointer off the rig while the sim is held, and heat keeps decaying underneath (03:142).
+    // The veil is up with it: boot's input system already drops the camera gesture while the sim is held, and
+    // this is the DOM half — no click reaches the canvas's pointer-lock request under a frozen world.
     expect(veil.visible()).toBe(true);
     expect(veil.classes.has(SINK)).toBe(true);
     // Nothing is dimmed yet: `fadeOut` is step five of seven, behind the beat's 2400ms `wait`.

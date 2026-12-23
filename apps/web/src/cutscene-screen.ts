@@ -14,13 +14,13 @@
  *     all. Neither step carries a duration the render loop could interpolate against — `timeline.ts`
  *     parses `ms`, and nothing reads it — so the pair paints as two instantaneous states, which is what
  *     the timeline means: the card appears through a dip rather than a pop.
- *   - `#input-veil` is what makes the packet's `setCamera` step survive the rest of boot. The loop
- *     rebuilds the camera from scratch every frame, and `camera-gestures.ts` (P8) only suppresses mouse
- *     gestures while the simulation is held; `heat.freeze` decays every tick (03:142 — only
- *     `heat.freezetime` is frozen), and `heat.busted` ends a street BUSTED at zero — so without a held
- *     veil the card would be an eight-second countdown to the run ending, with a rig the player can drag
- *     off the close-up mid-beat. Holding it for the duration of the shot is the narrowest thing that
- *     answers both, and it is released on the same frame the shot is.
+ *   - `#input-veil` is the DOM-level half of holding a shot. The rig is already safe: boot's input system
+ *     drops the camera gesture while `cutscene.simulationPaused` (`boot.ts`). The page is not —
+ *     `attachPointerLockRequest` is a left-click listener on the canvas that no sim gate reaches, so a click
+ *     thrown at a frozen world during the beat would take pointer lock, and pointerdown keeps routing to UI
+ *     whose systems are not ticking. The veil is a `pointer-events` sink over the page for exactly as long as
+ *     a shot is up, released on the same frame the shot is. It swallows pointer events only, never keyboard,
+ *     and the HUD sits deliberately *above* it (`.ui-root { z-index: 55 }`) so Skip stays clickable — F-1.
  *
  * The DOM is reached through an element port so boot, not this module, decides which nodes are the
  * screen's, and so the tests here run without jsdom — `apps/web` has never had DOM in a test, and
@@ -90,12 +90,12 @@ export function createCutsceneScreen(host: CutsceneScreenHost): CutsceneScreen {
       host.overlay.classList.remove(VISIBLE_CLASS);
     }
     host.fade.style.opacity = dimmed ? "1" : "0";
-    // Up for exactly as long as a shot is: while the beat owns the screen the player cannot skip it, and
-    // heat keeps decaying under a paused sim (03:142 — only `heat.freezetime` is frozen), so a live wheel
-    // over a BUSTED card lets the player scroll the countdown the beat is holding for them. Note this is
-    // deliberately *not* the park's rule: a bare `setCamera` hands the camera back to the player mid-shot
-    // (`cutscene-camera-park.ts`) while the screen stays the cutscene's, so the veil outlives that
-    // hand-back on purpose. Two readers of the preset token would be how the pointer and camera fall out.
+    // Up for exactly as long as a shot is: while the beat owns the screen, nothing under it takes a click —
+    // not the canvas's pointer-lock request, not UI whose systems the beat has stopped. Note this is
+    // deliberately *not* the park's rule: a bare `setCamera`
+    // hands the camera back to the player mid-shot (`cutscene-camera-park.ts`) while the screen stays the
+    // cutscene's, so the veil outlives that hand-back on purpose. Two readers of the preset token would be
+    // how the pointer and camera fall out.
     if (shot !== null) host.veil.classList.add(VISIBLE_CLASS, POINTER_SINK_CLASS);
     else host.veil.classList.remove(VISIBLE_CLASS, POINTER_SINK_CLASS);
   }
