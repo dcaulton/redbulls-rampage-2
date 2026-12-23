@@ -1,5 +1,5 @@
 import { DEFAULT_CAMERA_PRESET_ID, type CameraInitialFraming } from "@rbr2/render-three";
-import { isCameraPresetId, type SaveSettings } from "@rbr2/shared";
+import { isCameraPresetId, type CameraPresetId, type SaveSettings } from "@rbr2/shared";
 
 /**
  * Boot-time camera-framing selection (RNDR-004).
@@ -32,7 +32,15 @@ export interface CameraFramingInputs {
   readonly savedPresetId?: string;
 }
 
-export interface CameraFramingDecision extends CameraInitialFraming {
+export interface CameraFramingDecision extends Omit<CameraInitialFraming, "presetId"> {
+  /**
+   * The preset to frame at — the union, not the `string` {@link CameraInitialFraming} declares, because this
+   * resolver only ever returns a name {@link isCameraPresetId} accepted or `DEFAULT_CAMERA_PRESET_ID`. Keeping
+   * the guarantee in the type is what lets the consumers that must hand the name to a `setPreset` camera
+   * command (`cutscene-camera-park.ts`, via `boot.ts`) take it as-is instead of re-checking a string that
+   * cannot be one.
+   */
+  readonly presetId: CameraPresetId;
   /** Which input decided, because "why is the game in close mode?" is a real question. */
   readonly source: CameraFramingSource;
 }
@@ -72,7 +80,9 @@ export function savedCameraPreset(
 export function resolveCameraFraming(inputs: CameraFramingInputs): CameraFramingDecision {
   const url = inputs.urlFraming;
   if (url !== undefined && isCameraPresetId(url.presetId)) {
-    return { ...url, source: "url" };
+    // `presetId` after the spread on purpose: the guard above narrows it to a preset, but spreading
+    // `CameraInitialFraming` would widen it back to the `string` the flag arrived as.
+    return { ...url, presetId: url.presetId, source: "url" };
   }
   if (inputs.savedPresetId !== undefined && isCameraPresetId(inputs.savedPresetId)) {
     return { presetId: inputs.savedPresetId, source: "save" };

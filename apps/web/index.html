@@ -26,6 +26,25 @@
       <div id="ui-root" class="ui-root" aria-live="polite"></div>
       <div id="debug-root" class="debug-root" hidden></div>
       <p id="stub-notice" class="stub-notice" hidden></p>
+      <!--
+        CUT-002 — the cutscene layer, driven by apps/web/src/cutscene-screen.ts from the steps
+        `cutscene.pause_catch` applies (07 "Cutscene architecture"). They are declared before the
+        boot/error screens and given z-indices below them so a fatal screen is never sitting behind a
+        card. Which node means what is boot's decision (main.ts resolves them); this is the only place
+        any of them is styled.
+      -->
+      <div id="cutscene-fade" class="cutscene-fade" aria-hidden="true"></div>
+      <div id="cutscene-overlay" class="cutscene-overlay" role="status" aria-live="polite"></div>
+      <!--
+        Transparent sink for the duration of a held cutscene shot. It exists because `setCamera close`
+        is a framing the timeline chose: the mouse wheel and the left-drag orbit live on the canvas and
+        on `window`, and P8's gesture suppressor only covers the canvas while the simulation is held
+        (`camera-gestures.ts:192`) — so a close-up with live input is a beat the player can scroll out
+        of. `is-pointer-sink` is what makes it eat events; nothing else gives it a background. It stays
+        under `#ui-root` (see the z-index stack in styles.css): the sink swallows canvas gestures, never
+        the shell's own controls, because the HUD's skip button is the way out of a held beat.
+      -->
+      <div id="input-veil" class="input-veil" aria-hidden="true"></div>
       <div id="boot-screen" class="boot-screen">
         <p class="boot-title">Redbulls Rampage 2</p>
         <p id="boot-status" class="boot-status">Booting…</p>

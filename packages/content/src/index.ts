@@ -29,6 +29,11 @@
  */
 
 import shippedCutscenes from "../json/cutscenes/class_bored.json";
+// CUT-002: the second cutscene record, added after `class_bored` because that is the ascending file-name
+// order the pack is walked in. Only this one is *reachable* in the shipped game — apps/web's
+// cutscene-trigger.ts asks for it when `busted.started` arrives — which is why 03:200's "cutscenes do not
+// repeat" gate is load-bearing here and is the rule `test/cutscene-pause-catch.test.ts` leans on.
+import pauseCatchCutscene from "../json/cutscenes/pause_catch.json";
 // WRLD-002 (D-733): the records the composition root hands `boot()`. Listed one file at a time, in
 // the ascending file-name order `tools/content-validate` walks the pack in (`schemas.ts:55` sorts),
 // so the three accessors below have a defined order rather than whatever `readdir` returned at
@@ -167,18 +172,24 @@ export const CONTENT_SCHEMA_FILES: readonly string[] = Object.freeze([
 ]);
 
 /**
- * The shipped cutscene records, as the pack holds them (CUT-001).
+ * The shipped cutscene records, as the pack holds them (CUT-001, CUT-002).
  *
  * Raw records, not parsed timelines: the timeline grammar and its parser belong to
  * `@rbr2/cutscene` (`packages/cutscene/src/timeline.ts`), and this package stays behaviour-free
  * (07 "Content architecture"). The composition root passes these to `boot()`, which hands them to
  * the cutscene runtime; `cutscene.schema.json` is what the shape pass checks them against here.
  *
+ * Order is the order `CutsceneManager.list()` answers in, so it is the order a save's
+ * `watchedCutscenes` reads back against (`docs/context/07_TECH_ARCHITECTURE.md:342`) — `class_bored`
+ * first because it is the CUT-001 record the harness and `test/cutscene-pauses-and-skips.test.ts`
+ * were built around, `pause_catch` (CUT-002) appended rather than inserted.
+ *
  * Frozen, like everything else this package exports — a cutscene the runtime has already read must
  * not be editable by whatever it is passed to.
  */
 export const SHIPPED_CUTSCENES: readonly Record<string, unknown>[] = Object.freeze([
   shippedCutscenes,
+  pauseCatchCutscene,
 ]);
 
 /**

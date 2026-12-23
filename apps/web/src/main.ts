@@ -23,6 +23,9 @@ interface DomRefs {
   readonly errorScreen: HTMLElement;
   readonly errorDetail: HTMLElement;
   readonly errorDiags: HTMLUListElement;
+  readonly cutsceneOverlay: HTMLElement;
+  readonly cutsceneFade: HTMLElement;
+  readonly inputVeil: HTMLElement;
 }
 
 function requireDom(): DomRefs {
@@ -45,6 +48,15 @@ function requireDom(): DomRefs {
     errorScreen: get("error-screen"),
     errorDetail: get("error-detail"),
     errorDiags: get("error-diags"),
+    // CUT-002 — the three layers `cutscene-screen.ts` paints. boot's own deps make all three optional,
+    // and that optionality is for the headless harness (`boot.test.ts` has no document); the shipped page
+    // is a different case. Here they are required: markup that lost `#input-veil` would play the
+    // `setCamera close` shot with the wheel and the orbit still live, and markup that lost the card would
+    // play a BUSTED beat with nothing on screen — both silent, neither one anything the player reports
+    // before the next packet. A missing node is a fatal boot line naming the id instead.
+    cutsceneOverlay: get("cutscene-overlay"),
+    cutsceneFade: get("cutscene-fade"),
+    inputVeil: get("input-veil"),
   };
 }
 
@@ -130,6 +142,12 @@ async function main(): Promise<void> {
       // the shell goes. `boot()` hands them to the cutscene runtime's parser, which reports and drops
       // anything it cannot read rather than letting one bad timeline stop the sim from coming up.
       cutsceneDefinitions: SHIPPED_CUTSCENES,
+      // CUT-002: the layer the timeline paints — the card `panel busted` asks for, the dim `fadeOut`
+      // switches on, and the veil that holds the pointer down for the length of the shot. `boot()` builds
+      // `cutscene-screen.ts` from these three and nothing else; the module never reaches for `document`.
+      cutsceneOverlay: dom.cutsceneOverlay,
+      cutsceneFade: dom.cutsceneFade,
+      inputVeil: dom.inputVeil,
       contentZones: SHIPPED_ZONES,
       contentProps: SHIPPED_PROPS,
       contentCharacters: SHIPPED_CHARACTERS,

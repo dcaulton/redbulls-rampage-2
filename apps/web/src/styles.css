@@ -36,11 +36,20 @@ body {
  * UI overlay must stay pointer-transparent by default; individual widgets opt in.
  * Canon: 07 "UI overlay must stay transparent to pointer events unless a menu
  * is active."
+ *
+ * z-index 55 is CUT-002's, and it is not cosmetic. The cutscene layer (below) parks an invisible
+ * full-screen pointer sink over the canvas while a shot is held so a close-up cannot be scrolled or
+ * dragged out of. If the HUD stayed at `auto` it would sit *under* that sink — `.ui-root` is absolutely
+ * positioned, so an element with any positive z-index paints above it — and the skip button the HUD
+ * raises during a cutscene would stop being clickable exactly when it is the only way out of the beat.
+ * `e2e/smoke.spec.ts`'s "a real click on the HUD skip button resumes it" is the gate that catches it;
+ * the veil swallows canvas gestures, never the shell's own controls.
  */
 .ui-root {
   position: absolute;
   inset: 0;
   pointer-events: none;
+  z-index: 55;
 }
 
 .debug-root {
@@ -102,6 +111,65 @@ body {
   color: #b9b0a2;
   list-style: none;
   padding: 0;
+}
+
+/*
+ * CUT-002 — the cutscene layer (index.html, driven by apps/web/src/cutscene-screen.ts).
+ *
+ * Three stacked layers, all pointer-transparent unless a cutscene is holding them:
+ *   `.cutscene-fade`   opacity is set inline by the module — `fadeOut`/`fadeIn` are two instantaneous
+ *                      states in the content, and the 400ms ramp here is CSS decoration matching the
+ *                      `ms` the step carries, not a behaviour anything depends on.
+ *   `.cutscene-overlay`  the card `panel` asks for; visibility is the class, and its text is the asset
+ *                      slug as a label. It is `role="status"`, and empty when no card is up.
+ *   `.input-veil`      invisible. `is-pointer-sink` is the whole trick — a full-screen target above the
+ *                      canvas so the wheel and the drag orbit have nowhere to go (see index.html). It
+ *                      stays *below* `.ui-root` (55) so the HUD's own controls stay clickable mid-beat.
+ * z-index 60 keeps the boot/fatal screens above all three: nothing a cutscene draws belongs in front of
+ * "Cannot start".
+ */
+.cutscene-fade,
+.cutscene-overlay,
+.input-veil {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cutscene-fade {
+  z-index: 30;
+  background: #000;
+  transition: opacity 400ms linear;
+}
+
+.cutscene-overlay {
+  z-index: 40;
+  display: grid;
+  place-content: center;
+  padding: 1rem;
+  text-align: center;
+  font: 700 clamp(2rem, 9vw, 6rem)/1 ui-monospace, monospace;
+  letter-spacing: 0.12em;
+  color: var(--danger);
+  text-shadow: 0 0 22px rgb(0 0 0 / 90%);
+}
+
+.cutscene-overlay.is-visible {
+  opacity: 1;
+}
+
+.input-veil {
+  z-index: 50;
+}
+
+.input-veil.is-pointer-sink {
+  pointer-events: auto;
+}
+
+.boot-screen,
+.error-screen {
+  z-index: 60;
 }
 
 [hidden] {

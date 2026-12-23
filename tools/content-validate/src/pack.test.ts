@@ -421,7 +421,11 @@ describe("validateContentRoot — character placement (PLY-005)", () => {
     // A placement is a field, not a record: the pack's rough count (`recordCount` — every object the
     // walker met, which CONTENT-001 note 7 already warns is not a record tally) has to be unchanged by
     // this packet, which is why `recordsIn` skips the `placement` subtree.
-    expect(report.recordCount).toBe(446);
+    //
+    // CUT-002 does change it, and by exactly its own file: `json/cutscenes/pause_catch.json` is nine
+    // objects — the file's wrapper, the record inside it, and the seven steps — none of them a placement, so
+    // the canary above still reads clean at the new number.
+    expect(report.recordCount).toBe(455);
     expect(
       errorsOf(report)
         .filter((issue) => issue.message.includes("placement."))
@@ -768,7 +772,7 @@ const isNearWhite = ([r, g, b]: Rgb): boolean => Math.min(r, g, b) >= 0.85;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the twelve shipped files", () => {
+  it("is found and covers exactly the thirteen shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
       // CHAR-004's two generic files join the list (07:275-276 names both), which is also why the count
@@ -777,6 +781,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       "characters/generic_students.json",
       "characters/roger.json",
       "cutscenes/class_bored.json",
+      // CUT-002's timeline joins in file order: the pack's second cutscene file, and the first one with
+      // a trigger wired (`busted.started` -> apps/web/src/cutscene-trigger.ts).
+      "cutscenes/pause_catch.json",
       "manifest.json",
       "pranks/fire_alarm.json",
       "pranks/pull_my_finger.json",
@@ -855,7 +862,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     expect(report.kindCounts).toEqual({
       // 1 → 5 in CHAR-004: `char.` counts records, not files, so the two new files add four.
       "char.": 5,
-      "cutscene.": 1,
+      // 1 → 2 in CUT-002: `cutscene.pause_catch` is the pack's second timeline. Records, not files —
+      // each cutscene file here happens to hold exactly one.
+      "cutscene.": 2,
       "flag.": 1,
       "prank.": 2,
       // 26 → 52 in WRLD-003: both zones' floor slabs and perimeter walls landed as records, which is

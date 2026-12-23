@@ -1,0 +1,18 @@
+{
+  "$comment": "cutscene.pause_catch — the BUSTED catch-and-detention beat, docs/ws3/README.md:142 (the BUSTED overlay with the camera parked — Wave 3C order 15, CUT-002); the second timeline in the pack and the only one a player can actually reach. 02:441 makes it the beat that plays while the world is frozen, and apps/web/src/cutscene-trigger.ts is the consumer that asks for it off the `busted.started` event game-core's authority machine emits. Cast is `char.roger` alone, for two reasons: 02:441's 'authority' has no individual record, and CHAR-004's rule in tools/content-validate/src/pack.test.ts ('the pack must not carry a hidden edge into these four ids') forbids any non-character file naming one of the generic authority records — so the beat is staged with Roger only, the call CUT-001 made for class_bored's teacher (Note 7, XWR-7). No `bark.`/`cue.`/`vfx.`/`zone.` reference is authored, so the pack's 13-warning pending-reference ledger stays at 13. `preset` is the shipped framing `close` (packages/render-three's CAMERA_PRESETS, reached through apps/web's playerCameraFraming): unlike class_bored's two free labels this token is load-bearing, because it is what the camera parks on — a token no framing answers for would park on nothing. `asset` is still a free label, not an asset id: 06:373's storyboard is TODO and the asset manifest has no panel-art entry (ART-001), so apps/web/src/cutscene-screen.ts reads this string and draws the card itself. Durations are this packet's pacing, not canon.",
+  "cutscenes": [
+    {
+      "id": "cutscene.pause_catch",
+      "cast": ["char.roger"],
+      "steps": [
+        { "type": "pauseGame" },
+        { "type": "setCamera", "preset": "close" },
+        { "type": "panel", "asset": "busted" },
+        { "type": "wait", "ms": 2400 },
+        { "type": "fadeOut", "ms": 400 },
+        { "type": "fadeIn", "ms": 400 },
+        { "type": "resumeGame" }
+      ]
+    }
+  ]
+}

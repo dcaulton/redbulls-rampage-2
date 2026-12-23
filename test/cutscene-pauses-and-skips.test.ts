@@ -37,22 +37,37 @@ import type { CapabilityProbe } from "../apps/web/src/capability";
 
 const STEP_MS = 1000 / 60;
 
-/** The v0.1 stub (02:461, 08:441) — the only cutscene shipped content currently carries. */
+/** The v0.1 story beat (02:461, 08:441) from `packages/content/json/cutscenes/class_bored.json`. */
 const CLASS_BORED: CutsceneId = "cutscene.class_bored";
 
 /**
- * How long the shipped timeline runs, read off the pack rather than hardcoded so editing
+ * The BUSTED beat CUT-002 adds to the shipped pack (`pause_catch.json`). This file never plays it; it is
+ * here because the exact library list below has to stay exact, and because the manager refuses *every*
+ * timeline when one of them fails to parse — so a beat this rig ignores can still take this one down.
+ */
+const PAUSE_CATCH: CutsceneId = "cutscene.pause_catch";
+
+/**
+ * How long the shipped classroom timeline runs, read off the pack rather than hardcoded so editing
  * `class_bored.json`'s pacing moves these tests with it. Every step that carries an `ms` occupies time:
  * a `wait` for its full length, and a `fadeOut`/`fadeIn` for the fade it was authored with — the runtime
  * treats a step's `ms` as its duration and only a step with none as instantaneous (manager.ts `advance`),
  * which is the "parsed, timed and reported" half of Note 5. Summing only the waits would under-count this
- * record by its two 400ms fades and budget a timeline that never ends in time. Records are parsed one at
- * a time, the way boot parses them.
+ * record by its two 400ms fades and budget a timeline that never ends in time.
+ *
+ * CUT-002 adds a second shipped record, which is why this picks the classroom definition by id instead of
+ * summing every shipped timeline as it did until then: summed, the two records would budget a beat more
+ * than twice the length of the one under test, and the "it ran its authored length" assertion below would
+ * be measuring the wrong cutscene. Records are parsed one at a time, the way boot parses them.
  */
-const TIMELINE_MS = SHIPPED_CUTSCENES.flatMap((record) => parseCutsceneTimeline(record)).reduce(
-  (total, definition) => total + definition.steps.reduce((sum, step) => sum + (step.ms ?? 0), 0),
-  0,
-);
+const CLASS_BORED_TIMELINE = (() => {
+  const definitions = SHIPPED_CUTSCENES.flatMap((record) => parseCutsceneTimeline(record));
+  const definition = definitions.find((candidate) => candidate.id === CLASS_BORED);
+  if (definition === undefined) throw new Error(`${CLASS_BORED} is not in the shipped pack`);
+  return definition;
+})();
+
+const TIMELINE_MS = CLASS_BORED_TIMELINE.steps.reduce((sum, step) => sum + (step.ms ?? 0), 0);
 
 /** Frames to out-run the timeline, plus slack for the frame the last step's duration expires on. */
 const TIMELINE_FRAMES = Math.ceil(TIMELINE_MS / STEP_MS) + 3;
@@ -231,15 +246,17 @@ function pumpUntilNotPlaying(running: Rig, limit: number): number {
 }
 
 describe("the shipped cutscene pauses and skips through the real composition root", () => {
-  it("installs the shipped record without a word of complaint", async () => {
+  it("installs the shipped records without a word of complaint", async () => {
     const { handle } = await rig();
 
     // The pack parses, and boot's cutscene channel stayed silent. This is the assertion that keeps the
     // content grammar and the runtime grammar in step: a rejected record is *dropped with a message*,
     // never fatal, so `class_bored` could vanish from the game with the boot report as its only epitaph.
+    // The list is still exact — it just grew by CUT-002's beat. Going loose (`toContain`) would have been
+    // the cheaper edit and would have stopped noticing a third record arriving or one of these two vanish.
     expect(handle.report.messages.filter((line) => line.startsWith("cutscene:"))).toEqual([]);
     expect(handle.cutscene.has(CLASS_BORED)).toBe(true);
-    expect(handle.cutscene.list()).toEqual([CLASS_BORED]);
+    expect(handle.cutscene.list()).toEqual([CLASS_BORED, PAUSE_CATCH]);
     expect(handle.cutscene.state).toBe("idle");
     expect(handle.cutscene.simulationPaused).toBe(false);
   });
