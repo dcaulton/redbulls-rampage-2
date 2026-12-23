@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { RendererCapability, Transform } from "@rbr2/shared";
 import {
+  characterFeetY,
   createRendererAdapter,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
+  placedCharacterEntities,
   planPropEntities,
   playerCameraFraming,
+  playerCharacterAssetId,
+  playerCharacterRenderEntity,
   zonePropSourceFromRecords,
 } from "./renderer-setup";
 
@@ -466,6 +470,164 @@ describe("character visuals at the renderer seam (RNDR-005)", () => {
     // at `/assets/characters`, which is where `pnpm assets:sync` lays the committed tree.
     await expect(source.fetchCharacter("char.roger")).resolves.toBeNull();
     expect(urls).toEqual(["/assets/characters/roger/roger_body_base.glb"]);
+  });
+});
+
+/**
+ * PLY-005 — the pack decides who is on screen and where.
+ *
+ * These readers are the whole of the shell's character knowledge, so the assertions here are the falsifiers
+ * PAL-5 named: the player's asset id is *found* by a flag rather than written down, an NPC's asset id is its
+ * own record's id, and an NPC's position is the record's numbers with nothing added. `char.roger` appears below
+ * as fixture data only — every test would still pass if Content renamed him or swapped which record carries
+ * `playerCharacter`, which is precisely what no pre-PLY-005 test could say.
+ */
+describe("character binding from content records (PLY-005)", () => {
+  /** The pack's player, as a record: a `char.*` id and the flag, nothing else. */
+  const PLAYER_RECORD = { id: "char.roger", displayName: "Roger Alvarez", playerCharacter: true };
+  /** A cast record with no `placement` — a face in the pack, not someone standing in the hall. */
+  const CAST_RECORD = { id: "char.bullies_1", displayName: "Bully 1" };
+  /** A placed NPC: its own asset id, a ground point, and a yaw. */
+  const PLACED_RECORD = {
+    id: "char.generic_hall_monitor",
+    displayName: "Hall Monitor",
+    placement: {
+      zoneId: "zone.hallway_north_1",
+      position: { x: 1.25, y: 0, z: 22.5 },
+      yawRadians: -1.5708,
+    },
+  };
+  const PACK = [CAST_RECORD, PLAYER_RECORD, PLACED_RECORD];
+
+  describe("playerCharacterAssetId", () => {
+    it("finds the player by the flag rather than by a name", () => {
+      expect(playerCharacterAssetId(PACK)).toBe("char.roger");
+    });
+
+    it("follows the flag when the pack moves it", () => {
+      // Acceptance test 4, with no browser and no server: the same reader, `playerCharacter` on another id.
+      // A different asset answer is the only possible answer, because nothing here is keyed on which id the
+      // pack chose to mark.
+      const moved = [
+        { ...PLAYER_RECORD, playerCharacter: false },
+        { ...PLACED_RECORD, playerCharacter: true },
+      ];
+      expect(playerCharacterAssetId(moved)).toBe("char.generic_hall_monitor");
+    });
+
+    it("answers null when nothing claims the player", () => {
+      // D-735: null is the capsule path, and it is reached by no record, never by a guess at one.
+      expect(playerCharacterAssetId([CAST_RECORD, PLACED_RECORD])).toBeNull();
+      expect(playerCharacterAssetId([])).toBeNull();
+      expect(playerCharacterAssetId(undefined)).toBeNull();
+    });
+
+    it("skips a claim from outside the char. namespace", () => {
+      // The renderer's character predicate keys on the `char.` prefix (`entity-visuals.ts`'s
+      // `characterAssetIdOf`), so a mesh id from anywhere else can never load an asset. A record that is not a
+      // character cannot be worn, and the next claimant is the answer.
+      const claimed = [{ id: "prop.locker", playerCharacter: true }, PLAYER_RECORD];
+      expect(playerCharacterAssetId(claimed)).toBe("char.roger");
+    });
+  });
+
+  describe("characterFeetY and playerCharacterRenderEntity", () => {
+    it("drops the physics body's centre to the ground point the assets are authored from", () => {
+      // `PLAYER_CAPSULE` is radius 0.35 / halfHeight 0.6, so Rapier's centre rides 0.95 above the floor and a
+      // `tools/charpipe` asset's lowest vertex is 0 — the two conventions this exists to reconcile (P5-3).
+      expect(characterFeetY(0.95)).toBeCloseTo(0, 6);
+      expect(characterFeetY(3.45)).toBeCloseTo(2.5, 6);
+    });
+
+    it("keeps the player's entity id and changes only what the body is drawn as", () => {
+      const body = playerAt(2, 0.95, -4);
+      const entity = playerCharacterRenderEntity("entity.roger", "char.roger", body);
+
+      // The same subject the physics body, the camera framing and `e2e/smoke.spec.ts` all read — RNDR-005
+      // R5-4's split, where the renderer's character predicate looks at the descriptor and never at the id.
+      expect(entity.entityId).toBe("entity.roger");
+      expect(entity.primitive).toEqual({ kind: "mesh", meshId: "char.roger" });
+      expect(entity.transform.position).toEqual({ x: 2, y: 0, z: -4 });
+      // The body's orientation, unchanged: a yaw is a yaw, and no offset is invented here.
+      expect(entity.transform.rotation).toEqual(body.rotation);
+      expect(entity.debugLabel).toBe("entity.roger");
+    });
+
+    it("leaves the body's own transform untouched", () => {
+      // The frame hands the raw body transform both to `playerCameraFraming` and to this function; a visual
+      // that mutated its input would move the lens by 0.95 m (acceptance test 9).
+      const body = playerAt(0, 0.95, 12);
+      const before = structuredClone(body);
+      playerCharacterRenderEntity("entity.roger", "char.roger", body);
+      expect(body).toEqual(before);
+    });
+  });
+
+  describe("placedCharacterEntities", () => {
+    it("places exactly the records that say where they stand", () => {
+      // The player is not one of them — its entity is the simulation's subject and comes from the loop in
+      // `boot.ts` every frame — and a cast record with no block places nothing.
+      const entities = placedCharacterEntities(PACK);
+      expect(entities.map((entity) => entity.entityId)).toEqual(["char.generic_hall_monitor"]);
+    });
+
+    it("draws each NPC as its own record's asset, never as the player's", () => {
+      const entities = placedCharacterEntities(PACK);
+      expect(entities[0]?.primitive).toEqual({ kind: "mesh", meshId: "char.generic_hall_monitor" });
+      // PAL-5's named falsifier, stated as the output this function cannot produce: one asset id per record,
+      // read from the record — a second character can be pointed at nothing but its own bytes.
+      const meshIds = placedCharacterEntities([PLAYER_RECORD, PLACED_RECORD]).map((entity) =>
+        entity.primitive.kind === "mesh" ? entity.primitive.meshId : null,
+      );
+      expect(meshIds).toEqual(["char.generic_hall_monitor"]);
+    });
+
+    it("sends the record's ground point unchanged", () => {
+      const [entity] = placedCharacterEntities([PLACED_RECORD]);
+      // No body height, no load-time measurement, no halfHeight: the feet convention is the asset's already.
+      expect(entity?.transform.position).toEqual({ x: 1.25, y: 0, z: 22.5 });
+    });
+
+    it("turns the record's yaw into a rotation about +Y with no offset", () => {
+      const [entity] = placedCharacterEntities([PLACED_RECORD]);
+      const yaw = -1.5708;
+      expect(entity?.transform.rotation.x).toBeCloseTo(0, 9);
+      expect(entity?.transform.rotation.z).toBeCloseTo(0, 9);
+      expect(entity?.transform.rotation.y).toBeCloseTo(Math.sin(yaw / 2), 9);
+      expect(entity?.transform.rotation.w).toBeCloseTo(Math.cos(yaw / 2), 9);
+      // A unit quaternion, because `Transform.rotation` is consumed as one.
+      const q = entity?.transform.rotation ?? { x: 0, y: 0, z: 0, w: 0 };
+      expect(Math.hypot(q.x, q.y, q.z, q.w)).toBeCloseTo(1, 9);
+    });
+
+    it("labels the entity with the record's display name", () => {
+      // The overlay and `?debuglabels=1` read this, and a content id is the worse label for a person.
+      const [entity] = placedCharacterEntities([PLACED_RECORD]);
+      expect(entity?.debugLabel).toBe("Hall Monitor");
+      const unnamed = placedCharacterEntities([{ id: "char.silent", placement: PLACED_RECORD.placement }]);
+      expect(unnamed[0]?.debugLabel).toBe("char.silent");
+    });
+
+    it("places nothing for a block that is not shaped like the schema's", () => {
+      // `tools/content-validate`'s schema pass is what refuses these; the reader's duty is to invent no
+      // position a record never stated — partial coordinates, a string yaw, a missing zone, a non-object.
+      const malformed = [
+        { id: "char.a", placement: { zoneId: "zone.x", position: { x: 1 }, yawRadians: 0 } },
+        { id: "char.b", placement: { position: { x: 1, y: 0, z: 2 }, yawRadians: "0" } },
+        { id: "char.c", placement: { position: { x: 1, y: 0, z: 2 } } },
+        { id: "char.d", placement: { zoneId: "zone.x", position: { x: 1, y: 0, z: 2 } } },
+        { id: "char.e", placement: "in the corner" },
+        { id: "char.f" },
+      ];
+      expect(placedCharacterEntities(malformed)).toEqual([]);
+    });
+
+    it("ignores a player claim even when that record is also placed", () => {
+      // The one case where a record carries both: the flag wins, because the subject cannot have two entities.
+      const both = { ...PLACED_RECORD, playerCharacter: true };
+      expect(placedCharacterEntities([both])).toEqual([]);
+      expect(playerCharacterAssetId([both])).toBe("char.generic_hall_monitor");
+    });
   });
 });
 

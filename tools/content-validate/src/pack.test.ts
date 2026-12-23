@@ -325,6 +325,111 @@ describe("validateContentRoot — the player character claim (02 D-201)", () => 
   });
 });
 
+describe("validateContentRoot — character placement (PLY-005)", () => {
+  // `plaza_south` is deliberately outside `CONTAINMENT_REQUIRED_ZONE_IDS`: this block is about where a
+  // character stands, and the floor-coverage probes would report on the same zone for unrelated reasons.
+  const PLAZA_BOUNDS = { min: { x: 0, y: 0, z: 0 }, max: { x: 20, y: 4, z: 8 } };
+
+  function packWithCast(cast: Record<string, unknown>[]): Record<string, string> {
+    const files: Record<string, string> = {
+      "manifest.json": manifestBody({
+        bootZoneId: "zone.plaza_south",
+        packs: [{ name: "plaza_south_v0", zones: ["zone.plaza_south"] }],
+      }),
+      "zones/plaza_south.json": zone("zone.plaza_south", { bounds: PLAZA_BOUNDS }),
+    };
+    for (const entry of cast) {
+      files[`characters/${String(entry.id).slice("char.".length)}.json`] = json(entry);
+    }
+    return files;
+  }
+
+  /** One NPC record standing at (x, z) on the floor of `zoneId` — the shape `char.schema.json` describes. */
+  const placedAt = (id: string, zoneId: string, x: number, z: number): Record<string, unknown> => ({
+    id,
+    playerCharacter: false,
+    placement: { zoneId, position: { x, y: 0, z }, yawRadians: -1.5708 },
+  });
+
+  it("accepts a character placed on the floor of a declared zone", () => {
+    const report = validatePack(fixtureRoot(packWithCast([placedAt("char.hall_monitor", "zone.plaza_south", 4, 6)])));
+    expect(errorsIn(report)).toEqual([]);
+  });
+
+  it("stays silent about a cast record that carries no placement", () => {
+    // Four of the five shipped records are cast, not placed — dialogue, barks and prank reaction ids.
+    // Nothing about them is a position, so the rule must not demand one.
+    const report = validatePack(fixtureRoot(packWithCast([{ id: "char.transfer_student", playerCharacter: false }])));
+    expect(errorsIn(report)).toEqual([]);
+  });
+
+  it("errors when a placed character names a zone the pack never declares", () => {
+    const report = validatePack(
+      fixtureRoot(packWithCast([placedAt("char.hall_monitor", "zone.courtyard_east", 4, 6)])),
+    );
+    const [issue] = errorsOf(report);
+    expect(errorsOf(report)).toHaveLength(1);
+    expect(issue?.file).toBe("characters/hall_monitor.json");
+    expect(issue?.id).toBe("char.hall_monitor");
+    expect(issue?.message).toContain('placement.zoneId "zone.courtyard_east" names no declared zone');
+  });
+
+  it("names the missing zone once, not again as an unresolved reference", () => {
+    // Pass 4 reads every string a record carries as a candidate reference, so a placement's `zoneId` is a
+    // zone id it would meet — as `field "placement" references "zone.courtyard_east"`, one more line
+    // about a typo the rule above already reported with the character and the coordinate attached. Pass 4
+    // skips the field for that reason (see `REFERENCE_UNCHECKED_FIELDS`).
+    const report = validatePack(
+      fixtureRoot(packWithCast([placedAt("char.hall_monitor", "zone.courtyard_east", 4, 6)])),
+    );
+    expect(warningsIn(report).filter((message) => message.includes("zone.courtyard_east"))).toEqual([]);
+  });
+
+  it("errors when a placed character stands outside its own zone's bounds", () => {
+    // Streaming loads a zone by its bounds (07 "Zone streaming"): a figure authored 50 m down the line
+    // belongs to no load, and the shell would still put it there.
+    const report = validatePack(
+      fixtureRoot(packWithCast([placedAt("char.hall_monitor", "zone.plaza_south", 54, 6)])),
+    );
+    const [issue] = errorsOf(report);
+    expect(errorsOf(report)).toHaveLength(1);
+    expect(issue?.id).toBe("char.hall_monitor");
+    expect(issue?.message).toContain("placement.position");
+    expect(issue?.message).toContain("is outside zone.plaza_south's bounds");
+  });
+
+  it("treats a point on the zone boundary as inside it", () => {
+    // `vecWithin` is inclusive because zone walls are shared; a character standing against one is placed,
+    // not authored into the void.
+    const report = validatePack(
+      fixtureRoot(packWithCast([placedAt("char.hall_monitor", "zone.plaza_south", 0, 8)])),
+    );
+    expect(errorsIn(report)).toEqual([]);
+  });
+
+  it("has a placed character in the shipped pack, and reports it clean", () => {
+    // The rule is only as good as the record that exercises it: `char.generic_hall_monitor` is the figure
+    // PLY-005 makes load-bearing, so the real pack has to carry at least one placement and carry it legally.
+    const authorities = JSON.parse(
+      readFileSync(join(PACK_ROOT, "characters", "generic_authorities.json"), "utf8"),
+    ) as { characters: { id: string; placement?: unknown }[] };
+    const placedIds = authorities.characters
+      .filter((record) => typeof record.placement === "object" && record.placement !== null)
+      .map((record) => record.id);
+    expect(placedIds).toContain("char.generic_hall_monitor");
+    const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
+    // A placement is a field, not a record: the pack's rough count (`recordCount` — every object the
+    // walker met, which CONTENT-001 note 7 already warns is not a record tally) has to be unchanged by
+    // this packet, which is why `recordsIn` skips the `placement` subtree.
+    expect(report.recordCount).toBe(446);
+    expect(
+      errorsOf(report)
+        .filter((issue) => issue.message.includes("placement."))
+        .map((issue) => `${String(issue.id)}: ${issue.message}`),
+    ).toEqual([]);
+  });
+});
+
 describe("validateContentRoot — zone membership and connections", () => {
   /** A pack whose manifest owns every zone given, so only the rule under test can fail. */
   function packWith(zones: Record<string, unknown>[], props: Record<string, unknown>[] = []): Record<string, string> {

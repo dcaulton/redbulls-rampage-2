@@ -58,6 +58,10 @@
       "description": "02:523 accepts \"a placeholder or approved model\"; this records which, so CHAR-001's placeholder is never mistaken for final art. 06:195's silhouette readability test is what moves a record to \"approved\"."
     },
     "stance": { "$ref": "#/definitions/stance" },
+    "placement": {
+      "$ref": "#/definitions/placement",
+      "description": "Where this character stands in a booted game, if it stands anywhere (PLY-005). Optional and optional forever: the four records authored before PLY-005 carry none and simply produce no entity — a character with no `placement` is cast, not placed, and Wave 4's crowd/pathing owns putting more of them on their feet. `position` is a **ground point** (the floor the character stands on, `y` at the walking plane), the same convention as every `spawnPoints[].position` and every prop `position`, because `tools/charpipe` hard-validates that a compiled asset's lowest vertex is `y = 0` — the model stands on its own origin, so a ground point is the only position that needs no height correction anywhere in the runtime. `zoneId` is the zone that streams it in; `validate.ts` refuses a placement naming an undeclared zone or a position outside that zone's `bounds`. One record places **one** instance: when a second hall monitor is wanted, this becomes `placements: []`, which is a content migration the `additionalProperties: false` on the `placement` definition will make loud rather than silent. It is not a spawn (`zone.schema.json`'s `spawnPoints[].use` is who the *player* starts as) and not a crowd (`zone.crowd` is a `targetCount` plus routes, `01_sequence.md:203` hands that to Wave 4)."
+    },
     "prefab": {
       "$ref": "#/definitions/prefab",
       "description": "The machine-readable body this character will be built from: metres, material slots, morph defaults and worn pieces (docs/ws2/05_parameter_schema.md). Optional by design and optional forever — every record authored before CHAR-002 keeps validating without it, because `charpipe` is the only consumer and it iterates the records that carry one. `tools/charpipe` (CHRP-001) is the sole producer of the `.glb` this compiles to, so no other tool may author the same body twice (CCR-1). It never touches `modelStage`: a prefab on a `placeholder` record is a placeholder body (02:523)."
@@ -136,6 +140,33 @@
     },
     "debugLabel": { "type": "string", "pattern": "^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$" },
     "snakeToken": { "type": "string", "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$" },
+    "zoneId": { "type": "string", "pattern": "^zone\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$" },
+    "vector3": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "z"],
+      "properties": { "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" } }
+    },
+    "placement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["zoneId", "position", "yawRadians"],
+      "description": "One placed instance of this character (PLY-005). The same triple as a prop's `zoneId` / `position` / `yawRadians`, deliberately nested rather than three top-level fields: a character record without a placement is a legal record, and grouping the three makes \"this record places something\" one readable fact instead of three optional fields that can arrive half-authored.",
+      "properties": {
+        "zoneId": {
+          "$ref": "#/definitions/zoneId",
+          "description": "The zone whose `bounds` contain this character, and the zone that streams it in (07 \"Zone streaming\"). Checked against the declared zones by validate.ts — same rule shape as a prop's `zoneId`."
+        },
+        "position": {
+          "$ref": "#/definitions/vector3",
+          "description": "The ground point the character stands on — its feet, not its centre. `y` is the zone's walking plane (0 in this pack), and `tools/charpipe`'s `bounds.min[1] === 0` asset rule is what makes the pass-through exact."
+        },
+        "yawRadians": {
+          "type": "number",
+          "description": "Which way the character faces, in the pack's own convention (`yawRadians 0` faces +Z, so `-1.5708` faces -x) — the same yaw every `spawnPoints[].yawRadians` and prop `yawRadians` uses."
+        }
+      }
+    },
     "stance": {
       "type": "object",
       "additionalProperties": false,

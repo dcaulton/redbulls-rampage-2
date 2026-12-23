@@ -146,6 +146,166 @@ export function playerRenderEntity(entityId: EntityId, transform: Transform): Re
 }
 
 /**
+ * A character record's `placement` block, read as data (PLY-005).
+ *
+ * `char.schema.json` owns what the block *means* — one instance, a **ground point** (the floor the character
+ * stands on, not its centre), and the zone whose `bounds` contain it. This is only the reader: a record with
+ * no block, or one not shaped like the schema's, yields `null` and places nothing. The shape test is
+ * deliberately shallow (three fields of the right type, nothing else read) because the schema pass in
+ * `tools/content-validate` is what refuses a malformed block; the shell's job is to be unable to invent a
+ * position a record never stated.
+ */
+interface CharacterPlacement {
+  readonly zoneId: string;
+  readonly position: Vector3;
+  readonly yawRadians: number;
+}
+
+/** {@link CharacterPlacement} off a content record, or `null` when the record places nothing. */
+function placementOf(record: Record<string, unknown>): CharacterPlacement | null {
+  const placement = record.placement;
+  if (typeof placement !== "object" || placement === null) return null;
+  const { zoneId, position, yawRadians } = placement as Record<string, unknown>;
+  if (typeof zoneId !== "string" || zoneId === "") return null;
+  if (typeof yawRadians !== "number" || !Number.isFinite(yawRadians)) return null;
+  if (typeof position !== "object" || position === null) return null;
+  const { x, y, z } = position as Record<string, unknown>;
+  if (typeof x !== "number" || typeof y !== "number" || typeof z !== "number") return null;
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+  return { zoneId, position: { x, y, z }, yawRadians };
+}
+
+/** A record's `char.*` id, or `null` when it is not a usable character record. */
+function characterIdOf(record: Record<string, unknown>): string | null {
+  const id = record.id;
+  return typeof id === "string" && id.startsWith("char.") && id.length > "char.".length ? id : null;
+}
+
+/**
+ * Quaternion for a content yaw, in the pack's own convention (PLY-005).
+ *
+ * Every `yawRadians` in this pack — `spawnPoints[].yawRadians`, prop `yawRadians` — means "0 faces +Z,
+ * positive toward +x", which is a rotation about +Y by that angle. A character visual is built facing the same
+ * way (`tools/charpipe`'s `biped_v1` faces +Z — its `bounds.max[2]` is its front), so the record's number is
+ * the node's yaw with no offset in the shell. A quaternion because that is what `Transform.rotation` holds.
+ */
+function yawQuaternion(yawRadians: number): Transform["rotation"] {
+  return { x: 0, y: Math.sin(yawRadians / 2), z: 0, w: Math.cos(yawRadians / 2) };
+}
+
+/**
+ * The ground point under a physics body's centre (PLY-005, decision P5-3).
+ *
+ * Rapier centres a capsule, so the transform `boot.ts` reads every frame sits `halfHeight + radius` above the
+ * floor; `charpipe` refuses an asset whose lowest vertex is not `y = 0`, so the visual hangs *below* its own
+ * transform's ground point. This is where those two conventions meet, and it converts with the same two
+ * constants that built the body (`PLAYER_CAPSULE`, the argument to boot's `createCharacter` call), so the
+ * conversion cannot drift from the collider that produced the number.
+ */
+export function characterFeetY(bodyCentreY: number): number {
+  return bodyCentreY - (PLAYER_CAPSULE.radius + PLAYER_CAPSULE.halfHeight);
+}
+
+/**
+ * The `char.*` id the player wears, read from the pack (PLY-005, decision P5-2).
+ *
+ * `char.roger` is not a string in `apps/web`'s production code: `char.schema.json`'s `playerCharacter` is the
+ * field that says who the player is (02 D-201), `tools/content-validate` already enforces that at most one
+ * record pack-wide sets it true, and this is the reader that finally makes the field load-bearing. Moving the
+ * `true` to another record moves which asset the player renders as — acceptance test 4 — and that is why the
+ * answer is an asset id rather than a boolean a caller then has to look up.
+ *
+ * No record claims it → `null`, and the caller keeps the capsule ({@link playerRenderEntity}): D-735's "the
+ * capsule is the fallback, not the player", and what keeps the pre-content boot path honest about which path
+ * it is exercising.
+ */
+export function playerCharacterAssetId(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+): string | null {
+  for (const record of contentCharacters ?? []) {
+    if (record.playerCharacter !== true) continue;
+    const id = characterIdOf(record);
+    if (id !== null) return id;
+  }
+  return null;
+}
+
+/**
+ * The player's render entity when content says who the player is (PLY-005).
+ *
+ * Same entity id as the capsule path — `PLAYER_ENTITY_ID`, which the physics body, the camera-framing subject
+ * and `e2e/smoke.spec.ts` all read — carrying a `char.*` mesh descriptor instead of a capsule. That split is
+ * RNDR-005 R5-4's payoff: the renderer's character predicate keys on the descriptor's `meshId`, never on an
+ * entity id, so the sim's subject keeps one id while the record decides what it looks like (decision P5-2).
+ *
+ * The transform is the body's, dropped to its feet by {@link characterFeetY} — and *only* this entity's. The
+ * camera framing is built from the raw body transform in `boot.ts`, so giving the player a visual does not move
+ * the lens (acceptance test 9).
+ */
+export function playerCharacterRenderEntity(
+  entityId: EntityId,
+  assetId: string,
+  bodyTransform: Transform,
+): RenderEntity {
+  return {
+    entityId,
+    primitive: { kind: "mesh", meshId: assetId },
+    transform: {
+      position: {
+        x: bodyTransform.position.x,
+        y: characterFeetY(bodyTransform.position.y),
+        z: bodyTransform.position.z,
+      },
+      rotation: bodyTransform.rotation,
+    },
+    debugLabel: entityId,
+  };
+}
+
+/**
+ * One static render entity per character record that says where it stands (PLY-005, decisions P5-1 / P5-6).
+ *
+ * This is the whole of the shell's NPC job: read `placement`, transcribe it. The position arrives **unchanged**
+ * — a ground point in, the same ground point out — because the feet convention (P5-3) is the one the asset
+ * already obeys, so placing a second character needs no body height, no load-time measurement, and no number in
+ * `apps/web`. The record's yaw becomes a +Y rotation by its own radians ({@link yawQuaternion}).
+ *
+ * A content record's `char.*` id *is* its render entity id (D-734) — no second namespace is minted here — which
+ * is what makes PAL-5's named falsifier unreachable through this function: it cannot be pointed at an asset the
+ * record does not name, and it cannot be placed where the record does not say.
+ *
+ * Two kinds of record are skipped: one with no `placement` (cast, not placed — four of the five shipped
+ * records), and the `playerCharacter` record, whose entity is the simulation's subject and comes from
+ * {@link playerCharacterRenderEntity} every frame instead. Sending it here too would give one subject two
+ * entities and two transforms.
+ *
+ * What this does *not* produce is a physics body (P5-5): its output reaches `IRenderer` and nothing else, so the
+ * overlay's `bodies` count and its `colliders: NN of MM props` segment cannot move because of a placed NPC.
+ */
+export function placedCharacterEntities(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+): RenderEntity[] {
+  const entities: RenderEntity[] = [];
+  for (const record of contentCharacters ?? []) {
+    if (record.playerCharacter === true) continue;
+    const assetId = characterIdOf(record);
+    if (assetId === null) continue;
+    const placement = placementOf(record);
+    if (placement === null) continue;
+    entities.push({
+      entityId: assetId,
+      primitive: { kind: "mesh", meshId: assetId },
+      transform: {
+        position: { x: placement.position.x, y: placement.position.y, z: placement.position.z },
+        rotation: yawQuaternion(placement.yawRadians),
+      },
+      debugLabel: typeof record.displayName === "string" ? record.displayName : assetId,
+    });
+  }
+  return entities;
+}
+
+/**
  * Where the committed character tree is served from — D-736's "the only production source" base url.
  *
  * `apps/web/public/assets/characters/` is *generated*, not authored: `pnpm assets:sync` lays it from the

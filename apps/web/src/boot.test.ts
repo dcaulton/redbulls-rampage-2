@@ -110,6 +110,11 @@ interface StubPhysics extends PhysicsWorld {
   readonly stepCalls: number[];
   readonly characters: CharacterDesc[];
   /**
+   * Every body id handed to `createBody`. PLY-005 needs it: a character the pack *places* is a renderer
+   * entity only, and the only way to show that no physics body came with it is to count the bodies that did.
+   */
+  readonly bodies: string[];
+  /**
    * PLY-004: every `MovementIntent` boot's movement system handed the world, and the order the two sim
    * calls arrived in — `intents` alone cannot show that the intent precedes the step that consumes it.
    */
@@ -132,6 +137,7 @@ function stubPhysics(
     inits: [],
     stepCalls: [],
     characters: [],
+    bodies: [],
     intents: [],
     calls: [],
     disposeCount: 0,
@@ -146,7 +152,9 @@ function stubPhysics(
     createCharacter(_id: string, desc: CharacterDesc): void {
       stub.characters.push(desc);
     },
-    createBody(_id: string, _desc: RigidBodyDesc): void {},
+    createBody(id: string, _desc: RigidBodyDesc): void {
+      stub.bodies.push(id);
+    },
     removeBody(_id: string): void {},
     applyMovementIntent(_id: string, intent: MovementIntent): void {
       stub.calls.push("intent");
@@ -2306,6 +2314,167 @@ describe("prop geometry split at the boot seam (WRLD-004 D7)", () => {
     bootRig.stop();
     bootRig.handle.dispose();
     expect(builder.source.builtZoneIds).toEqual([]);
+  });
+});
+
+/**
+ * PLY-005 — the pack decides who is on screen and where.
+ *
+ * 08:394 scopes this file to "the boot seam and the overlay line", so this is the boot half: what `boot()`
+ * hands `IRenderer` when content records mark a player and place a character. The render-side half (the
+ * binding, the feet drop, the placement maths) is pinned where the maths lives, in `renderer-setup.test.ts`;
+ * the real-pack half is `test/character-binding-boot.test.ts`.
+ *
+ * The falsifier the packet is named for is the set assertion in the first case: two characters on screen, and
+ * the second one is *not* wearing the player's asset.
+ */
+describe("character binding at the boot seam (PLY-005)", () => {
+  const PLAYER_RECORD: Record<string, unknown> = {
+    id: "char.roger",
+    displayName: "Roger Alvarez",
+    playerCharacter: true,
+  };
+
+  const NPC_RECORD: Record<string, unknown> = {
+    id: "char.generic_hall_monitor",
+    displayName: "Hall Monitor",
+    placement: {
+      zoneId: "zone.hallway_north_1",
+      position: { x: 1.25, y: 0, z: 22.5 },
+      yawRadians: -1.5708,
+    },
+  };
+
+  /** A record with neither flag nor placement — the pack's rest, which must not appear anywhere. */
+  const CAST_RECORD: Record<string, unknown> = { id: "char.bullies_1", displayName: "Bully 1" };
+
+  /** The asset an entity draws, or `null` when it draws a primitive instead. */
+  function meshIdOf(entity: RenderEntity | undefined): string | null {
+    return entity !== undefined && entity.primitive.kind === "mesh" ? entity.primitive.meshId : null;
+  }
+
+  it("wears the record the pack marks and stands the NPC where the record says", async () => {
+    const bootRig = await rig({ boot: { contentCharacters: [CAST_RECORD, PLAYER_RECORD, NPC_RECORD] } });
+    bootRig.pump(2);
+
+    const entities = bootRig.renderers[0]!.entities;
+    // The player keeps the subject id the physics body, the camera framing and `e2e/smoke.spec.ts` all read;
+    // only the asset changes (decision P5-2).
+    expect(meshIdOf(entities.get(PLAYER_ENTITY_ID))).toBe("char.roger");
+    // The placed character is its content id, drawing its own asset, at its record's ground point.
+    const npc = entities.get("char.generic_hall_monitor");
+    expect(meshIdOf(npc)).toBe("char.generic_hall_monitor");
+    expect(npc?.transform.position).toEqual({ x: 1.25, y: 0, z: 22.5 });
+    // PAL-5: two on-screen characters, two asset ids. A player-named NPC is what this catches.
+    const worn = [...entities.values()]
+      .map((entity) => meshIdOf(entity))
+      .filter((meshId): meshId is string => meshId !== null);
+    expect(new Set(worn)).toEqual(new Set(["char.roger", "char.generic_hall_monitor"]));
+    // And the cast record that neither claims the player nor places itself stays off screen.
+    expect(entities.has("char.bullies_1")).toBe(false);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("moves the player's asset when the pack moves the flag", async () => {
+    // The binding reads the flag, not an id: re-tagging the records is the only change here, and the shell
+    // follows without a code edit (acceptance 2).
+    const retagged = [
+      { ...PLAYER_RECORD, playerCharacter: false },
+      { ...NPC_RECORD, playerCharacter: true },
+    ];
+    const bootRig = await rig({ boot: { contentCharacters: retagged } });
+    bootRig.pump(2);
+
+    const entities = bootRig.renderers[0]!.entities;
+    expect(meshIdOf(entities.get(PLAYER_ENTITY_ID))).toBe("char.generic_hall_monitor");
+    // The record that became the player stops being a placed character too — one subject, one entity.
+    expect(entities.has("char.generic_hall_monitor")).toBe(false);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("keeps the physics capsule, and says so, when no record claims the player", async () => {
+    // D-735: the fallback stays reachable and named. This is a pack with characters and a binding nobody was
+    // told about — the labelled boot's own status line is a different thing, and stays quiet.
+    const bootRig = await rig({ boot: { contentCharacters: [CAST_RECORD, NPC_RECORD] } });
+    bootRig.pump(2);
+
+    expect(bootRig.renderers[0]!.entities.get(PLAYER_ENTITY_ID)?.primitive.kind).toBe("capsule");
+    expect(
+      bootRig.handle.report.messages.some((message) => message.startsWith("character-binding:")),
+    ).toBe(true);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("draws the content-less boot as the capsule it always was, and says nothing", async () => {
+    // A missing `contentCharacters` is not a missing binding — reporting one would put a content fault on
+    // screen in the one case where there is no content to fault.
+    const bootRig = await rig();
+    bootRig.pump(2);
+
+    expect(bootRig.renderers[0]!.entities.get(PLAYER_ENTITY_ID)?.primitive.kind).toBe("capsule");
+    expect(
+      bootRig.handle.report.messages.some((message) => message.startsWith("character-binding:")),
+    ).toBe(false);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("gives a placed NPC a render entity and no body", async () => {
+    // Decision P5-5, stated in D-733: PLY-005 ships placement, not a populated world. A character body would
+    // displace the player and change the collider count every physics assertion reads.
+    const bootRig = await rig({ boot: { contentCharacters: [PLAYER_RECORD, NPC_RECORD] } });
+    bootRig.pump(1);
+
+    expect(bootRig.renderers[0]!.entities.has("char.generic_hall_monitor")).toBe(true);
+    expect(bootRig.physics.characters).toHaveLength(1);
+    expect(bootRig.physics.bodies).not.toContain("char.generic_hall_monitor");
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("drops only the visual: the framing in the frame still comes from the body", async () => {
+    // Acceptance 6, at the seam boot owns. The player is bound to an asset, so its entity's transform sits at
+    // its feet — a full capsule below the stub world's body centre. The framing the frame carries must not
+    // follow it down, and the same boot with no binding frames identically.
+    const bound = await rig({ boot: { contentCharacters: [PLAYER_RECORD] } });
+    bound.pump(2);
+    const boundRenderer = bound.renderers[0]!;
+    const player = boundRenderer.entities.get(PLAYER_ENTITY_ID);
+    expect(player?.primitive.kind).toBe("mesh");
+    expect(player?.transform.position.y).toBeCloseTo(-0.95, 6);
+    const boundTarget = boundRenderer.frames.at(-1)!.camera.target;
+    bound.stop();
+    bound.handle.dispose();
+
+    const unbound = await rig({
+      boot: { contentCharacters: [{ ...PLAYER_RECORD, playerCharacter: false }] },
+    });
+    unbound.pump(2);
+    const unboundTarget = unbound.renderers[0]!.frames.at(-1)!.camera.target;
+    unbound.stop();
+    unbound.handle.dispose();
+
+    expect(boundTarget).toEqual(unboundTarget);
+  });
+
+  it("re-sends the placed characters to the renderer a device loss mounts", async () => {
+    // Acceptance 7: the rebuild is a new adapter with nothing on it, and the loop's player sync is
+    // diff-guarded — so characters boot knows about have to be re-sent at mount or they vanish on recovery.
+    const bootRig = await rig({
+      boot: { contentCharacters: [PLAYER_RECORD, NPC_RECORD], canvas: canvasBox().canvas },
+    });
+    bootRig.pump(1);
+    bootRig.renderers[0]!.loseDevice();
+    await bootRig.settle();
+
+    const rebuilt = bootRig.renderers[1];
+    expect(rebuilt).toBeDefined();
+    expect(meshIdOf(rebuilt!.entities.get("char.generic_hall_monitor"))).toBe("char.generic_hall_monitor");
+    bootRig.stop();
+    bootRig.handle.dispose();
   });
 });
 
