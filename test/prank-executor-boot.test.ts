@@ -551,17 +551,22 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     expect(rig.renderer.calls.vfx.map((cue) => cue.vfxId)).toEqual([ALARM_VFX_ID]);
     expect(rig.renderer.calls.vfx[0]?.position).toEqual({ x: 0, y: 0, z: IN_FRONT });
 
-    // SCI-001 is unshipped and PRNK-001's executor publishes nothing itself, so the score bridge is the shell's
-    // answer (`prank-wiring.ts:66-82`): the executor's award becomes the existing `score.awarded` payload that
-    // `packages/ui`'s score box already mirrors. The reason string is the executor's
-    // `score.award(points, definition.id)` (`executor.ts:272`) passed through untouched.
+    // SCI-001 ships the score system `createScoreSystem` (`packages/game-core/src/score/score.ts`) and `boot()` hands
+    // it to the executor unwrapped, so the award the executor makes lands in a real accumulator: this is the same
+    // `score.awarded` payload `packages/ui`'s score box mirrors, and the reason string is the executor's
+    // `score.award(points, definition.id)` (`executor.ts:272`) passed through untouched. (PRNK-002 reached this line
+    // through `createPrankScoreBridge`, its shell stand-in; that helper still exists in `prank-wiring.ts` with no
+    // caller — SCI-001 SD-6 leaves deletion to its owning row.)
     const awarded = rig.events("score.awarded");
     expect(awarded).toHaveLength(1);
     expect(awarded[0]).toEqual({ points: ALARM_POINTS, reason: "prank.fire_alarm", total: ALARM_POINTS });
-    // The overlay's `score:` slot stays `n/a` here on purpose. Filling it is SCI-001's deliverable and its exit
-    // gate ("the overlay's `score:` segment reads the real number in `boot.test.ts`", docs/ws4/01_sequence.md:98);
-    // pinning it in this file would let PRNK-002 look like it shipped row 3. The award is proven by the event.
-    expect(rig.segment("score:")).toBe("score: n/a");
+    // SCI-001's exit-gate clause, in the one rig on `main` that boots a pack with a prank that pays: the overlay's
+    // `score:` slot prints the accumulator instead of `n/a`. PRNK-002 pinned `score: n/a` here while row 3 was
+    // unshipped; that assertion moves with the row it was standing in for, and `handle.score.value()` is asserted
+    // alongside so the panel cannot pass on a number it invented. (Declared deviation DEV-2 in
+    // `docs/packets/SCI-001.md` — this file is not on the row's owned-path list.)
+    expect(rig.segment("score:")).toBe(`score: ${String(ALARM_POINTS)}`);
+    expect(rig.handle.score.value()).toBe(ALARM_POINTS);
     // The heat cost goes through `HeatSystem.addHeat`, unwrapped (`executor.ts:270`) — `fire_alarm.json`'s delta
     // of 2 is tier "high", so the ladder has to move for the gauge to read it.
     expect(rig.handle.heat.level).toBeGreaterThan(heatBefore);

@@ -7,6 +7,7 @@ import type {
   ColliderShape,
   CollisionEvent,
   CutsceneId,
+  GameEventPayload,
   IRenderer,
   MovementIntent,
   PhysicsOptions,
@@ -895,13 +896,42 @@ describe("debug overlay", () => {
     bootRig.handle.dispose();
   });
 
+  it("reads the score the executor pays, not a placeholder", async () => {
+    // SCI-001's exit-gate clause: "the overlay's `score:` segment reads the real number in `boot.test.ts`".
+    // The rig pays through the same object `createPrankExecutor` holds (`handle.score`), so the number printed is
+    // the accumulator's, not a second tally the panel keeps. `heat` above is this test's shape precedent.
+    const bootRig = await rig();
+    bootRig.pump(1);
+    expect(bootRig.panel()).toContain("score: 0"); // cold: zero, and `n/a` is gone from this slot
+
+    bootRig.handle.score.add(150, "prank.fire_alarm");
+    bootRig.pump(1);
+    expect(bootRig.panel()).toContain("score: 150");
+
+    // Accumulates rather than overwrites — the same total the `score.awarded` payload carries as `total`.
+    bootRig.handle.score.award(25, "test.stunt");
+    bootRig.pump(1);
+    expect(bootRig.panel()).toContain("score: 175");
+    expect(bootRig.handle.score.value()).toBe(175);
+
+    // And the award reached the bus in the payload `packages/ui`'s score box mirrors — no new event, and no
+    // publisher for `score.summary` (SCI-001 SD-2); `hud-mirrors-game-events.test.ts` owns the HUD half.
+    const seen: GameEventPayload<"score.awarded">[] = [];
+    bootRig.handle.bus.on("score.awarded", (payload) => seen.push(payload));
+    bootRig.handle.score.add(10, "test.late");
+    bootRig.pump(1);
+    expect(seen).toEqual([{ points: 10, reason: "test.late", total: 185 }]);
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
   it("cold-boots with idle heat, an empty save and a labelled content fallback", async () => {
     const bootRig = await rig();
     bootRig.pump(1);
 
     expect(bootRig.panel()).toContain("heat: 0/0.00");
     expect(bootRig.panel()).toContain("zone: none");
-    expect(bootRig.panel()).toContain("score: n/a"); // PRNK-001 owns score emitters
+    expect(bootRig.panel()).toContain("score: 0"); // SCI-001: a real accumulator, cold — no longer `n/a`
     expect(bootRig.panel()).toContain("authorities: none"); // AUTH-001 owns these
     // WRLD-002: this rig boots with no content pack, so this is the fallback path — and the
     // fallback names itself instead of leaving `content: none` behind (D-723: no silent hallway).

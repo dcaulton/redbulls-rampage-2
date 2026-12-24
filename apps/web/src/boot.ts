@@ -36,6 +36,7 @@ import {
   createPlayerMovementSystem,
   createPrankExecutor,
   createSaveService,
+  createScoreSystem,
   debugOverlayIdentity,
   formatDebugOverlay,
   formatDebugOverlayError,
@@ -47,6 +48,7 @@ import {
   type PlayerMovementSystem,
   type PrankRegistry,
   type SaveService,
+  type ScoreSystem,
   type StorageLike,
 } from "@rbr2/game-core";
 import { createKeyboardMouseInput, type KeyboardMouseInput } from "@rbr2/input";
@@ -87,7 +89,6 @@ import {
   type PropColliderPlan,
 } from "./world-colliders";
 import {
-  createPrankScoreBridge,
   interactInputPort,
   interactOverlaySegment,
   loadShippedPrankDefinitions,
@@ -119,6 +120,15 @@ export interface GameHandle {
   readonly physics: PhysicsBinding;
   /** Heat system; registered on the fixed loop by `start()`. */
   readonly heat: HeatSystem;
+  /**
+   * SCI-001 (D-746): the score accumulator, on the handle for {@link GameHandle.heat}'s reason — with one
+   * difference worth naming: a score integrates nothing, so it is *not* a loop system and `start()` registers
+   * one fewer thing than this field's neighbour does. It is exposed because `value()` is the exact number the
+   * debug overlay prints, and because `boot.test.ts` needs to drive an award the way it already drives
+   * `heat.addHeat(1, "test.trick")`. The executor writes it through `PrankScorePort`; nothing outside
+   * `apps/web` and `test/` may.
+   */
+  readonly score: ScoreSystem;
   /**
    * PLY-004: the player movement system, registered on the fixed loop by `start()` behind the cutscene
    * gate and ahead of physics. Exposed for the same reason `heat` is — the loop only runs it once `start()`
@@ -423,6 +433,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // (packages/shared/src/save.ts) persists settings, progress and the locker stash, and
   // has no heat field. Persisting heat across sessions is not this packet's call.
   const heat = createHeatSystem({ bus });
+  // SCI-001 (D-746): the score accumulator, constructed beside heat for the same reason — it needs only the bus.
+  // It is *not* registered on the fixed loop the way heat is, because heat integrates decay against simulated time
+  // (D-708) and a score changes only when the executor's React stage pays a prank. `createPrankExecutor` below is
+  // its only writer in this shell; `value()` is what the debug overlay's `score:` slot prints.
+  const score = createScoreSystem({ bus });
   let reached: BootReport["reached"] = "shell-mounted";
 
   const record = (stage: BootReport["reached"], message: string): void => {
@@ -1067,9 +1082,12 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // - `heat` is handed over unwrapped. The executor applies the cost itself on completion through the `prank.heat`
   //   contract (`executor.ts:342-346`) and `HeatSystem.addHeat` already ignores a zero delta (`heat.ts:212`), so a
   //   wrapper here would only add a second place to be wrong about the number.
-  // - `score` has no game-core system to hand over — SCI-001 is unshipped, and PRNK-001's executor deliberately
-  //   publishes nothing itself. `createPrankScoreBridge` accumulates and emits the existing `score.awarded`
-  //   payload that `packages/ui`'s score box already mirrors, so a completed prank reaches the HUD no new event.
+  // - `score` is SCI-001's `ScoreSystem`, handed over unwrapped for the same reason heat is: the executor's port
+  //   is `award(points, reason)` (`executor.ts:62-64`), the system's method carries that name, and an adapter here
+  //   would be the second place to be wrong about the number. It accumulates and publishes the existing
+  //   `score.awarded` payload that `packages/ui`'s score box already mirrors — no new event — and its `value()` is
+  //   what the debug overlay's `score:` slot prints. PRNK-002's `createPrankScoreBridge` did this job until now
+  //   and is left in `prank-wiring.ts` with no caller (SCI-001 decision SD-6: not this row's file to delete).
   // - `actorId` is the player's entity id: the executor documents the field as carried for a multi-actor future
   //   and never read by itself (`executor.ts:50-53`), so boot's answer is an identity, not a new contract.
   // - `isPaused` reads the same flag the loop's gate closes on, so cooldown timers cannot advance during a
@@ -1079,11 +1097,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   //   mean anything (D-724 keeps zone eligibility in the pack; leaving this port out leaves the field inert). It is
   //   the same value the debug overlay prints as `zone:` and the value `bootActiveZones` keys off; boot does not
   //   invent a position→zone index — see the zone-granularity note raised in the PR.
-  const prankScore = createPrankScoreBridge(bus);
   const prankExecutor = createPrankExecutor({
     bus,
     heat,
-    score: prankScore,
+    score,
     actorId: PLAYER_ENTITY_ID,
     isPaused: () => cutscene.simulationPaused,
     currentZoneId: () => save.current().progress.currentZoneId,
@@ -1380,12 +1397,12 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       zone: save.current().progress.currentZoneId ?? null,
       heat: heat.level,
       heatValue: heat.value,
-      // Still reserved, on purpose. PRNK-002 wires the executor's score *port* — `createPrankScoreBridge`
-      // accumulates the awards and publishes the existing `score.awarded` payload `packages/ui`'s score box already
-      // mirrors — but this overlay slot is SCI-001's deliverable ("the overlay stops printing `score: null`",
-      // `docs/ws4/01_sequence.md` §2 order 3). Filling it here would spend another row's cell and leave row 3
-      // looking already-shipped. AUTH-001's authority states and CONTENT's live validator count stay null too.
-      score: null,
+      // SCI-001 (D-746): the real accumulator. Since PRNK-002 this slot printed `score: n/a` in a build where a
+      // finished prank had already paid 150 points and drawn a HUD popup — the number existed and the panel lied
+      // about it. `score.value()` is the same total the executor's React stage pays into and the same number the
+      // `score.awarded` payload carries as `total`, so the overlay and `packages/ui`'s chip cannot disagree.
+      // AUTH-001's authority states and CONTENT's live validator count stay null; those rows are not shipped.
+      score: score.value(),
       authorities: null,
       contentErrors: null,
       save: status,
@@ -1448,6 +1465,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     },
     physics,
     heat,
+    // SCI-001: the accumulator itself, not a copy of the number. `value()` is what the overlay printed on the last
+    // frame, and `add`/`award` are how `boot.test.ts` drives the score clause of this row's exit gate — the same
+    // reason `heat` is on the handle and `boot.test.ts:886` calls `heat.addHeat(1, "test.trick")`.
+    score,
     playerMovement,
     // PRNK-002. The registry is handed over through `prankRegistryFor`'s one-method view on purpose: the field is
     // there so a test can see which pack records reached the executor, not so anything outside `apps/web` can call
