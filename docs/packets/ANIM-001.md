@@ -1,6 +1,6 @@
 # ANIM-001 — procedural locomotion on the rig: legs from the speed actually travelled, torso into the turn, head after the heading
 
-**Status**: spec written at pickup; implementation and gate results appended below as they happen.
+**Status**: **IN REVIEW** — spec written at pickup before the code; code shipped at `cf84e35`, and the gates that actually ran, the two deviations and the five findings are in the verification record at the end of this file. Branch pushed, PR not opened (no `gh` CLI and no `GITHUB_TOKEN` on this box — AGENTS §1).
 **Human owner**: Dan
 **Source**: `docs/ws4/01_sequence.md` §"order 5 — `ANIM-001`: procedural locomotion on the rig" (lines 126–143)
 **Depends on**: `CRWD-001` — merged as **PR #56** at `add6f6a`; its crowd entities are the moving bodies this row animates (`packages/game-core/src/crowd/crowd-system.ts`) · `RNDR-002` — `packages/render-three/src/gltf-character.ts`, whose binder sidecar names the nodes and whose `CharacterAssetLibrary.createInstance` produces the per-entity clone · `RNDR-001a` — `packages/render-three/src/pose-buffer.ts`, the interpolated pose this row reads motion from.
@@ -70,6 +70,8 @@ Five facts, each checked against the tree at `add6f6a`, that decide the shape of
 
 **D6 — `packages/render-three/src/index.ts`.** Export the tuning table and its type, the gait types and functions, `CharacterJointRig`, `CharacterLocomotion` and its stats type — so a reviewer, `apps/character-designer`'s preview and a later `AUTH-001`/`ENVD-001` can tune or drive it without a deep import.
 
+**D7 — `animation/animation.test.ts` (new).** Every exit-gate clause plus the sign table, the rest-pose absoluteness, the zero-speed NaN clause, the stationary decay to idle, the unrigged skip, and one test that drives a rigged node tree through a real `ThreeRenderer.update()` with a fake backend so the two hunks are covered by an assertion and not only by a screenshot.
+
 
 ## Acceptance tests
 
@@ -85,13 +87,117 @@ Five facts, each checked against the tree at `add6f6a`, that decide the shape of
 | sign table | V-6 | `applyPose` with `pitch = +0.3` on `leg_upper_l` points the thigh's local −Y toward **+Z** (forward); `roll = +0.3` on `torso` tips its +Y toward **+X** (left); `yaw = +0.3` on `head` points its +Z toward **+X** |
 | rest pose is absolute | V-7 | 200 `applyPose` calls with one pose leave every joint at `rest · Δ`, and `resetPose()` returns every quaternion to its captured rest value |
 | non-rigs are skipped | V-8 | a `Group` with no joint children resolves to no rig, is never retried, is counted `unrigged` once per frame, and gets no writes |
-| the two `render-three.ts` hunks | V-9 | a `ThreeRenderer` on a fake backend, an entity whose node has `biped_v1` children, and five `update()` calls with advancing poses leave the `leg_upper_l` off its rest pose — the hook fires from the adapter's own loop, not only from a test harness |
+| the two `render-three.ts` hunks | V-9 (+ V-9b — shipped split along the seam, see **DEV-2**) | a `ThreeRenderer` on a fake backend, an entity whose node has `biped_v1` children, and five `update()` calls with advancing poses leave the `leg_upper_l` off its rest pose — the hook fires from the adapter's own loop, not only from a test harness |
 
 Gate set for this row: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:integration` (nothing here changes it, and `test/crowd-boot-render.test.ts` + `test/boot-content.test.ts` are the two that would notice a character transform that stopped being the sampled pose), `pnpm content:validate`, `pnpm assets:validate`, `pnpm build`, `pnpm test:e2e`. `pnpm docker:build` is not run (no docker CLI here; nothing under `deploy/**` is touched). Manual: `?debug=1`, walk Roger nose-to-the-screen and see the legs, per `01_sequence.md:143`.
 
 ## Verification record
 
-_To be filled by the same branch after the gates run: the gate table with real output counts, the deviation list, findings, and the not-run list._
+Written after the code, against the spec above. Measurements first, then the two places the build moved away from the
+design, then the findings the build added.
 
-**D7 — `animation/animation.test.ts` (new).** Every exit-gate clause plus the sign table, the rest-pose absoluteness, the zero-speed NaN clause, the stationary decay to idle, the unrigged skip, and one test that drives a rigged node tree through a real `ThreeRenderer.update()` with a fake backend so the two hunks are covered by an assertion and not only by a screenshot.
+**Status**: implemented, gated, committed and pushed to `task/ANIM-001-procedural-locomotion-on-the-rig` (cut from
+`main` at `add6f6a`, the spec commit `5ee442b` first on the branch); **PR not opened** — this box has no `gh` CLI and no
+`GITHUB_TOKEN`, so the compare link and the finished PR body are handed over by hand (AGENTS §1), as rows 3 and 4 did.
+
+### Gate results, on the final tree
+
+| Gate | Command | Result |
+| --- | --- | --- |
+| This row's suite, alone | `vitest run packages/render-three/src/animation/animation.test.ts` | exit 0 — **15 passed (15)** |
+| Unit | `pnpm test` | exit 0 — **80 files / 1,764 tests** (+1 file / **+15** over CRWD-001's 79 / 1,749; the entire delta is `animation.test.ts`) |
+| Integration | `pnpm test:integration` | exit 0 — **19 files / 127 tests, unchanged**: nothing here changes what the boot tests assert, and no boot test can see a joint yet (**F-3**) |
+| Typecheck | `pnpm typecheck` | exit 0 — every package plus `tsconfig.tests.json` |
+| Lint | `pnpm lint` | exit 0 |
+| Content | `pnpm content:validate` | exit 0 — 13 files / 455 records / 0 errors / the 13 inherited warnings, none added |
+| Assets | `pnpm assets:validate` | exit 0 — 1 manifest / 2 entries / 0 errors / 0 warnings |
+| Build | `pnpm build` | exit 0 — the pre-existing “chunks larger than 500 kB” notice is the only output of note |
+| e2e | `pnpm test:e2e` | exit 0 — **21 passed (1.8m)**, the two character-asset pixel cases and the orbit/zoom/wall cases all still green |
+| Docker | `pnpm docker:build` | **not run** — no `docker` CLI here, nothing under `deploy/**` touched |
+| Manual | `?debug=1`, walk Roger nose-to-the-screen (`01_sequence.md:143`) | **not run, nothing attached** — no display and no clip here; and see **F-3** for why this clause cannot show legs on today's assets |
+
+### What shipped
+
+| File | Lines | What it is |
+| --- | --- | --- |
+| `animation/tuning.ts` | 189 (new) | `LocomotionTuning` + frozen `LOCOMOTION_TUNING`, `BipedJoint`, `BIPED_V1_JOINT_NODES`, `BIPED_V1_REQUIRED_JOINTS`, `BIPED_V1_RIG_NAME` (D1) |
+| `animation/gait.ts` | 410 (new) | `LocomotionEstimator`, `createGaitState`, `stepGait`, `restPose`, `wrapRadians`, `wrapPhase`, `bodyHeadingOf`, `gaitBlendOf` — pure, imports no `three` (D2) |
+| `animation/joints.ts` | 128 (new) | `CharacterJointRig.bind` / `applyPose` / `resetPose` — the one semantic→local sign table and the absolute `rest · Δ` write (D3, AD-3, AD-4) |
+| `animation/locomotion.ts` | 215 (new) | `CharacterLocomotion.startFrame` / `apply` / `stats` / `clear`, and the `WeakMap`/`WeakSet` instance bookkeeping (D4, AD-7) |
+| `animation/animation.test.ts` | 793 (new) | 15 tests: the two rig facts, V-1…V-9b, and the clock/guard cases (D7) |
+| `packages/render-three/src/index.ts` | +27 | 22 names through the barrel — tuning, gait functions and types, `CharacterJointRig`, `CharacterLocomotion`, `LocomotionFrameStats` (D6) |
+| `packages/render-three/src/render-three.ts` | +16/−1 | **DEV-1** — the import, the `private readonly locomotion` field, `startFrame()` in `update()`, the hoisted `world` + `apply()` in `placeTransform()` (D5, AD-6) |
+
+`packages/render-three/src/character-visuals.ts` and `packages/render-three/src/gltf-character.ts` are on the owned list
+and went **untouched**, exactly as AD-8 predicted: the row needs neither `attachInstance` nor the binder's node list.
+`packages/shared/**`, `packages/game-core/**`, `apps/**`, `assets/**` and every content record are untouched, which is
+what the stop conditions promised — no `AnimationMixer`, no clip, no morph written, no new shared or stats field, no
+camera work.
+
+The sign table was revalidated against the committed sidecar rather than adjusted: `assets/characters/roger/
+roger_binder.json` still places `attach_apron` at `z +0.18` and `attach_backpack` at `z −0.23`, and `arm_upper_l` at
+`x +0.185`, so `joints.ts` keeps `x = −pitch`, `y = yaw`, `z = −roll` unmodified — V-6 and the facts test are what hold it.
+
+### Deviations
+
+**DEV-1 — `render-three.ts` is edited, as declared before the code.** The diff is the four hunks AD-6 named and nothing
+else: the `CharacterLocomotion` import, the private field with its doc-comment, one `this.locomotion.startFrame()` in
+`update()` placed *before* `stepCamera` (the camera routes place characters too, and a gait must not read a camera move as
+the character walking), and `placeTransform()` hoisting `const world = this.sampledTransform(entityId)` so the gait reads
+the same world transform the node is placed at. No option, no lifecycle call, no shared type.
+
+**DEV-2 — V-9 is two tests, and they read the renderer's private state.** The acceptance row as written asks for “an
+entity whose node has `biped_v1` children … leave `leg_upper_l` off its rest pose”. A unit test cannot hang a chain on a
+renderer-owned box and get that result, for two reasons that are both correct behaviour: with no `characterSource`
+configured the only `char.*` visual is the placeholder box, and AD-7 resolves rig-ness **once per `Object3D`** — so a
+chain added to a box the renderer has already placed is remembered as a non-rig and is never re-resolved. A real gltf
+instance carries its chain and resolves on its first placement, which is the case that sentence assumed. The alternative —
+driving a committed `.glb` through `characterSource` — needs the asset pipeline and a browser, so it belongs to `test/**`
+or `e2e/**` (**F-3**), not to the file D7 scopes as “pure maths plus plain `three` scene objects”. The gate is therefore
+split along the seam the two hunks actually occupy:
+
+| Test | What it proves |
+| --- | --- |
+| V-9 | one `startFrame()` per `update()` (`stats().frames` equals the 91 frames driven); exactly one `apply()` per entity per frame with no third pass over the scene; the transform handed over is the entity's **sampled world** pose — the scripted 89 × 0.02 m of travel — never the node's own, which is camera-relative under `"camera-rig"`; and that a box-only scene animates nothing (`animated: 0`) while resolving each object exactly once (`unrigged: 2` after 91 frames), warning nothing |
+| V-9b | the same two calls, in the same order, against a root that does carry the chain: `animated: 1`, the thigh's peak swing inside `LOCOMOTION_TUNING.legSwingBand`, every joint quaternion finite |
+
+Both reach the renderer's private `locomotion` field — and, for the placed object, its private `entities` map — through a
+narrow cast inside the test file. That is test-only observation: no production surface was widened for it (no public
+getter, no new option, no `RendererStats` field, both of which the stop conditions forbid). Flagged rather than swallowed:
+see **F-4**.
+
+### Findings
+
+**F-1 — head tracking is heading-lead, as the spec said it would be.** Unchanged from the design: D-751's camera clause
+needs a look-target input on the driver, and that belongs to `AUTH-001` (or a gaze packet), not to this row inventing one.
+
+**F-2 — the box fallback cannot animate, and that is `CRWD-001`'s asset gap showing through.** `char.generic_student`
+ships no `.glb`, so the crowd the shipped page boots with is boxes, and the joints this row owns are not on those objects.
+
+**F-3 — nothing above the unit level can see this row work yet.** The consequence of F-2 for the *verification*, not just
+the picture: on today's assets the booted page's `CharacterLocomotion.stats().animated` is `0`, so no `test/**` or
+`e2e/**` assertion about a moving joint is writable from here, and `pnpm test:integration` holding at 127 green tests is
+the honest statement of “nothing regressed”, not of “legs visible”. The manual `?debug=1` clause cannot show legs either.
+Flagged, not decided: either Architecture blesses resolving a generic record to its rig's bundle, or the assets pipeline
+ships `char.generic_student` — and whoever closes it should land the clause this row cannot, a booted crowd reporting
+`animated ≥ 1`.
+
+**F-4 — the hook has no public read surface, so V-9 casts.** `RendererStats` is the natural home for `animated`/`unrigged`
+— they are exactly the “what did this frame cost” numbers the overlay already carries — and ALIVE-4 implies an overlay
+segment eventually. Adding a field there is outside this row's stop conditions, so the cast stays until something gives
+the hook a public `locomotionStats()` and retires it.
+
+**F-5 — rig-ness is cached on `Object3D` identity, which is safe today and load-bearing tomorrow.** AD-7's `WeakMap` plus
+the non-rig `WeakSet` mean an object *upgraded in place* — same object, joints added later — is never re-resolved. The
+shipped upgrade path (`CharacterAssetLibrary.createInstance` returns a fresh clone that replaces the entry's object)
+changes identity, so the rule holds. `clear()` deliberately leaves those two structures alone — they drain themselves with
+their objects — so there is no `forget(object)` today. A packet that ever reuses one object across a
+placeholder→instance transition will need one.
+
+### Not run / left open
+
+`pnpm docker:build` (no CLI here, `deploy/**` untouched) · the manual `?debug=1` walk (no display, no clip — and **F-3**) ·
+no screenshot or video is attached by this branch, so the visible-change evidence a reviewer is owed is the gate table
+above plus whatever a human captures once a character asset exists.
+
 
