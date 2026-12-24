@@ -7,6 +7,52 @@
 
 export const GAME_CORE_PACKAGE = "@rbr2/game-core";
 
+/**
+ * INT-001 public surface — the interaction prompt authority. Spec: `docs/ws4/01_sequence.md` §2 order 1;
+ * behaviour: D-741…D-745 in `docs/ws4/00_decisions.md`.
+ *
+ * Exported for `apps/web`'s `boot()`, which owns the choices this package refuses to make: which entity is
+ * prompting, which props are candidates, where they stand in the world, which pranks this build registers, and
+ * who runs one when `E` is pressed. `InteractionPromptSystem` is structurally a `FixedLoopSystem`, so a host
+ * registers it in its own fixed loop; `snapshot()` is what the debug overlay reads. The `targeting.js` helpers and
+ * `tuning.js` scalars are re-exported because a host cannot build a candidate list, or explain a refusal, without
+ * asking the same questions the prompt system asked.
+ */
+export {
+  chooseInteractionTarget,
+  type Interactable,
+  type InteractableKind,
+  type InteractionTarget,
+  nearestInteractable,
+  type TargetingOptions,
+} from "./interaction/targeting.js";
+/*
+ * D-741's two thresholds, from the one file that owns them. A host needs both for the same reasons the prompt
+ * system does: `INTERACT_REACH_M` to size the candidate query it hands over, and both gates to explain a refusal
+ * in the debug overlay in the units the system actually measured in.
+ */
+export { INTERACT_FACING_MIN_DOT, INTERACT_REACH_M } from "./interaction/tuning.js";
+export {
+  createInteractionPromptSystem,
+  INTERACTION_PROMPT_ACTION,
+  INTERACTION_PROMPT_SEPARATOR,
+  type InteractSnapshot,
+  type InteractionBlockReason,
+  type InteractionFacingPort,
+  type InteractionPlayerPort,
+  type InteractionPromptedPayload,
+  type InteractionPromptInputPort,
+  type InteractionPromptSnapshot,
+  InteractionPromptSystem,
+  type InteractionPromptSystemOptions,
+  type InteractionStartPort,
+  type InteractionStartRequest,
+  prankIdForHook,
+  promptTextFor,
+  type PrankInteractable,
+  type PrankRegistry,
+} from "./interaction/interaction-prompt-system.js";
+
 /*
  * Fixed simulation rate from D-708 (60 Hz, 30 Hz fallback). Defined in `core/sim-step.ts`
  * and re-exported here: a core module that uses the rate at module scope cannot read it
