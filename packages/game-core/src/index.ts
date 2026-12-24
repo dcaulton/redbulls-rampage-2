@@ -93,6 +93,21 @@ export {
   type HeatSystemOptions,
 } from "./core/heat";
 
+/*
+ * SCI-001 surface — the score accumulator, D-746's "smallest possible score". It is a *sink with one
+ * writer*: `createPrankExecutor`'s React stage calls `award(points, reason)` (`pranks/executor.ts:272`)
+ * and this is the object that answers it, publishes the existing `score.awarded` payload for
+ * `packages/ui`'s score box, and feeds the debug overlay's `score:` slot. Deliberately absent, per the
+ * same decision: persistence, multipliers, `points.bonus`, a `tick` (nothing here integrates time), and
+ * any publisher for `score.summary` — the payload exists in `packages/shared` with no consumer, so it
+ * stays unwired, and `docs/packets/SCI-001.md` SD-2 records that instead of inventing a reader.
+ */
+export {
+  createScoreSystem,
+  type ScoreSystem,
+  type ScoreSystemOptions,
+} from "./score/score";
+
 export {
   createLocalSaveStore,
   detectStorage,
