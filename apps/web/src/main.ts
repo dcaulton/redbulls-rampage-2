@@ -1,4 +1,4 @@
-import { SHIPPED_CUTSCENES, SHIPPED_ZONES, SHIPPED_PROPS, SHIPPED_CHARACTERS } from "@rbr2/content";
+import { SHIPPED_CUTSCENES, SHIPPED_ZONES, SHIPPED_PROPS, SHIPPED_CHARACTERS, SHIPPED_PRANKS } from "@rbr2/content";
 import { createDomSurface } from "@rbr2/ui";
 import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
@@ -151,6 +151,9 @@ async function main(): Promise<void> {
       contentZones: SHIPPED_ZONES,
       contentProps: SHIPPED_PROPS,
       contentCharacters: SHIPPED_CHARACTERS,
+      // PRNK-002 (D-745): the pack's prank records, handed over as raw records like the four above; `boot()` parses
+      // each with `parsePrankDefinition` and registers what survives.
+      contentPranks: SHIPPED_PRANKS,
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
       rendererNoticeRoot: dom.rendererNotice,

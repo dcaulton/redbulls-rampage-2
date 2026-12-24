@@ -10,6 +10,7 @@ import type {
   RendererCapability,
   SaveEnvelope,
   SaveStatus,
+  Vector3,
 } from "@rbr2/shared";
 import { ALL_INPUT_ACTIONS, DEFAULT_FIXED_STEP_HZ, DEFAULT_GRAVITY } from "@rbr2/shared";
 import {
@@ -30,8 +31,10 @@ import {
   GameEventBus,
   createFixedLoop,
   createHeatSystem,
+  createInteractionPromptSystem,
   createLocalSaveStore,
   createPlayerMovementSystem,
+  createPrankExecutor,
   createSaveService,
   debugOverlayIdentity,
   formatDebugOverlay,
@@ -40,7 +43,9 @@ import {
   type FixedLoop,
   type FixedLoopSystem,
   type HeatSystem,
+  type InteractionPromptSystem,
   type PlayerMovementSystem,
+  type PrankRegistry,
   type SaveService,
   type StorageLike,
 } from "@rbr2/game-core";
@@ -61,6 +66,7 @@ import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "
 import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
   bootActiveZones,
+  characterFeetY,
   createRendererAdapter,
   hallwayFallbackStub,
   packZoneIds,
@@ -80,6 +86,16 @@ import {
   installPropColliders,
   type PropColliderPlan,
 } from "./world-colliders";
+import {
+  createPrankScoreBridge,
+  interactInputPort,
+  interactOverlaySegment,
+  loadShippedPrankDefinitions,
+  prankEffectVfxCues,
+  prankRegistryFor,
+  playerFacingFromYaw,
+  promptCandidatesFromPropRecords,
+} from "./prank-wiring";
 
 /**
  * Boot sequence.
@@ -111,6 +127,22 @@ export interface GameHandle {
    * it; nothing outside `apps/web` and `test/` may write it.
    */
   readonly playerMovement: PlayerMovementSystem;
+  /**
+   * PRNK-002: the prank registry the executor built from the pack's prank records (PRNK-001's `PrankRegistry`).
+   * Read-only by contract — the five-stage state machine and every cooldown answer live behind the executor's
+   * own methods, and `performPrank` may not be called from outside game-core. It is exposed because with a
+   * content pack injected the registry is the only place a test can see which records survived
+   * `parsePrankDefinition` and reached the executor, which is half of what the packet's wiring has to prove.
+   */
+  readonly prankRegistry: PrankRegistry;
+  /**
+   * PRNK-002: the prompt system INT-001's `interact` edge drives (D-742). Registered on the fixed loop behind the
+   * cutscene gate, so `interaction.prompted` has exactly one publisher and it is a sim system, not the shell.
+   * Exposed for {@link GameHandle.prankRegistry}'s reason: `snapshot()` is the observable half of the wiring — the
+   * target, the reach and facing the gates measured, and the last press's refusal — and with no HUD hook for the
+   * chip (`onAction` is reserved for the pause key), it is how a test and the dev console see the offer.
+   */
+  readonly interaction: InteractionPromptSystem;
   readonly save: SaveService;
 
   /**
@@ -329,6 +361,15 @@ export interface BootOptions extends BootDependencies {
   readonly contentZones?: readonly Record<string, unknown>[];
   readonly contentProps?: readonly Record<string, unknown>[];
   readonly contentCharacters?: readonly Record<string, unknown>[];
+  /**
+   * PRNK-002: raw prank records from the content pack, in the same records-not-loader shape as the three above —
+   * `main.ts` supplies `SHIPPED_PRANKS`, a test hands a small fake pack. They are handed to
+   * `parsePrankDefinition` one record at a time: a record the parser rejects is reported on the boot log and
+   * dropped, because a prank with a dangling hook is a content fault (D-724 says `content:validate` owns it) and
+   * must not stop the sim coming up. The registry the executor ends up with is on
+   * {@link GameHandle.prankRegistry} so a test can see what survived.
+   */
+  readonly contentPranks?: readonly Record<string, unknown>[];
 }
 
 /**
@@ -552,6 +593,15 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const contentZones = deps.contentZones ?? [];
   const contentProps = deps.contentProps ?? [];
   const contentCharacters = deps.contentCharacters ?? [];
+  /**
+   * PRNK-002: the prank records the pack ships, parsed at the door the way cutscene records are.
+   * `parsePrankDefinition` throws on a malformed record (it is a validating parser, not a result object), and a
+   * bad prank must not stop the sim coming up — each rejected record is reported and dropped (D-730, the same
+   * clause `parseCutsceneTimeline`'s caller applies above). Parsing happens here rather than where the executor
+   * is built so the count can ride the content line, which is the only place this boot reports what a pack held.
+   */
+  const contentPranks = deps.contentPranks ?? [];
+  const prankDefinitions = loadShippedPrankDefinitions(contentPranks, (message) => messages.push(message));
   const zoneIds = packZoneIds(contentZones);
   const usingFallback = zoneIds.length === 0;
   // WRLD-004: the same records also draw the zones themselves. `zonePropSourceFromRecords` buckets them by
@@ -610,6 +660,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const contentSegment = usingFallback
     ? "content: FALLBACK stub"
     : `content: zones ${zoneIds.length} / props ${contentProps.length} / chars ${contentCharacters.length}` +
+      ` / pranks ${prankDefinitions.length}` +
       (propPlan.unusable.length > 0 ? ` · ${propPlan.unusable.length} props unplaceable` : "");
 
   const showRendererNotice = (text: string): void => {
@@ -1007,6 +1058,136 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     ...(hasGroundedReader ? { isGrounded: playerIsGrounded } : {}),
   });
 
+  // PRNK-002 (D-745, D-740): the executor that owns the five-stage state machine, the per-prop cooldowns and the
+  // registry the pack's prank records were parsed into. Nothing in this block re-decides eligibility — the only
+  // judgment boot makes is which of its own systems answers which port, and both packets keep their rules
+  // (D-741's candidate gates, D-743's one-start-path refusals, D-744's `prank.effect` contract).
+  //
+  // What backs each port, and why that:
+  // - `heat` is handed over unwrapped. The executor applies the cost itself on completion through the `prank.heat`
+  //   contract (`executor.ts:342-346`) and `HeatSystem.addHeat` already ignores a zero delta (`heat.ts:212`), so a
+  //   wrapper here would only add a second place to be wrong about the number.
+  // - `score` has no game-core system to hand over — SCI-001 is unshipped, and PRNK-001's executor deliberately
+  //   publishes nothing itself. `createPrankScoreBridge` accumulates and emits the existing `score.awarded`
+  //   payload that `packages/ui`'s score box already mirrors, so a completed prank reaches the HUD no new event.
+  // - `actorId` is the player's entity id: the executor documents the field as carried for a multi-actor future
+  //   and never read by itself (`executor.ts:50-53`), so boot's answer is an identity, not a new contract.
+  // - `isPaused` reads the same flag the loop's gate closes on, so cooldown timers cannot advance during a
+  //   cutscene — the executor is registered behind that gate and runs no ticks then either, and this keeps the two
+  //   answers from drifting apart if the gate's shape ever changes (`executor.ts:405-410`).
+  // - `currentZoneId` reads the save envelope's zone, which is the only thing that makes a prank's `allowedZones`
+  //   mean anything (D-724 keeps zone eligibility in the pack; leaving this port out leaves the field inert). It is
+  //   the same value the debug overlay prints as `zone:` and the value `bootActiveZones` keys off; boot does not
+  //   invent a position→zone index — see the zone-granularity note raised in the PR.
+  const prankScore = createPrankScoreBridge(bus);
+  const prankExecutor = createPrankExecutor({
+    bus,
+    heat,
+    score: prankScore,
+    actorId: PLAYER_ENTITY_ID,
+    isPaused: () => cutscene.simulationPaused,
+    currentZoneId: () => save.current().progress.currentZoneId,
+  });
+  // One record per prank id is the content rule, and `register` is the gate: it throws a `RangeError` for a second
+  // record carrying an id already registered (`executor.ts:333-341`); `parsePrankDefinition` has already thrown for
+  // a record the grammar rejects (`definition.ts:331`). Either way a refusal is one reported line and one missing
+  // prank — never a page that refuses to come up, which is the rule the cutscene, prop and collider records above
+  // are held to (D-733). Parsing happens at the door, so a throw reaching this loop is a duplicate id that slipped
+  // past `content:validate`. It is reported, not counted: a silently absent prank reads as an unregistered hook.
+  let registeredPranks = 0;
+  for (const definition of prankDefinitions) {
+    try {
+      prankExecutor.register(definition);
+      registeredPranks += 1;
+    } catch (cause) {
+      messages.push(
+        `prank-registry: ${definition.id} not registered — ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  }
+  // INT-001's candidate list: the props the pack says are promptable, read off the content records rather than off
+  // the renderer's entity list — eligibility is a fact about the record (D-745), and `toCandidate` in game-core
+  // reads the position straight from the hook, not from a renderable's transform.
+  const promptCandidates = promptCandidatesFromPropRecords(contentProps, (message) =>
+    messages.push(`interaction: ${message}`),
+  );
+  /**
+   * D-741(b)'s reach origin: the candidate side of the distance is the prop's ground point (the `anchor` `y` off
+   * the record), so the player half has to be the capsule's ground point too. `physics.world.getTransform` is the
+   * capsule's *centre* — the same read `onFrame` makes to re-describe the body — and `characterFeetY` is the one
+   * centre→feet conversion `playerRenderEntity` already uses to draw that body from its feet, so the prompt's
+   * reach, the drawn body and the collider floor all come from one conversion instead of three approximations.
+   * The eye height is deliberately not it: a 2.5 m reach measured from the eye would prompt a locker the
+   * player's feet are inside.
+   *
+   * `Number.isFinite` rather than a null compare: `IGetTransform.getTransform` is declared non-null
+   * (`packages/shared/src/physics.ts:103`), and the doubles of it used in tests answer a body they never
+   * registered with junk rather than with `undefined` — which has to read as "no pose" (the system reports
+   * `blocked: no_pose`) rather than as a distance of NaN metres.
+   */
+  const playerPromptPosition = (): Vector3 | null => {
+    const { position } = physics.world.getTransform(PLAYER_ENTITY_ID);
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) {
+      return null;
+    }
+    return { x: position.x, y: characterFeetY(position.y), z: position.z };
+  };
+  // The prompt system INT-001 shipped (D-742): the only publisher of `interaction.prompted`, and the only consumer
+  // of the raw `interact` press. It is registered on the loop below rather than driven from a frame callback,
+  // which is what its F-2 finding is about.
+  const interactionPrompt = createInteractionPromptSystem({
+    entityId: PLAYER_ENTITY_ID,
+    bus,
+    player: { position: playerPromptPosition },
+    // D-741's character facing, off `PlayerMovementSystem.getFacingYaw()` — the same accessor `cutsceneCameraYaw`
+    // reads and the rig's yaw command is built from. The camera yaw is the wrong answer for this gate and boot
+    // holds that one too: mouse-look turns it while the wheel gesture is locked, so pointing the lens at a prop
+    // would offer a prank the character is standing with their back to.
+    facing: { facing: () => playerFacingFromYaw(playerMovement.getFacingYaw()) },
+    interactables: () => promptCandidates,
+    // D-745's hook gate, answered by the object that holds the registry: a prop whose `interactPrankId` is unset
+    // or names a prank this build never registered is not a candidate at all (I-5: the prompt path holds no
+    // refusal logic of its own).
+    registry: prankRegistryFor(prankExecutor),
+    input: interactInputPort(input),
+    // The one start path (D-743). The system's `InteractionStartRequest` is already the executor's
+    // `PrankStartRequest` (`{actorId, position, facing}`) — and its `prankId` arrives as a raw string, which is
+    // where the executor's own `prank_not_registered` refusal enters the loop, since eligibility above was
+    // answered by the registry and a race between the two is the executor's problem, not the shell's.
+    startPrank: { start: (prankId, request) => prankExecutor.start(prankId, request) },
+    warn: (message) => messages.push(`interaction: ${message}`),
+  });
+  messages.push(
+    `pranks: ${registeredPranks} registered / ${promptCandidates.length} prompt candidates from ${contentProps.length} props`,
+  );
+  // D-744's pixels: the executor publishes `prank.effect {prankId, position, noisePriority}` when a running prank
+  // reaches its effect stage, and the renderer has supported the cue kinds for four packets — nothing connected the
+  // two until now. The rule the packet sets is that the shell uses the renderer's *existing* VFX ids, and
+  // `prankEffectVfxCues` is the single place that decides which of a prank's `effectSteps` qualify, so there is one
+  // list of ids in the build and it is the one `content:validate` checks against `prank.schema.json:145-149` — no
+  // id is synthesised here. The definition is looked up by id rather than carried in the payload because D-744
+  // settled the payload as three fields; boot's answer is to hold the registry, not to widen that contract.
+  //
+  // `renderer` is read inside the listener, never captured: `onDeviceLost` reassigns it, and a prank whose effect
+  // lands after a GPU reset must draw through the adapter that is actually mounted (D-714) — the same reason the
+  // camera commands below read the binding. A listener that throws would quarantine the whole `prank.effect`
+  // channel (D-725) and take every later VFX with it, so each spawn is caught and reported. Released in `dispose`:
+  // this is a bus subscription outliving one mount otherwise, the same reason `unsubscribeCutsceneTrigger` is.
+  const reportPrankVfx = (message: string): void => {
+    reportDegradation(`prank-vfx: ${message}`, message);
+  };
+  const unsubscribePrankEffect = bus.on("prank.effect", (payload) => {
+    for (const cue of prankEffectVfxCues(prankExecutor.definition(payload.prankId), payload, reportPrankVfx)) {
+      try {
+        renderer.spawnVfx(cue);
+      } catch (cause) {
+        reportPrankVfx(
+          `prank-vfx: could not spawn ${cue.vfxId} for ${payload.prankId} — ${cause instanceof Error ? cause.message : String(cause)}`,
+        );
+      }
+    }
+  });
+
   // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
   // that freeze lands, and it lands by not ticking the systems the loop owns: no gameplay system
   // reads `simulationPaused`, and the cutscene package never learns what Rapier is (07 'Package
@@ -1024,6 +1205,22 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     simulationGate.gate(playerMovement),
     simulationGate.gate(physicsSystem),
     simulationGate.gate(heat),
+    // PRNK-002: the prompt system and the executor, last for a reason. Both are simulation systems — the prompt
+    // publishes `interaction.prompted` and consumes the `interact` press (D-742), the executor advances the five
+    // stages and the cooldown clocks (D-740) — so a cutscene holds both shut, which is what keeps a prank running
+    // through a timeline and keeps `prank:cooldown_remaining_s` honest while the world is frozen.
+    //
+    // After `physicsSystem` rather than after `playerMovement`: the reach gate measures against the capsule's
+    // transform, which the step above is what moves, so the prompt is decided against the position this tick is
+    // also drawing — a prompt computed against last tick's position would be one tick of phantom reach.
+    //
+    // The executor after the prompt: the prompt's `startPrank` calls `prankExecutor.start` directly, so a press
+    // that qualifies is registered before the executor's own pass, and the stage timers start on this tick instead
+    // of the next. A held `E` cannot start a second prank: the executor's cooldown gate is per (prank id, prop id)
+    // and refuses with `PrankRefusal.reason` (`executor.ts:304-349`), which D-743 answers on `snapshot().interact`
+    // — boot adds no throttle of its own.
+    simulationGate.gate(interactionPrompt),
+    simulationGate.gate(prankExecutor),
   ];
 
   // INP-001: the per-tick input marker, registered first so the systems below read the action state of the
@@ -1183,8 +1380,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       zone: save.current().progress.currentZoneId ?? null,
       heat: heat.level,
       heatValue: heat.value,
-      // Reserved: PRNK-001 owns score emitters, AUTH-001 the authority states, and the
-      // content validator's live count is CONTENT's — the formatter prints n/a / none.
+      // Still reserved, on purpose. PRNK-002 wires the executor's score *port* — `createPrankScoreBridge`
+      // accumulates the awards and publishes the existing `score.awarded` payload `packages/ui`'s score box already
+      // mirrors — but this overlay slot is SCI-001's deliverable ("the overlay stops printing `score: null`",
+      // `docs/ws4/01_sequence.md` §2 order 3). Filling it here would spend another row's cell and leave row 3
+      // looking already-shipped. AUTH-001's authority states and CONTENT's live validator count stay null too.
       score: null,
       authorities: null,
       contentErrors: null,
@@ -1206,6 +1406,20 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         `colliders: ${String(propColliders.colliders.length)} of ${String(contentProps.length)} props`,
       );
     }
+    // PRNK-002: INT-001's smoke step asks that "the prop prompt appears in the debug overlay", and the reach and
+    // facing numbers its WS4 check wants are on the same line — sourced from the system's own snapshot rather than
+    // from a second listener on the event INT-001 exists to own (see `interactOverlaySegment`). Unlike `colliders:`
+    // this segment is unconditional: `interact: none (out_of_reach nearest=prop.…)` is the answer to the question
+    // the smoke check is really asking, not an empty row worth suppressing.
+    //
+    // It is swapped in *before* `input:` deliberately. INP-001's overlay assertion reads its segment to the end of
+    // the line, so a segment the shell appends has to land ahead of it — the same "a new segment must not eat the
+    // tail" rule `withContentSegment` exists for, one notch further down the line.
+    overlayText = withOverlaySegment(
+      overlayText,
+      "interact:",
+      interactOverlaySegment(interactionPrompt.snapshot()),
+    );
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
     // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
@@ -1235,6 +1449,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     physics,
     heat,
     playerMovement,
+    // PRNK-002. The registry is handed over through `prankRegistryFor`'s one-method view on purpose: the field is
+    // there so a test can see which pack records reached the executor, not so anything outside `apps/web` can call
+    // `start`/`register` and be a second start path (D-743 forbids exactly that).
+    prankRegistry: prankRegistryFor(prankExecutor),
+    interaction: interactionPrompt,
     save,
     hud,
     cutscene,
@@ -1369,6 +1588,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // page-wide dead click target and the parked framing is a camera the player cannot get back — and
       // `main.ts` re-boots on hot reload, so a leaked veil would be permanent, not one reload's worth. The park
       // goes before the renderer it sends to, for the same reason the HUD goes before it (UI-001).
+      // PRNK-002: a bus listener like the cutscene trigger's, and released for the same reason — `main.ts` re-boots
+      // on hot reload, and a listener left behind would spawn VFX from the dead mount's renderer into whichever
+      // adapter is mounted next. It goes first among these because it is the only one that touches `renderer`
+      // without owning it (UI-001's ordering rule: listeners before the thing they send to).
+      unsubscribePrankEffect();
       unsubscribeCutsceneTrigger();
       cutsceneShots.clear();
       cutsceneCameraPark.dispose();
