@@ -112,6 +112,11 @@ below is a projection — each row names either a log or a test line.
 | e2e | `pnpm test:e2e` | **exit 0** — **21 passed (1.7 m)** (`/tmp/f_e2e.log`) |
 | Container | `pnpm docker:build` | **not run here** — same gap WRLD-005 N1 recorded; CI's job is the evidence |
 
+The battery was **re-run against the committed tree** (`c0fa3b2` + `93f0293`, clean working tree) at 16:07–16:10Z and came
+back the same: `@rbr2/web` and `@rbr2/character-designer` typecheck 0 each, full `pnpm typecheck` 0, unit 1,718, integration
+123, content 0, assets 0, build 0, e2e 21 passed (`/tmp/prnk2_gates.log`). `pnpm lint` exit 0 was measured minutes earlier
+on the identical code tree (`/tmp/g_lt.log`); the only edits between that run and the commit were markdown.
+
 Every census move is explained, which is the only reason the numbers are worth printing:
 
 - **unit 1,690 → 1,718 (+28)**: `apps/web/src/prank-wiring.test.ts` is the only new unit file and it holds 28 `it`
@@ -215,9 +220,10 @@ No `packages/shared/**`, no `packages/game-core/**`, no `packages/renderer/**`, 
 
 ### Commit and PR hygiene
 
-- **Two commits.** `c0fa3b2` `feat(web): wire the prank executor and interaction prompt into boot [PRNK-002]` carries the
-  eight code files; the docs commit that carries this document — `docs(PRNK-002): record verification, gaps and tracker state
-  [PRNK-002]` — carries the `docs/packets/LOG.md` entry and the `PACKETS.md` rows.
+- **Three commits.** `c0fa3b2` `feat(web): wire the prank executor and interaction prompt into boot [PRNK-002]` carries the
+  eight code files; `93f0293` `docs(PRNK-002): record verification, gaps and tracker state [PRNK-002]` carries this document,
+  the `docs/packets/LOG.md` entry and the `PACKETS.md` rows; the third, `docs(PRNK-002): record the post-commit gate re-run
+  [PRNK-002]`, adds only the re-run paragraph under *Gates, measured on the final tree*.
 - **No PR exists yet, and this document does not claim one.** `gh` is not installed on this box and there is no
   `GITHUB_TOKEN`, so the branch is pushed and the finished PR body is handed over in chat for a human to open (AGENTS §1).
   If the push had failed, this bullet would say so instead.
