@@ -216,6 +216,31 @@ function boundCharacterIds(): string[] {
   return ids.sort();
 }
 
+/**
+ * The characters the crowd wears — CRWD-001 SC-6's `tags: ["crowd"]` selection, read off the pack the same way
+ * {@link boundCharacterIds} reads its own claim.
+ *
+ * A booted page has bound the students since [CRWD-001](../docs/packets/CRWD-001.md): each live member is an entity
+ * wearing `char.generic_student`, whose bundle `assets/characters/manifest.json` does not ship (**F-2**). So the
+ * entities that fall back are no longer one-per-bound-record: they are one per bound record **plus one per live
+ * student**, and students arrive and retire on D-749's schedule while a case runs. The two fallback cases below
+ * therefore assert the distinct asset ids and each entry's own fields, never a count derived from the pack.
+ */
+function crowdTaggedCharacterIds(): string[] {
+  const charactersDir = join(REPO_ROOT, "packages", "content", "json", "characters");
+  const ids: string[] = [];
+  for (const file of readdirSync(charactersDir)) {
+    if (!file.endsWith(".json")) continue;
+    const pack = JSON.parse(readFileSync(join(charactersDir, file), "utf8")) as {
+      characters?: readonly { id: string; tags?: unknown }[];
+    };
+    for (const record of pack.characters ?? []) {
+      if (Array.isArray(record.tags) && (record.tags as unknown[]).includes("crowd")) ids.push(record.id);
+    }
+  }
+  return ids.sort();
+}
+
 // ------------------------------------------------------------------------------------- the page's own seams
 
 /** `ThreeRenderer.getCameraState()`'s return, narrowed to what a gesture moves. */
@@ -707,26 +732,36 @@ test("a page that cannot fetch the character models loses those pixels, and keep
     );
   }
   const bound = [...boundCharacterIds()].sort();
+  // Distinct asset ids, and per-entry reasons, rather than one list the pack sizes: since CRWD-001 every live student
+  // is its own fallback entry wearing one shared record, and how many are live moves while this case runs. The stable
+  // claim is that the characters the page binds — placed, player, and crowd — are all named.
+  const expectedAssetIds = [...new Set([...bound, ...crowdTaggedCharacterIds()])].sort();
   expect(
     {
       instances: visual.instances,
       rigInstanceCount: visual.rigInstanceCount,
-      assetIds: fallbackAssetIds(visual),
-      reasons: visual.fallbacks.map((fallback) => fallback.reason).sort(),
+      assetIds: [...new Set(fallbackAssetIds(visual))].sort(),
       source: visual.source,
       bound,
     },
     // The whole report goes in the message: when this fails, the counts and reasons *are* the diagnosis.
-    `expected no instances and one named fallback per bound character (${bound.join(", ")}); saw ${JSON.stringify(visual)}`,
+    `expected no instances and one named fallback for every character the page binds (${expectedAssetIds.join(
+      ", ",
+    )}); saw ${JSON.stringify(visual)}`,
   ).toEqual({
     instances: 0,
     rigInstanceCount: 0,
-    assetIds: bound,
-    // `"load"` is `character-visuals.ts:65`'s reason for a fetch that failed — which is what an aborted route is.
-    reasons: bound.map(() => "load"),
+    assetIds: expectedAssetIds,
     source: true,
     bound,
   });
+  // At least one entry per named asset, each with the adapter's own taxonomy: `"load"` is
+  // `character-visuals.ts:65`'s reason for a fetch that failed — which is what an aborted route is.
+  expect(visual.fallbacks.length, JSON.stringify(visual)).toBeGreaterThanOrEqual(expectedAssetIds.length);
+  for (const fallback of visual.fallbacks) {
+    expect(fallback.reason, JSON.stringify(fallback)).toBe("load");
+    expect(fallback.detail, JSON.stringify(fallback)).not.toBe("");
+  }
 
   // The differential. Same box, same rule, same constants as the case above: this one has to land *under* the
   // floor the served page clears. Measured `0` against that floor's `10 826`.
@@ -750,23 +785,26 @@ test("the fallback is named on screen, not merely counted", async ({ page }) => 
     .poll(segment, { timeout: 30_000 })
     .toMatch(/chars: 0 rigs · 0 instances · \d+ fallbacks \(/);
 
-  const named = await segment();
+  const { count: fallbackCount, named } = await readNamedPair(page, segment);
   const bound = [...boundCharacterIds()].sort();
+  // Every character the page binds, and so every character the panel has to name: the placed and player records, plus
+  // the crowd-tagged record CRWD-001 binds for the students.
+  const expectedIds = [...new Set([...bound, ...crowdTaggedCharacterIds()])].sort();
   // The same plural rule `boot.ts:1047 counted()` applies, so the expected text is derived, not typed in.
   const counted = (count: number, noun: string): string =>
     `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
   expect(named, `the overlay does not count every fallback: ${named}`).toContain(
-    `${counted(bound.length, "fallback")} (`,
+    `${counted(fallbackCount, "fallback")} (`,
   );
 
   // …and it *names* one of them, counting the rest: the segment is deliberately short (`first.assetId` plus
   // `+N more`), which is why the claim asserted here is "at least one named, the remainder counted" rather
   // than "every id on screen". The full list is asserted against the report below.
-  const namedIds = bound.filter((id) => named.includes(id));
-  expect(namedIds, `the overlay names none of ${bound.join(", ")}: ${named}`).not.toHaveLength(0);
-  if (bound.length > namedIds.length) {
+  const namedIds = expectedIds.filter((id) => named.includes(id));
+  expect(namedIds, `the overlay names none of ${expectedIds.join(", ")}: ${named}`).not.toHaveLength(0);
+  if (fallbackCount > namedIds.length) {
     expect(named, `the overlay leaves out fallbacks without counting them: ${named}`).toContain(
-      `+${String(bound.length - namedIds.length)} more`,
+      `+${String(fallbackCount - namedIds.length)} more`,
     );
   }
 
@@ -775,13 +813,38 @@ test("the fallback is named on screen, not merely counted", async ({ page }) => 
   // <reason>: <detail>` (`boot.ts:1030-1037`).
   const messages = (await readReport(page))?.messages ?? [];
   const characterLines = messages.filter((message) => message.includes("character-visuals"));
-  for (const id of bound) {
+  for (const id of expectedIds) {
     expect(
       characterLines.filter((message) => message.includes(id)),
       `report.messages carries no character-visuals line naming ${id}: ${JSON.stringify(characterLines)}`,
     ).not.toHaveLength(0);
   }
 });
+
+/**
+ * The panel's fallback count and the segment it is printed in, read as one pair.
+ *
+ * Since CRWD-001 the count is per *entity* — one per bound record plus one per live student — and students arrive and
+ * retire on D-749's schedule while a case runs. Reading the report and the segment separately would let a student
+ * admitted in between look like a panel that miscounts, so both come from the same poll turn.
+ */
+async function readNamedPair(page: Page, segment: () => Promise<string>): Promise<{ count: number; named: string }> {
+  const countedIn = (count: number, noun: string): string => `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
+  const pair = async (): Promise<{ count: number; named: string }> => {
+    const report = await readCharacterReport(page);
+    return { count: report?.fallbacks.length ?? 0, named: await segment() };
+  };
+  await expect
+    .poll(
+      async () => {
+        const latest = await pair();
+        return latest.named.includes(`${countedIn(latest.count, "fallback")} (`);
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(true);
+  return pair();
+}
 
 test("a left-drag orbits the camera by exactly the pixels it travelled", async ({ page }) => {
   await refusePointerLock(page);

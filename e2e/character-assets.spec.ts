@@ -125,6 +125,32 @@ function boundCharacterIds(): string[] {
   return ids.sort();
 }
 
+/**
+ * The characters the crowd wears: every record the pack tags `crowd`.
+ *
+ * [CRWD-001](../docs/packets/CRWD-001.md) SC-6 put this selection in `apps/web` (`crowdAssetIdFor` in
+ * `renderer-setup.ts`), and this is its mirror read the same way the file reads `boundCharacterIds` — from the pack
+ * files, not from the app, since `e2e/**` stays outside the composition root's boundary. It is needed here because a
+ * booted page now *binds* the crowd-tagged record as well as the placed and player ones, and
+ * `assets/characters/manifest.json` ships two bundles, not three: `char.generic_student` has no bytes
+ * (`docs/packets/CRWD-001.md` **F-2**), so the students land on the named box fallback by design. Assertions about a
+ * healthy page therefore allow crowd fallbacks and forbid anyone else's.
+ */
+function crowdTaggedCharacterIds(): string[] {
+  const charactersDir = join(REPO_ROOT, "packages", "content", "json", "characters");
+  const ids: string[] = [];
+  for (const file of readdirSync(charactersDir)) {
+    if (!file.endsWith(".json")) continue;
+    const pack = JSON.parse(readFileSync(join(charactersDir, file), "utf8")) as {
+      characters?: readonly { id: string; tags?: unknown }[];
+    };
+    for (const record of pack.characters ?? []) {
+      if (Array.isArray(record.tags) && (record.tags as unknown[]).includes("crowd")) ids.push(record.id);
+    }
+  }
+  return ids.sort();
+}
+
 /** The boot the overlay assertion runs against: authoritative WebGL2, pinned quality, panel on. */
 async function bootPinned(page: Page): Promise<void> {
   await page.goto("/?renderer=webgl2&quality=low&debug=1", { waitUntil: "domcontentloaded" });
@@ -244,10 +270,29 @@ test("a booted page names its character visuals on the debug overlay, at the pin
     new RegExp(`chars: ${String(bound)} rigs · ${String(bound)} instances`),
   );
   const text = (await overlay.textContent()) ?? "";
-  // Every bound character's asset is committed and served — case one is the half that makes that true — so
-  // nothing should be claiming a fallback. Red here with a name in it is the named-fallback path working: read
-  // which asset, then whether it was served.
-  expect(text).not.toContain("fallback");
+  // Every bound character's asset is committed and served — case one is the half that makes that true — so no
+  // *bound* character should be claiming a fallback. CRWD-001 changed what "nothing" means: the hallway's students
+  // wear the crowd-tagged record, whose bundle has never been produced (`docs/packets/CRWD-001.md` **F-2**), and the
+  // packet's stop conditions sanction the named box fallback rather than a substitute body. So the exception is named
+  // here instead of the list being assumed empty — red with a stranger's name in it is this line doing its job.
+  const crowdAssets = crowdTaggedCharacterIds();
+  const readFallbacks = () =>
+    page.evaluate(
+      () =>
+        (
+          (globalThis as unknown as { __rbr2__: { renderer: CharacterRendererHandle } }).__rbr2__.renderer
+            .characterVisualReport?.()?.fallbacks ?? []
+        ).map((entry) => ({ entityId: entry.entityId ?? "", assetId: entry.assetId })),
+    );
+  await expect
+    .poll(async () => [...new Set((await readFallbacks()).map((entry) => entry.assetId))].sort(), {
+      timeout: 30_000,
+    })
+    .toEqual(crowdAssets);
+  for (const entry of await readFallbacks()) {
+    // …and each one is a student, not a placed or player record that lost its bytes.
+    expect(entry.entityId, JSON.stringify(entry)).toMatch(/^crowd\./);
+  }
 
   test.info().annotations.push({
     type: "note",
@@ -316,7 +361,11 @@ test("a booted page fetches its own characters and builds every one from the ser
   // `char.roger` descriptor through `__rbr2__.renderer`. Boot now names one entity per bound record
   // (`bootCharacters` in `apps/web/src/boot.ts`), so what is asserted is the page's own entitlement: each bound
   // character's `_body_base` glb and its `_binder` sidecar, and nothing else.
-  const wanted = boundCharacterIds()
+  // Each bound character's `_body_base` glb and its `_binder` sidecar, and nothing else — plus the crowd-tagged
+  // record, which CRWD-001 binds for the students. `assets/characters/manifest.json` ships no bundle for it
+  // (`docs/packets/CRWD-001.md` **F-2**), so those two urls answer with the SPA shell: the *request* is still the
+  // page's own and belongs in this list, and the failed build is asserted as a named fallback below.
+  const wanted = [...new Set([...boundCharacterIds(), ...crowdTaggedCharacterIds()])]
     .flatMap((assetId) => {
       const paths = assetPathsFor(assetId);
       return [paths.glb, paths.binder];
@@ -345,7 +394,13 @@ test("a booted page fetches its own characters and builds every one from the ser
   // an asset already in use would read here as fewer rigs than instances — the distinction the panel prints.
   expect(report?.rigInstanceCount, "one rig per distinct bound asset").toBe(bound);
   expect(report?.instances).toBe(bound);
-  expect(report?.fallbacks, JSON.stringify(report?.fallbacks ?? [])).toEqual([]);
+  // Not `toEqual([])`: the students are bound too, and the bundle they were given has no bytes (**F-2**), so they
+  // land on the named box fallback. What stays true, and what this line exists to catch, is that *nobody else* does.
+  const crowdAssets = crowdTaggedCharacterIds();
+  expect([...new Set((report?.fallbacks ?? []).map((entry) => entry.assetId))].sort()).toEqual(crowdAssets);
+  for (const entry of report?.fallbacks ?? []) {
+    expect(entry.entityId ?? "", JSON.stringify(entry)).toMatch(/^crowd\./);
+  }
 
   // Exactly the files the assets are made of, in the layout the manifest names — the Network-panel half of the
   // packet's step 2, and the reason case one's byte check is not the whole story: that proves the urls answer,
@@ -400,11 +455,19 @@ test("an unreachable character tree names every bound character instead of falli
           .characterVisualReport?.() ?? null,
     );
 
+  // Distinct asset ids rather than one entry per fallback: with the crowd bound, several *entities* wear one record,
+  // so the claim asserted is "every character the page binds is named" — the placed and player records plus the
+  // crowd-tagged one (**F-2** is why the students are the ones with nothing to load).
+  const namedAssets = [...new Set([...boundCharacterIds(), ...crowdTaggedCharacterIds()])].sort();
   await expect
-    .poll(async () => (await readReport())?.fallbacks.map((entry) => entry.assetId).sort() ?? [], {
-      timeout: 30_000,
-    })
-    .toEqual(boundCharacterIds());
+    .poll(
+      async () =>
+        [...new Set((await readReport())?.fallbacks.map((entry) => entry.assetId) ?? [])].sort(),
+      {
+        timeout: 30_000,
+      },
+    )
+    .toEqual(namedAssets);
 
   const report = await readReport();
   // Nothing was built: the box fallback draws the entity's descriptor, it does not produce rig instances.
@@ -417,13 +480,19 @@ test("an unreachable character tree names every bound character instead of falli
     expect(entry.detail, JSON.stringify(entry)).not.toBe("");
   }
 
-  // The panel says it too. The shell names the first fallback and counts the rest, so this asserts the count and
-  // the one name the shell prints — the report above is what names them all.
+  // The panel says it too. The shell names the first fallback and counts the rest, so the arithmetic asserted here is
+  // the segment's own: the count it prints, the one name it prints, and `+N more` for the remainder. It is *not*
+  // `boundCharacterIds().length` any more, because with the crowd bound the number of entities that fell back is the
+  // bound records plus one per live student — and students arrive and retire while this case runs.
   const segment =
     (((await page.locator("#debug-root").textContent()) ?? "").match(/chars:[^|]*/) ?? [""])[0] ?? "";
-  expect(segment).toContain(`${String(boundCharacterIds().length)} fallbacks`);
-  expect(segment, `panel segment: ${segment}`).toContain(report?.fallbacks[0]?.assetId ?? "");
-  expect(segment).toContain(`${String(boundCharacterIds().length - 1)} more`);
+  const printed = /· (\d+) fallbacks \(/.exec(segment);
+  expect(printed, `panel segment: ${segment}`).not.toBeNull();
+  const printedCount = Number(printed?.[1] ?? "0");
+  expect(printedCount, `panel segment: ${segment}`).toBeGreaterThanOrEqual(namedAssets.length);
+  const namedOnPanel = namedAssets.filter((id) => segment.includes(id));
+  expect(namedOnPanel, `the overlay names none of ${namedAssets.join(", ")}: ${segment}`).not.toHaveLength(0);
+  expect(segment, `panel segment: ${segment}`).toContain(`+${String(printedCount - 1)} more`);
 
   expect(errors).toEqual([]);
 });

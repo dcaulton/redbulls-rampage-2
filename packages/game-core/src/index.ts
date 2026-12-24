@@ -231,3 +231,26 @@ export {
 
 export { PLAYER_MOVE_TUNING, type PlayerMoveTuning } from "./player/tuning";
 
+// CRWD-001: the zone crowd (D-749). The system and its tuning cross together for the same reason the
+// movement tuning does — the shipped `crowd` block authors a *shape* (count, window, route) and no speed,
+// so `CROWD_WALK_SPEED_MPS` is the number the shell hands in and a caller has to be able to see where it
+// came from (`docs/packets/CRWD-001.md` F-1). `crowdArrivalTimesSeconds` is exported because D-749's
+// release rule is prose turned into arithmetic, and pinning the arithmetic directly beats inferring it from
+// how many students happen to be on screen.
+export {
+  createCrowdSystem,
+  crowdIdPrefixFor,
+  type CrowdMember,
+  type CrowdSnapshot,
+  type CrowdSystem,
+  type CrowdSystemOptions,
+} from "./crowd/crowd-system";
+
+export {
+  CROWD_INITIAL_BATCH,
+  CROWD_WALK_SPEED_MPS,
+  crowdArrivalTimesSeconds,
+  type CrowdPriority,
+} from "./crowd/tuning";
+
+
