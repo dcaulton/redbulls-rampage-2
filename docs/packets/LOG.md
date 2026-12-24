@@ -1368,3 +1368,69 @@ it, and the veil's real job is the pointer that gesture gate does not cover: `at
 click no sim gate reaches. `cd8621c` restates C2-5, rewrites F-3 as the true observation, corrects this entry's
 skip-affordance paragraph and the tracker row, and re-runs the whole gate set against the corrected tree with
 unchanged results. Recorded rather than quietly amended: a rationale that never existed deserves the reader's attention.
+
+## INT-001 — the "is there something to press" question gets an owner, and the half of the row that shows it waits for PRNK-002 (branch `task/INT-001-interaction-prompt`, cut from `main` at `57f10dd` (PR #52, the Wave 4 plan); **pushed**, PR **not opened** — this box has no `gh` CLI and no `GITHUB_TOKEN`, so the compare link and the finished body are handed over by hand, AGENTS §1)
+
+**What is on the branch.** `packages/game-core/src/interaction/` — `tuning.ts` (39 lines), `targeting.ts` (245),
+`interaction-prompt-system.ts` (965) and its 42-test file beside it — plus one export block in the package index
+(26 names: 10 values, 16 types). Nothing else. The behaviour is the one D-740…D-745 describe: one `FixedLoopSystem`
+answers "is there something to press", it is the only publisher of `interaction.prompted`, and it is the only thing
+that turns an `interact` edge into one `PrankExecutor.start`. Three of its choices are worth stating because they are
+where an implementation would normally go wrong. **Eligibility is gated before anything is measured**, in
+hook → reach → facing order: given the twelve `interactable: true` records of `hallway_north_1.json` and the two prank
+ids the pack ships, exactly **one** candidate is eligible, and the nearer `prank.locker_open` locker is refused while
+`nearestTargetId` still names it — a nearest-of-all-props rule would prompt locked lockers and classroom doors, which
+is what the fixture is there to catch. **Reach and facing are arithmetic against exported constants** (1.8 m
+horizontal, dot ≥ 0.35) rather than a raycast or a physics overlap, so the module keeps `game-core`'s no-Rapier,
+no-`three` boundary and one scan allocates nothing. **The copy is joined from the records** —
+`` `${requiredVerb} — ${displayName}` `` — and asserted as the shipped string `E — Fire Alarm Pull Station` rather
+than a fixture's.
+
+**Gate measurements on the final tree**, each re-run detached with a recorded exit code after earlier foreground
+attempts died with the terminal (exit 129, a launch artifact): lint `eslint .` exit 0 with no diagnostics · typecheck
+every workspace plus the root test project exit 0, and `tsc -p packages/game-core/tsconfig.json --noEmit` exit 0 on
+its own · unit **76 files / 1,690 tests** (+1 file / **+42 tests** over CUT-002's 75 / 1,648 — the whole delta is
+`interaction-prompt-system.test.ts`; no existing test touched, skipped or renamed) · integration **17 files / 113
+tests, unchanged** · content **13 files / 455 records / 0 errors / 13 warnings** (the inherited ledger, none added;
+`packages/content/json/**` an empty diff) · assets **1 manifest / 2 entries / 0 errors / 0 warnings** · build exit 0 ·
+**e2e 21 / 21 in 1.7 m, 0 failed, 0 skipped**, `e2e/**` an empty diff. The container gate is **not run** — no
+`docker` CLI on this box, `deploy/**` untouched.
+
+**The scope decision, recorded as DEV-1.** Two of this row's four bullets are shell work — construct the system in
+`apps/web/src/boot.ts`, print it in a `?debug=1` `interact:` segment — and neither is implemented here, so no shell
+file is touched and **nothing is visible to review on this PR**. The block is measured:
+`packages/content/src/index.ts` exports `SHIPPED_ZONES` / `SHIPPED_PROPS` / `SHIPPED_CHARACTERS` /
+`SHIPPED_CUTSCENES` and **not** `SHIPPED_PRANKS`, which D-745 assigns to PRNK-002, and
+`grep -rn createPrankExecutor apps/web/src` is empty — `boot()` builds the loop, the bus, the player, the renderer and
+the HUD, and no executor. The prank records themselves exist (`pranks: 2`) and `PrankExecutor` is complete, so what is
+missing is exactly the two objects this system's `registry` and `startPrank` ports were shaped to receive. Wiring it
+today would mean a prompt that appears over the fire alarm and does nothing when `E` goes down — the
+locked-locker-prompting defect reintroduced from the other side, and the wave's first ALIVE-1 smoke written against a
+toy start port instead of the real executor. The packet's *Deferred* section carries the paste-ready `boot()`
+construction, the port-by-port mapping, the `interact:` segment format against `formatDebugOverlay`'s real shape, and
+the two constraints on whoever pastes it: no "re-publish the prompt" timer, and no subscriber that re-emits
+`interaction.prompted`.
+
+**Three findings, and one correction to make before reading the row.** **F-2**: `packages/ui/src/hud-state.ts:228`
+clears the prompt when `HUD_PROMPT_TTL_MS` lapses, which makes the TTL quietly a cancel key — a producer that
+re-asserted the prompt at loop rate would pin the chip open, re-drive its entry animation at 60 Hz, and make "clears
+within one tick of leaving the target" unsatisfiable in the browser no matter what the interaction system did. That is
+why publication here is change-driven (one event for a standing player, over 1 tick or 300). Nothing in the repo
+enforces that rule on a future producer, so the wiring packet is asked to assert ≤ 2 events through the real bus into
+the real HUD reducer. **CR-4-1 stays a request, not a decision**: `interaction.cleared` is still absent from
+`GameEventMap`, so clearing is the second `interaction.prompted` carrying `prompt: ""` beside the ids of the prop being
+left — one publisher, no invented event, and a two-line body change if Architecture rules the other way. **F-3** is
+the correction: the integration suite is **17 files / 113 tests**, exactly what CUT-002 recorded at this wave's
+opening, and the "45 files / 734 tests" baseline this packet's own draft carried appears nowhere in `docs/ws4/**`,
+`docs/packets/**` or `PACKETS.md`. Read gate **G4**'s `shell: prompt` cell against 17 / 113 — and note it has never
+been filled: no file in `test/` imports the new system, so `test/hud-mirrors-game-events.test.ts` still hand-emits its
+prompt and this row's integration half is owed with the wiring.
+
+**What this changes for `main`.** Nothing a player can see, and that is DEV-1's point. The debt table's interaction
+line stops reading "no interaction system module exists" and starts reading "the authority exists, nothing shipped
+constructs it". Wave 4's first row stays open until PRNK-002 supplies `SHIPPED_PRANKS` and a constructed executor, at
+which point the wiring, the overlay segment and the integration assertion land together. One question goes up rather
+than down: whether D-741's camera-vs-capsule facing distinction needs its own assertion once a camera exists — this
+system can tell that a facing vector arrived, not whose forward it was.
+
+
