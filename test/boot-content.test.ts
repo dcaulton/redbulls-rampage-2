@@ -333,14 +333,19 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
       `(${String(UNZONED_PROPS.length)} global + ${String(ZONE_FED_PROPS.length)} zone)`,
     );
 
-    // Every render entity is a prop, the player, or a character Content places (PLY-005): colliders are
-    // bodies, not render entities, so the two lists stay distinguishable (`propEntities` reads renderer calls
-    // only, never the world). PLY-005 widened this from "prop or player" — a placed character is a third kind
-    // of render entity, and the body count below is what shows it brought no collider with it.
+    // Every render entity is a prop, the player, a character Content places (PLY-005), or a student the crowd sim
+    // owns (CRWD-001): colliders are bodies, not render entities, so the two lists stay distinguishable
+    // (`propEntities` reads renderer calls only, never the world). PLY-005 widened this from "prop or player" — a
+    // placed character is a third kind of render entity, and the body count below is what shows it brought no
+    // collider with it. CRWD-001 adds the fourth kind on the same terms: crowd entities arrive under the sim's own
+    // `crowd.` prefix — never `prop.`, never a placed character id — and the body count below is what shows they
+    // brought no colliders either. What the students themselves must look like is
+    // `test/crowd-boot-render.test.ts`'s business, not this census's.
     expect(
       rig.renderer.calls.entities.every(
         (entity) =>
           (entity.entityId as string).startsWith("prop.") ||
+          (entity.entityId as string).startsWith("crowd.") ||
           entity.entityId === PLAYER_ENTITY_ID ||
           PLACED_SHIPPED_CHARACTER_IDS.has(entity.entityId as string),
       ),

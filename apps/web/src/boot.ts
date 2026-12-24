@@ -29,6 +29,8 @@ import { createCutsceneScreen } from "./cutscene-screen";
 import { PAUSE_CATCH, subscribeBustedCutsceneTrigger } from "./cutscene-trigger";
 import {
   GameEventBus,
+  createCrowdSystem,
+  crowdIdPrefixFor,
   createFixedLoop,
   createHeatSystem,
   createInteractionPromptSystem,
@@ -40,6 +42,7 @@ import {
   debugOverlayIdentity,
   formatDebugOverlay,
   formatDebugOverlayError,
+  type CrowdSystem,
   type FixedFrameInfo,
   type FixedLoop,
   type FixedLoopSystem,
@@ -69,7 +72,11 @@ import { attachPointerLockRequest, cameraGestureCommands, type PointerLockReques
 import {
   bootActiveZones,
   characterFeetY,
+  crowdAssetIdFor,
+  crowdBlockForActiveZone,
+  crowdCharacterEntities,
   createRendererAdapter,
+  DEFAULT_BOOT_ZONE_ID,
   hallwayFallbackStub,
   packZoneIds,
   placedCharacterEntities,
@@ -153,6 +160,15 @@ export interface GameHandle {
    * chip (`onAction` is reserved for the pause key), it is how a test and the dev console see the offer.
    */
   readonly interaction: InteractionPromptSystem;
+  /**
+   * CRWD-001: the zone's crowd — D-749's release schedule and route follower, registered on the fixed loop behind
+   * the cutscene gate. Exposed for {@link GameHandle.interaction}'s reason: `snapshot()` is the observable half of
+   * the wiring (who is on the route, where, and who just retired), and it is the same object the `crowd:` segment
+   * and the per-frame entity writes are built from, so a test or a dev console reads what the screen is being
+   * shown rather than a recomputed copy. It is also the seam a zone transition would re-seed through —
+   * `setActive(false)` holds the population down without dropping the system (finding F-5).
+   */
+  readonly crowd: CrowdSystem;
   readonly save: SaveService;
 
   /**
@@ -1205,6 +1221,54 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     }
   });
 
+  /**
+   * CRWD-001: the crowd — D-749's arrival schedule and the route follower, fed entirely by content, driving
+   * render-only entities.
+   *
+   * Fed by the zone boot actually activated: `bootZones` is what `setActiveZones` is handed, and its weight-1
+   * entry is the zone the player is standing in. D-749 is one zone's crowd per zone and this packet's D1 is one
+   * system instance, so a zone change mid-session does not re-seed the crowd (finding F-5) — a follow-up re-seeds
+   * through `GameHandle.crowd`, which is why the handle carries the system at all.
+   *
+   * A zone that populates no `crowd` block, or populates a target count of zero, still gets a system: with
+   * `targetCount: 0` it holds no members, the overlay says nothing (exit criterion SC-8), and the wiring is not a
+   * branch. Nothing here can invent a student — `crowdBlockForActiveZone` reads the record or returns null, and
+   * the numbers that reach the sim are the ones `packages/content/json/zones/*.json` states. A malformed block is
+   * inert rather than fatal, which is D-724's division of labour: `content:validate` refuses it, the shell
+   * populates nobody.
+   *
+   * The id prefix is game-core's own rule (`crowdIdPrefixFor`), so `crowd.hallway_north_1.0` is minted where it is
+   * minted and `apps/web` never builds a `crowd.*` string by hand (D-000-6) — and never a `char.*` one, because
+   * six students share one character record (decision D2).
+   */
+  const crowdSource = crowdBlockForActiveZone(bootZones, contentZones);
+  /** The zone the boot line names when the pack populates none — the boot zone, by boot's own decision. */
+  const crowdZoneLabel =
+    crowdSource?.zoneId ?? bootZones.find((zone) => zone.weight === 1)?.zoneId ?? DEFAULT_BOOT_ZONE_ID;
+  /** The `char.*` id the students are drawn as; `null` is the capsule fallback {@link crowdAssetIdFor} explains. */
+  const crowdAssetId = crowdAssetIdFor(contentCharacters);
+  const crowdWindowSeconds = crowdSource?.block.arrivalWindowSeconds ?? null;
+  const crowd = createCrowdSystem({
+    targetCount: crowdSource?.block.targetCount ?? 0,
+    ...(crowdWindowSeconds === null ? {} : { arrivalWindowSeconds: crowdWindowSeconds }),
+    priority: crowdSource?.block.priority ?? "normal",
+    route: crowdSource?.block.routes ?? [],
+    idPrefix: crowdIdPrefixFor(crowdZoneLabel),
+  });
+  // Said once, on the stage that reads the pack, the way `character-binding:` reports a pack with no player:
+  // D-723's rule is that what a pack holds is visible on the panel. An absent crowd is not a fault — plenty of
+  // zones hold nobody — so that branch says "none authored" rather than warning. The numbers are the block's own,
+  // not the system's, because the system filters an unusable route to inertness and the line has to say what the
+  // pack asked for either way (finding F-1: the walk speed is not authored, so it is not on this line).
+  messages.push(
+    crowdSource === null
+      ? `crowd: none authored for ${crowdZoneLabel} — no students populated`
+      : `crowd: ${crowdSource.block.targetCount} in ${crowdSource.zoneId}` +
+        ` over ${crowdWindowSeconds ?? "default"} s · priority ${crowdSource.block.priority}` +
+        ` · route ${crowdSource.block.routes.length} waypoints` +
+        ` · asset ${crowdAssetId ?? "capsule fallback (no crowd-tagged character record)"}`,
+  );
+
   // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
   // that freeze lands, and it lands by not ticking the systems the loop owns: no gameplay system
   // reads `simulationPaused`, and the cutscene package never learns what Rapier is (07 'Package
@@ -1238,6 +1302,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // — boot adds no throttle of its own.
     simulationGate.gate(interactionPrompt),
     simulationGate.gate(prankExecutor),
+    // CRWD-001: the crowd, last and gated like the rest. It is a simulation system — it advances simulated time
+    // for sixty students and decides who is standing where — so a cutscene holds it shut with everything else
+    // (07:238), and the students resume walking where the timeline left them.
+    //
+    // Ordered last because it depends on nothing here: it reads no physics body, no input edge, and no save. It
+    // is *not* wrapped around `input`'s per-tick marker below, which is deliberately outside the gate.
+    simulationGate.gate(crowd),
   ];
 
   // INP-001: the per-tick input marker, registered first so the systems below read the action state of the
@@ -1437,6 +1508,25 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       "interact:",
       interactOverlaySegment(interactionPrompt.snapshot()),
     );
+    // CRWD-001 (exit criterion SC-8): `crowd: <live> of <target>` — the count the renderer was last told about
+    // and the count the pack is aiming for, both read off the system's own snapshot rather than a second source
+    // the panel could drift from. The pair is the whole point: `crowd: 4 of 6` is a spawner still releasing on
+    // D-749's schedule, `crowd: 6 of 6` is a filled zone, and a live count that never rises towards the target
+    // is the bug this row exists to catch.
+    //
+    // Suppressed when the boot zone populates nobody, for `colliders:`' reason one row up: `crowd: 0 of 0` would
+    // imply a spawner had run and found the zone empty, when the truth is the pack asked for nobody.
+    //
+    // Ahead of `input:` for INP-001's reason: that assertion reads its segment to the end of the line, and a
+    // segment appended after it would be swallowed by the tail (the rule `withContentSegment` exists for).
+    const crowdFrame = crowd.snapshot();
+    if (crowdFrame.target > 0) {
+      overlayText = withOverlaySegment(
+        overlayText,
+        "crowd:",
+        `crowd: ${crowdFrame.live} of ${crowdFrame.target}`,
+      );
+    }
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
     // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
@@ -1475,6 +1565,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // `start`/`register` and be a second start path (D-743 forbids exactly that).
     prankRegistry: prankRegistryFor(prankExecutor),
     interaction: interactionPrompt,
+    crowd,
     save,
     hud,
     cutscene,
@@ -1554,6 +1645,32 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
                 ? playerRenderEntity(PLAYER_ENTITY_ID, player)
                 : playerCharacterRenderEntity(PLAYER_ENTITY_ID, playerAssetId, player),
             );
+            // CRWD-001 (SC-7): the students, re-described every frame. The crowd system ticks in the fixed loop
+            // and makes no renderer call of its own, so this is the only place its positions reach the screen —
+            // and it is a re-describe rather than a spawn for the player's reason: the adapter keeps one visual
+            // per entity id and interpolates between descriptors (`entity-visuals.ts`), so a student that is not
+            // re-described is a student standing where it was last drawn.
+            //
+            // Removals ride the same frame, not a later one: `snapshot().removed` names the ids the *last tick*
+            // retired (`crowd-system.ts`'s tick step 1), and the sim holds that list until its next tick, so a
+            // render-only frame with no tick behind it re-sends a removal that has already landed. That is
+            // harmless by the adapter's own contract — `removeEntity` on an id it never saw or has already
+            // dropped does not throw (`render-three.ts:692`, pinned at `render-three.test.ts:330`) — and it is
+            // why there is no bookkeeping here to send each removal exactly once.
+            //
+            // Outside the sim's ordering on purpose: positions first, retirements second. A retiring id and a
+            // fresh id never collide in one snapshot (a slot is refilled a tick after it empties), so the two
+            // loops cannot race, and inventing a guard for that would be a second statement of a rule the system
+            // already owns.
+            const crowdFrame = crowd.snapshot();
+            for (const entity of crowdCharacterEntities(crowdFrame.members, {
+              assetId: crowdAssetId,
+            })) {
+              renderer.createOrUpdateEntity(entity);
+            }
+            for (const removedId of crowdFrame.removed) {
+              renderer.removeEntity(removedId);
+            }
             // RNDR-004's half of the ownership pair: the frame still carries a complete `CameraState`,
             // because `RenderFrame.camera` requires one and a renderer with no rig of its own must keep
             // working off it, but the framing in it is the boot preset re-described, not a claim. Once the

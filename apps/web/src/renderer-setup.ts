@@ -14,6 +14,9 @@ import {
   type ZoneStub,
 } from "@rbr2/render-three";
 import { PLAYER_CAPSULE } from "@rbr2/physics-rapier";
+// CRWD-001: the crowd member shape, which `crowdCharacterEntities` below converts into render entities. Types
+// only — this module must not gain a game-core runtime dependency for a conversion that reads plain data.
+import type { CrowdMember, CrowdPriority } from "@rbr2/game-core";
 import type {
   ActiveZone,
   CameraState,
@@ -22,6 +25,7 @@ import type {
   RendererBackend,
   RendererCapability,
   RenderEntity,
+  RenderPrimitive,
   Transform,
   Vector3,
   ZoneId,
@@ -303,6 +307,158 @@ export function placedCharacterEntities(
     });
   }
   return entities;
+}
+
+/**
+ * A zone record's `crowd` block, read as data (CRWD-001, decision D3).
+ *
+ * `zone.schema.json` owns what the block *means* — how many students the zone is trying to hold, the window
+ * D-749's release schedule is spread across, and the polyline they walk. This is only the reader, in the
+ * {@link placementOf} house style: a record with no block, or one whose fields are not the schema's shapes,
+ * yields `null` and populates nothing. `tools/content-validate` is what refuses a malformed block; the shell's
+ * job is to be unable to invent a student or a waypoint the record never stated.
+ *
+ * **`routes` is one route, not a list of routes** — D-749 is explicit ("the schema's `routes` is one array of
+ * waypoints, not a list of routes"), and both shipped blocks are a flat `{x,y,z}` sequence. So the field is
+ * returned as the waypoint list it is, keeping the schema's spelling rather than correcting it, so a reader who
+ * compares the two finds the mismatch instead of losing a nesting level.
+ *
+ * `arrivalWindowSeconds` is optional in the schema, so it is `null` when absent rather than defaulted: the
+ * default belongs to `crowdArrivalTimesSeconds` in game-core, which is where the schedule is decided.
+ */
+export interface CrowdBlockSource {
+  readonly targetCount: number;
+  /** `null` when the record does not state one — game-core's schedule owns the default. */
+  readonly arrivalWindowSeconds: number | null;
+  readonly priority: CrowdPriority;
+  /** The one authored polyline, in order. Fewer than two points is inert in game-core, not here. */
+  readonly routes: readonly Vector3[];
+}
+
+/** {@link CrowdBlockSource} off a zone record, or `null` when the record populates no crowd. */
+export function crowdBlockOf(record: Record<string, unknown> | undefined): CrowdBlockSource | null {
+  const crowd = record === undefined ? undefined : record.crowd;
+  if (typeof crowd !== "object" || crowd === null) return null;
+  const { targetCount, arrivalWindowSeconds, priority, routes } = crowd as Record<string, unknown>;
+  // A target that is not a count is not a crowd: refusing the block is what stops `NaN` reaching the system and
+  // a panel printing `crowd: NaN of NaN`. Fractions go down — half a student does not walk.
+  if (typeof targetCount !== "number" || !Number.isFinite(targetCount) || targetCount < 0) return null;
+  const windowStated = arrivalWindowSeconds !== undefined && arrivalWindowSeconds !== null;
+  if (
+    windowStated &&
+    (typeof arrivalWindowSeconds !== "number" ||
+      !Number.isFinite(arrivalWindowSeconds) ||
+      arrivalWindowSeconds < 0)
+  ) {
+    return null;
+  }
+  // The schema's enum is the whole vocabulary; anything else is a content fault, and the inert reading is "no
+  // crowd" rather than a schedule nobody authored.
+  if (priority !== undefined && priority !== "boot" && priority !== "normal") return null;
+  if (!Array.isArray(routes)) return null;
+  const points: Vector3[] = [];
+  for (const point of routes) {
+    if (typeof point !== "object" || point === null) continue;
+    const { x, y, z } = point as Record<string, unknown>;
+    if (typeof x !== "number" || typeof y !== "number" || typeof z !== "number") continue;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    points.push({ x, y, z });
+  }
+  return {
+    targetCount: Math.floor(targetCount),
+    arrivalWindowSeconds: windowStated ? (arrivalWindowSeconds as number) : null,
+    priority: priority === "boot" ? "boot" : "normal",
+    routes: points,
+  };
+}
+
+/**
+ * The boot zone's crowd, and which zone it came from (CRWD-001, decision D1) — `null` when the zone the player
+ * is standing in populates none.
+ *
+ * Weight 1 is how {@link bootActiveZones} marks the zone it decided the player is in; the rest ride at weight 0
+ * and are deliberately not populated, because D-749 is one zone's crowd per zone and CRWD-001 D1 is one system
+ * instance, not one per zone. A zone change mid-session therefore does not re-seed the crowd: that is CRWD-002's
+ * territory, and `GameHandle.crowd` is where a follow-up would re-seed from.
+ */
+export function crowdBlockForActiveZone(
+  activeZones: readonly ActiveZone[],
+  contentZones: readonly Record<string, unknown>[],
+): { readonly zoneId: ZoneId; readonly block: CrowdBlockSource } | null {
+  const active = activeZones.find((zone) => zone.weight === 1) ?? activeZones[0];
+  if (active === undefined) return null;
+  for (const record of contentZones) {
+    if (record.id !== active.zoneId) continue;
+    const block = crowdBlockOf(record);
+    return block === null ? null : { zoneId: active.zoneId, block };
+  }
+  return null;
+}
+
+/**
+ * The `char.*` id the crowd is drawn as, read off the pack (CRWD-001, decision D2).
+ *
+ * Not a hardcoded `char.generic_student`: P5-1's rule is that the pack says who is on screen, and D2's reason
+ * for reading `tags` rather than the sim's mind is that `tags` is the only place a student is *called* a student
+ * — `generic_students.json` carries `["generic","student","crowd"]` and no other shipped record carries it. Pack
+ * order decides, first match wins.
+ *
+ * `null` means the pack has crowd numbers and no crowd body. Nothing here promotes a record to fill the gap:
+ * `boot.ts` says so on its boot line and draws the students as capsules, which is D-735's labelled degradation
+ * rather than a guess at a look.
+ */
+export function crowdAssetIdFor(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+): string | null {
+  for (const record of contentCharacters ?? []) {
+    const id = characterIdOf(record);
+    if (id === null) continue;
+    const tags = record.tags;
+    if (Array.isArray(tags) && (tags as unknown[]).includes("crowd")) return id;
+  }
+  return null;
+}
+
+/**
+ * One render entity per live crowd member, re-described every frame (CRWD-001, decisions D2 / SC-7 / F-3).
+ *
+ * The shape is {@link placedCharacterEntities}' — a `char.*` mesh descriptor, a ground-point transform, the id
+ * as `debugLabel` — with one difference that is the whole packet: these are written **again every frame**,
+ * because the members move. The entity id comes straight from the sim (`crowd.<zone>.<n>`, minted in game-core
+ * from `crowdIdPrefixFor`), and it is not a `char.*` id, because six students share one character *record* —
+ * D-734's "`char.*` id is its entity id" is a rule about records, not about instances of one.
+ *
+ * Positions pass through unchanged: a route waypoint is a ground point (`y = 0` in both shipped routes), which
+ * is the convention the asset already obeys (P5-3), so there is no body height to subtract and no magic number
+ * in `apps/web`. The yaw is the same +Y rotation {@link yawQuaternion} builds for a placement, so a student
+ * faces the way PLY-004's convention says it is facing, and `boot.ts`'s F-3 comment above the frame callback
+ * stays the repository's only statement of that convention.
+ *
+ * With no crowd-tagged record the primitive is a capsule of the player's stand-in size — not because a student
+ * is player-sized, but because nothing in the pack authors a crowd body and `playerRenderEntity`'s capsule is
+ * the one "no asset yet" shape the repository has. `boot.ts` names that fallback on the boot line.
+ */
+export function crowdCharacterEntities(
+  members: readonly CrowdMember[],
+  options: { readonly assetId: string | null },
+): RenderEntity[] {
+  const primitive: RenderPrimitive =
+    options.assetId === null
+      ? {
+          kind: "capsule",
+          radius: PLAYER_CAPSULE.radius,
+          height: 2 * (PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius),
+        }
+      : { kind: "mesh", meshId: options.assetId };
+  return members.map((member) => ({
+    entityId: member.id,
+    primitive,
+    transform: {
+      position: { x: member.position.x, y: member.position.y, z: member.position.z },
+      rotation: yawQuaternion(member.yawRadians),
+    },
+    debugLabel: member.id,
+  }));
 }
 
 /**

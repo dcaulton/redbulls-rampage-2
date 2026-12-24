@@ -1,0 +1,348 @@
+/**
+ * CRWD-001: the crowd reaches the screen.
+ *
+ * `packages/game-core/src/crowd/crowd.test.ts` proves the simulation — D-749's release schedule, the polyline
+ * walker, retirement and re-admission — against a system object. Nothing there proves the half this packet is
+ * about: that a student's position ever becomes an entity descriptor, that a retirement ever becomes a
+ * `removeEntity`, and that the `crowd:` panel row agrees with what the renderer was handed. Those are the
+ * assertions below, in the order a frame does them.
+ *
+ * Why this lives in the integration project (`vitest.integration.config.ts`) rather than next to `boot.ts`: it
+ * imports `@rbr2/content` — the real shipped pack, whose two crowd blocks are the only authored crowd in the
+ * repository — and `@rbr2/testing`'s MockRenderer, and only this project may import the testing package. It also
+ * follows `test/boot-content.test.ts`'s rule that expectations are read off the pack rather than typed as
+ * literals: the zone id, the target count and the character the students wear are all *derived* here, so Content
+ * moving moves the expectation with it. The one literal crowd in this file is the fabricated stage, which this
+ * file owns.
+ *
+ * The fabricated stage exists because of arithmetic, not taste: `zone.hallway_north_1`'s route is 34 m and
+ * `CROWD_WALK_SPEED_MPS` is 1.2, so a shipped student takes ~28 s — 1 700 driven frames — to walk off the end of
+ * it. A 2.4 m two-point route retires in 120 ticks, which is what makes SC-4's despawn, and the re-admission a
+ * tick after it, observable here instead of asserted on trust.
+ */
+import { afterEach, describe, expect, it } from "vitest";
+import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
+import { crowdArrivalTimesSeconds, type CrowdPriority } from "@rbr2/game-core";
+import { MockRenderer } from "@rbr2/testing";
+import { boot, type BootOptions, type GameHandle } from "../apps/web/src/boot";
+import type { CapabilityProbe } from "../apps/web/src/capability";
+
+/** A content record as `main.ts` hands it to `boot()` — unvalidated data, deliberately. */
+type ContentRecord = Record<string, unknown>;
+
+interface Pack {
+  readonly zones: readonly ContentRecord[];
+  readonly props: readonly ContentRecord[];
+  readonly characters: readonly ContentRecord[];
+}
+
+/** The shipped pack, as `main.ts` hands it — same three exports, same order. */
+const SHIPPED: Pack = {
+  zones: SHIPPED_ZONES,
+  props: SHIPPED_PROPS,
+  characters: SHIPPED_CHARACTERS,
+};
+
+/** The default fixed step (DEFAULT_FIXED_STEP_HZ = 60) in milliseconds; one tick per driven frame. */
+const STEP_MS = 1000 / 60;
+
+/** No WebGPU, a WebGL2 context that always exists, 8 cores → tier "medium". */
+const WEBGL2_PROBE: CapabilityProbe = {
+  gpu: undefined,
+  createWebGL2Context: () => ({}),
+  devicePixelRatio: 1,
+  hardwareConcurrency: 8,
+};
+
+/**
+ * A one-student stage: `targetCount: 1` on a two-point, 2.4 m route at the default 1.2 m/s.
+ *
+ * `priority: "boot"` releases it at `t = 0` (D-749's immediate fill), which makes the arithmetic exact: 2.4 m ÷
+ * 1.2 m/s = 2 s = 120 ticks to the terminal waypoint, retirement on the tick after that, re-admission one tick
+ * after that. `arrivalWindowSeconds: 0` is belt-and-braces for the same reason — with one student the schedule is
+ * a single `t = 0` either way.
+ */
+const ONE_STUDENT: Pack = {
+  zones: [
+    {
+      id: "zone.crowd_stage",
+      displayName: "Crowd Stage",
+      crowd: {
+        targetCount: 1,
+        arrivalWindowSeconds: 0,
+        priority: "boot",
+        routes: [
+          { x: 0, y: 0, z: 0 },
+          { x: 0, y: 0, z: 2.4 },
+        ],
+      },
+    },
+  ],
+  props: [],
+  characters: [],
+};
+
+/**
+ * The same stage with no crowd block — SC-8's inert path.
+ *
+ * Absent rather than `targetCount: 0`, because those are different readings of a record: the schema makes the
+ * whole block optional, and a zone that never mentioned a crowd is the common case, not an edge case.
+ */
+const NO_CROWD: Pack = {
+  zones: [{ id: "zone.crowd_stage", displayName: "Quiet Stage" }],
+  props: [],
+  characters: [],
+};
+
+interface Rig {
+  readonly handle: GameHandle;
+  readonly renderer: MockRenderer;
+  readonly overlay: { textContent: string };
+  /** Drive exactly one animation frame — one fixed tick at this step. */
+  frame(): void;
+}
+
+const booted: GameHandle[] = [];
+
+afterEach(() => {
+  for (const handle of booted.splice(0)) handle.dispose();
+});
+
+/**
+ * Boot a pack onto the fake renderer and take the frames under this file's own clock.
+ *
+ * Same shape as `boot-content.test.ts`'s rig, one frame at a time rather than a batch: the retirement assertion
+ * needs to know which frame a `removeEntity` landed on, and a `run(n)` that hides the frames cannot answer that.
+ */
+async function bootPack(pack: Pack): Promise<Rig> {
+  const overlay = { textContent: "" };
+  const renderer = new MockRenderer("webgl2", "medium");
+
+  const handle = await boot({
+    canvas: {} as unknown as HTMLCanvasElement,
+    overlayRoot: {} as unknown as HTMLElement,
+    debugRoot: overlay as unknown as HTMLElement,
+    capabilityProbe: WEBGL2_PROBE,
+    createRenderer: () => renderer,
+    contentZones: pack.zones,
+    contentProps: pack.props,
+    contentCharacters: pack.characters,
+  } satisfies BootOptions);
+  booted.push(handle);
+
+  let clockMs = 0;
+  let pending: ((t: number) => void) | null = null;
+  handle.start({
+    fixedStepMs: STEP_MS,
+    now: () => clockMs,
+    requestFrame: (cb) => {
+      pending = cb;
+      return 1;
+    },
+    cancelFrame: () => {
+      pending = null;
+    },
+  });
+
+  return {
+    handle,
+    renderer,
+    overlay,
+    frame(): void {
+      const next = pending;
+      if (!next) throw new Error("driver loop stopped requesting frames");
+      clockMs += STEP_MS;
+      next(clockMs);
+    },
+  };
+}
+
+/** Every crowd entity id the renderer has been shown, in first-seen order, deduplicated. */
+function crowdEntityIds(renderer: MockRenderer): string[] {
+  const seen: string[] = [];
+  for (const entity of renderer.calls.entities) {
+    const id = String(entity.entityId);
+    if (id.startsWith("crowd.") && !seen.includes(id)) seen.push(id);
+  }
+  return seen;
+}
+
+/** Every crowd id the renderer has been told to drop, in call order, duplicates kept. */
+function crowdRemovedIds(renderer: MockRenderer): string[] {
+  return renderer.calls.removed.map((id) => String(id)).filter((id) => id.startsWith("crowd."));
+}
+
+/** The overlay's `crowd:` segment, or `""` when the panel prints none. */
+function crowdSegment(overlay: { textContent: string }): string {
+  const part = overlay.textContent.split("  ").find((segment) => segment.startsWith("crowd:"));
+  return (part ?? "").trim();
+}
+
+/** The zone boot put the player in — `weight: 1` is how `bootActiveZones` marks its own decision. */
+function bootZoneId(renderer: MockRenderer): string {
+  const zones = renderer.calls.setActiveZones.at(-1) ?? [];
+  const active = zones.find((zone) => zone.weight === 1) ?? zones[0];
+  return String(active?.zoneId ?? "");
+}
+
+/** The boot zone's authored crowd block, read off the pack rather than off the code under test. */
+function packCrowdBlock(zoneId: string): Record<string, unknown> {
+  const record = SHIPPED_ZONES.find((candidate) => String(candidate.id) === zoneId);
+  const crowd = record?.crowd;
+  if (typeof crowd !== "object" || crowd === null) throw new Error(`${zoneId} authors no crowd block`);
+  return crowd as Record<string, unknown>;
+}
+
+/** The crowd-tagged character record the pack offers, or `undefined` when it offers none (decision D2). */
+function crowdTaggedCharacterId(characters: readonly ContentRecord[]): string | undefined {
+  const record = characters.find(
+    (candidate) => Array.isArray(candidate.tags) && (candidate.tags as unknown[]).includes("crowd"),
+  );
+  return record === undefined ? undefined : String(record.id);
+}
+
+describe("CRWD-001 — boot draws the shipped crowd", () => {
+  it("creates one entity per released student, keyed off the sim and wearing the crowd-tagged character", async () => {
+    const rig = await bootPack(SHIPPED);
+    rig.frame();
+
+    // The prefix is derived, not typed: `crowdIdPrefixFor` mints it from the zone boot chose, and the zone boot
+    // chose is what the renderer was told (`weight: 1`). A zone rename in Content moves this expectation with it.
+    const zoneId = bootZoneId(rig.renderer);
+    expect(zoneId.startsWith("zone.")).toBe(true);
+    const prefix = `crowd.${zoneId.slice("zone.".length)}`;
+
+    const ids = crowdEntityIds(rig.renderer);
+    expect(ids.length).toBeGreaterThan(0);
+    // SC-6: these are sim entities, not content entities. Six students share one character *record*, and D-734's
+    // "`char.*` id is its entity id" is a rule about records — minting `char.generic_student` six times would put
+    // six entities under one key, and would also drop the crowd into `character-binding-boot.test.ts`'s NPC census.
+    expect(ids.every((id) => id.startsWith(`${prefix}.`))).toBe(true);
+    expect(ids.every((id) => !id.startsWith("char."))).toBe(true);
+
+    // The look comes from the pack's `tags`, not from a hardcoded id (decision D2): the crowd-tagged record is
+    // what a student is, and pack order decides which record that is.
+    const assetId = crowdTaggedCharacterId(SHIPPED_CHARACTERS);
+    expect(assetId).toBeDefined();
+    const first = rig.renderer.calls.entities.find((entity) => entity.entityId === ids[0]);
+    expect(first?.primitive).toEqual({ kind: "mesh", meshId: assetId });
+
+    // And the transform is the sim's position, unchanged: a route waypoint is a ground point, so there is no body
+    // height for the shell to subtract and no magic number in `apps/web` (decision D4).
+    const member = rig.handle.crowd.snapshot().members.find((candidate) => candidate.id === ids[0]);
+    expect(member).toBeDefined();
+    expect(first?.transform.position).toEqual({
+      x: member?.position.x,
+      y: member?.position.y,
+      z: member?.position.z,
+    });
+  });
+
+  it("staggers the release, and prints the same number on the panel as the renderer is drawing", async () => {
+    const rig = await bootPack(SHIPPED);
+    rig.frame();
+
+    const zoneId = bootZoneId(rig.renderer);
+    const block = packCrowdBlock(zoneId);
+    const target = Number(block.targetCount);
+    expect(target).toBeGreaterThan(1);
+
+    // D-749's arrival schedule as the shell sees it: one tick in, a zone whose priority is not `boot` holds only its
+    // opening batch — the students whose release time is `t = 0`, and nobody else. The batch is derived from the
+    // same schedule the system runs on rather than typed, so it stays Content-driven; the `2` is D-749's own clause
+    // ("the first two students start at t = 0"), and a shell that dumped the whole target on frame one — or released
+    // a single student — goes red here.
+    const visible = crowdEntityIds(rig.renderer).length;
+    expect(String(block.priority)).not.toBe("boot");
+    const openingBatch = crowdArrivalTimesSeconds({
+      targetCount: target,
+      arrivalWindowSeconds:
+        typeof block.arrivalWindowSeconds === "number" ? block.arrivalWindowSeconds : undefined,
+      priority: block.priority as CrowdPriority,
+    }).filter((time) => time === 0).length;
+    expect(openingBatch).toBe(2);
+    expect(visible).toBe(openingBatch);
+    // The number the panel prints is the sim's own `live`, and the renderer has been shown exactly that many.
+    expect(rig.handle.crowd.snapshot().live).toBe(visible);
+    expect(crowdSegment(rig.overlay)).toBe(`crowd: ${visible - crowdRemovedIds(rig.renderer).length} of ${target}`);
+
+    // And the boot line reports what the pack asked for, once, on the stage that read it.
+    const line = rig.handle.report.messages.find((message) => message.startsWith("crowd: ")) ?? "";
+    expect(line).toContain(`${target} in ${zoneId}`);
+    expect(line).toContain(`priority ${String(block.priority)}`);
+    expect(line).toContain(`route ${(block.routes as readonly unknown[]).length} waypoints`);
+    expect(line).toContain(`asset ${String(crowdTaggedCharacterId(SHIPPED_CHARACTERS))}`);
+  });
+
+  it("retires a student at the last waypoint, tells the renderer, and re-admits it a frame later", async () => {
+    const rig = await bootPack(ONE_STUDENT);
+    const student = "crowd.crowd_stage.0";
+
+    // Frame by frame, because the claim is about ordering across two call logs. `lastDescriptorZ` is only ever the
+    // last descriptor from a frame *before* the retirement: on the retirement frame itself the sim reports the
+    // student gone, so whatever lands in that frame — nothing, or, if the loop ever caught up two ticks in one
+    // frame, the fresh arrival — belongs to the second half of this assertion, not the first.
+    let removalFrame = -1;
+    let lastDescriptorZ = Number.NaN;
+    let readmissionZ = Number.NaN;
+    for (let frame = 0; frame < 200; frame += 1) {
+      const calls = rig.renderer.calls;
+      const from = calls.entities.length;
+      const removedBefore = calls.removed.length;
+      rig.frame();
+      const writes = calls.entities.slice(from).filter((entity) => String(entity.entityId) === student);
+      const writeZ = writes.length > 0 ? Number(writes.at(-1)?.transform.position.z) : Number.NaN;
+      if (calls.removed.length > removedBefore) {
+        removalFrame = frame;
+        break;
+      }
+      if (!Number.isNaN(writeZ)) lastDescriptorZ = writeZ;
+    }
+    if (removalFrame >= 0) {
+      for (let frame = removalFrame + 1; frame < 260 && Number.isNaN(readmissionZ); frame += 1) {
+        const calls = rig.renderer.calls;
+        const from = calls.entities.length;
+        rig.frame();
+        const writes = calls.entities.slice(from).filter((entity) => String(entity.entityId) === student);
+        if (writes.length > 0) readmissionZ = Number(writes.at(-1)?.transform.position.z);
+      }
+    }
+
+    // SC-4's despawn is a renderer event, not only a shorter member list: `snapshot().removed` is what reaches
+    // `removeEntity`, and it lands once per retirement.
+    expect(removalFrame).toBeGreaterThanOrEqual(0);
+    expect(crowdRemovedIds(rig.renderer)).toEqual([student]);
+    // The last thing drawn of a retiring student is itself, standing at the route's terminal waypoint — the
+    // one-tick visibility gap `crowd-system.ts`'s tick order is built around. 2.4 is this stage's own route end.
+    expect(lastDescriptorZ).toBeCloseTo(2.4, 6);
+    // And the next descriptor the renderer is given for that id is a fresh arrival back at the head of the route
+    // (z 0, plus the ticks it has walked since), not the body that just walked off the end.
+    expect(readmissionZ).toBeGreaterThanOrEqual(0);
+    expect(readmissionZ).toBeLessThan(0.5);
+
+    // D-749's re-admission condition is "zone still active and target still unmet", and a lapping student is the
+    // same release slot refilled: its lap counter says second lap, and the panel still reads one of one.
+    const snapshot = rig.handle.crowd.snapshot();
+    expect(snapshot.live).toBe(1);
+    expect(snapshot.members.find((member) => member.id === student)?.lap).toBe(1);
+    expect(crowdSegment(rig.overlay)).toBe("crowd: 1 of 1");
+  });
+
+  it("holds nobody and prints nothing for a zone that authors no crowd", async () => {
+    const rig = await bootPack(NO_CROWD);
+    for (let frame = 0; frame < 30; frame += 1) rig.frame();
+
+    // SC-8: the system is still there — `start()` registers seven systems either way — but it is inert, so the
+    // renderer never sees a `crowd.` id and the panel never prints a misleading `crowd: 0 of 0`.
+    expect(crowdEntityIds(rig.renderer)).toEqual([]);
+    expect(crowdRemovedIds(rig.renderer)).toEqual([]);
+    expect(crowdSegment(rig.overlay)).toBe("");
+    expect(rig.handle.crowd.snapshot().target).toBe(0);
+    expect(rig.handle.crowd.snapshot().live).toBe(0);
+    expect(rig.handle.loop?.systemCount()).toBe(7);
+
+    const line = rig.handle.report.messages.find((message) => message.startsWith("crowd:")) ?? "";
+    expect(line).toContain("none authored");
+    expect(line).toContain("zone.crowd_stage");
+  });
+});
