@@ -46,6 +46,11 @@ import hallwayNorth1Props from "../json/props/hallway_north_1.json";
 import northEntranceProps from "../json/props/north_entrance.json";
 import hallwayNorth1Zones from "../json/zones/hallway_north_1.json";
 import northEntranceZones from "../json/zones/north_entrance.json";
+// PRNK-002 (D-745): the prank records `boot()` registers with the executor. Added last, in the same
+// chronological order the rest of this import block grew in, and listed one file at a time like the
+// zone/prop/character pack above — `tools/content-validate` walks `json/pranks/` in ascending file name.
+import fireAlarmPrank from "../json/pranks/fire_alarm.json";
+import pullMyFingerPrank from "../json/pranks/pull_my_finger.json";
 
 export const CONTENT_PACKAGE = "@rbr2/content";
 
@@ -244,4 +249,24 @@ export const SHIPPED_CHARACTERS: readonly Record<string, unknown>[] = Object.fre
   ...packRecords(genericAuthorities, "characters"),
   ...packRecords(genericStudents, "characters"),
   ...packRecords(roger, "characters"),
+]);
+
+/**
+ * The shipped prank records, as the pack holds them (PRNK-002, D-745). See {@link SHIPPED_ZONES} for the
+ * raw-records, frozen, ascending-file-name rules.
+ *
+ * Raw records, not parsed definitions, for the same reason {@link SHIPPED_CUTSCENES} are: the prank grammar
+ * and its parser belong to `@rbr2/game-core` (`packages/game-core/src/pranks/definition.ts`, 04 "Prank
+ * Definitions"), and this package stays behaviour-free (07 "Content architecture"). The composition root
+ * passes these to `boot()`, which hands each record to `parsePrankDefinition` and registers what parses;
+ * `prank.schema.json` is what the shape pass checks them against here.
+ *
+ * Why this export exists at all is D-745: "the prank registry must be built from shipped prank records, not
+ * hard-coded ids". INT-001's prompt system asks a registry one question per prop hook, and until a page could
+ * answer it from pack data there was nothing honest to wire — which is why that packet deferred its own shell
+ * half (DEV-1) rather than hand the system a start port that only prints.
+ */
+export const SHIPPED_PRANKS: readonly Record<string, unknown>[] = Object.freeze([
+  ...packRecords(fireAlarmPrank, "pranks"),
+  ...packRecords(pullMyFingerPrank, "pranks"),
 ]);

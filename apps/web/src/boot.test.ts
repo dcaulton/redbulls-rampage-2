@@ -682,9 +682,11 @@ describe("fixed loop wiring", () => {
     });
 
     // INP-001: `input` is registered first — see `inputSystem` in boot.ts. PLY-004 adds the movement system,
-    // which is gated and registered ahead of physics. The cutscene gate wraps the three sim systems; it must
-    // never wrap `input`.
-    expect(handle.loop?.systemCount()).toBe(4); // input, movement, physics, heat
+    // which is gated and registered ahead of physics. The cutscene gate wraps the simulation systems; it must
+    // never wrap `input`. PRNK-002 adds the two systems INT-001 and CORE-002 shipped but nobody constructed:
+    // the interaction prompt system and the prank executor, both gated, both after `physicsSystem` because the
+    // reach gate measures against the capsule transform that step is what moves.
+    expect(handle.loop?.systemCount()).toBe(6); // input, movement, physics, heat, interact, prank
     expect(handle.loop?.running).toBe(true);
     expect(handle.loop?.fixedStepMs).toBe(16);
 
@@ -828,12 +830,13 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    // Two bus listeners by the time the loop is running: the cutscene manager subscribes to
-    // `cutscene.requested` on construction (07:156's inbound event, CUT-001), and CUT-002's BUSTED trigger
-    // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts). Nothing else at boot subscribes to
-    // the bus — the screen layer and the camera park are driven from the frame pump, not from events, which
-    // is why this count is still two and not one per cutscene feature.
-    expect(bootRig.panel()).toContain("listeners 2");
+    // Three bus listeners by the time the loop is running: the cutscene manager subscribes to
+    // `cutscene.requested` on construction (07:156's inbound event, CUT-001), CUT-002's BUSTED trigger
+    // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts), and PRNK-002's VFX sink subscribes to
+    // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744). Nothing else at boot subscribes
+    // to the bus — the screen layer and the camera park are driven from the frame pump, not from events, which
+    // is why this count is three and not one per cutscene feature.
+    expect(bootRig.panel()).toContain("listeners 3");
     bootRig.stop();
     bootRig.handle.dispose();
   });

@@ -447,8 +447,12 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
     const rig = await bootPack(SHIPPED);
     rig.run(1);
 
+    // PRNK-002 grew the pack line by one term — `pranks`. This rig injects zones, props and characters and no
+    // prank records, so the honest reading here is zero. The shipped pair is covered where the registry is:
+    // `test/prank-executor-boot.test.ts` asserts boot's own `pranks: 2 registered / 1 prompt candidates …` report
+    // line for a rig that does pass `SHIPPED_PRANKS`, rather than widening this rig to do it twice.
     expect(contentSegment(rig.overlay)).toBe(
-      `content: zones ${String(SHIPPED_ZONES.length)} / props ${String(SHIPPED_PROPS.length)} / chars ${String(SHIPPED_CHARACTERS.length)}`,
+      `content: zones ${String(SHIPPED_ZONES.length)} / props ${String(SHIPPED_PROPS.length)} / chars ${String(SHIPPED_CHARACTERS.length)} / pranks 0`,
     );
     // The regression guard: the first draft substituted the *tail* of the line, so everything
     // after `content:` disappeared with it — including `save:`, whose "no storage was injected"
@@ -493,7 +497,7 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
 
     expect(propEntities(rig.renderer)).toEqual(["prop.door.test_centre"]);
     expect(contentSegment(rig.overlay)).toBe(
-      "content: zones 1 / props 3 / chars 0 · 2 props unplaceable",
+      "content: zones 1 / props 3 / chars 0 / pranks 0 · 2 props unplaceable",
     );
     const loaded = rig.handle.report.messages.find((m) => m.startsWith("content-loaded:"));
     expect(loaded).toContain("1/3 props placed");
