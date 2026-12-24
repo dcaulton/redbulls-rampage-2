@@ -267,4 +267,31 @@ export {
   type ThreeRendererOptions,
 } from "./render-three";
 
+// ANIM-001 — procedural locomotion for `biped_v1` rigs. `./animation/gait` is pure maths and imports no
+// more than `pose-buffer.ts` does; only `./animation/joints` touches `three`'s scene objects.
+export {
+  BIPED_V1_REQUIRED_JOINTS,
+  BIPED_V1_RIG_NAME,
+  BIPED_V1_JOINT_NODES,
+  LOCOMOTION_TUNING,
+  type BipedJoint,
+  type LocomotionTuning,
+} from "./animation/tuning";
+export {
+  bodyHeadingOf,
+  createGaitState,
+  gaitBlendOf,
+  LocomotionEstimator,
+  restPose,
+  stepGait,
+  wrapPhase,
+  wrapRadians,
+  type GaitPose,
+  type GaitState,
+  type JointAngles,
+  type MotionEstimate,
+} from "./animation/gait";
+export { CharacterJointRig } from "./animation/joints";
+export { CharacterLocomotion, type LocomotionFrameStats } from "./animation/locomotion";
+
 

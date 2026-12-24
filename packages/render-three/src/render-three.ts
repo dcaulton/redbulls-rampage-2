@@ -106,6 +106,7 @@ import {
   type CharacterVisualReport,
   CharacterVisualRig,
 } from "./character-visuals";
+import { CharacterLocomotion } from "./animation/locomotion";
 
 import {
   applyEntityVisual,
@@ -356,6 +357,12 @@ export class ThreeRenderer implements IRenderer {
   private readonly characterRig = new CharacterVisualRig();
   /** Where `char.*` visuals hang (RNDR-005 R5-1): `"world"` unless the caller opts into the rig. */
   private readonly characterPlacement: CharacterVisualPlacement;
+  /**
+   * Procedural locomotion for `biped_v1` instances (ANIM-001): the frame clock `update()` opens and the
+   * per-instance pose writer `placeTransform()` calls. Objects that are not rigs are remembered and
+   * skipped, so a box-only scene pays one name lookup per object, ever.
+   */
+  private readonly locomotion = new CharacterLocomotion();
   /** Asset ids with a load in flight, so twenty generics spawning at once cost one fetch. */
   private readonly pendingAssets = new Set<string>();
   /**
@@ -567,6 +574,10 @@ export class ThreeRenderer implements IRenderer {
     this.assertUsable("update");
     this.lastFrameTick = frame.tick;
     this.lastFrameAlpha = frame.alpha;
+    // ANIM-001 AD-6: opens the wall-clock frame the gaits advance by. Before `stepCamera`, because the
+    // camera routes place characters too (`placeCharacterRig`), and a gait must not read a camera move as
+    // the character walking.
+    this.locomotion.startFrame();
     this.stepCamera(frame, true);
 
     for (const [entityId, entry] of this.entities) {
@@ -1221,7 +1232,11 @@ export class ThreeRenderer implements IRenderer {
    * at its construction transform rather than teleporting.
    */
   private placeTransform(entityId: EntityId, object: Object3D): void {
-    this.characterRig.placeVisual(object, this.sampledTransform(entityId));
+    // ANIM-001 AD-6: the sampled pose is hoisted so the gait reads the *same* world transform the node is
+    // placed at. Reading `object.position` instead would read camera-relative coords under `"camera-rig"`.
+    const world = this.sampledTransform(entityId);
+    this.characterRig.placeVisual(object, world);
+    this.locomotion.apply(object, world);
   }
 
   /**
