@@ -1433,4 +1433,79 @@ which point the wiring, the overlay segment and the integration assertion land t
 than down: whether D-741's camera-vs-capsule facing distinction needs its own assertion once a camera exists — this
 system can tell that a facing vector arrived, not whose forward it was.
 
+## PRNK-002 — the executor gets a caller, the prompt gets something to press, and the shipped records turn out not to agree with each other (branch `task/PRNK-002-executor-and-prompt-in-boot`, cut from `main` at `cb99178` (INT-001's merge); committed and **pushed**, PR body handed over by hand — this box has no `gh` CLI and no `GITHUB_TOKEN`, AGENTS §1)
+
+**What is on the branch.** Eleven files: `apps/web/src/prank-wiring.ts` (new, 361) with 28 tests beside it (551),
+`test/prank-executor-boot.test.ts` (new, 646, 10 boot-level integration tests), `apps/web/src/boot.ts` (+226/−2),
+`apps/web/src/boot.test.ts` (+12/−9), `apps/web/src/main.ts` (+4/−1, DEV-3), `packages/content/src/index.ts` (+25),
+`test/boot-content.test.ts` (+6/−2, DEV-2), and the three tracker files. **Nothing under `packages/game-core/**` moved** — not the executor, not the prompt system, not the
+index — and neither did `packages/shared/**`, the renderer, the UI, the input package or `e2e/**`. INT-001's Deferred
+section predicted the two missing objects precisely: they are now constructed in `boot()`, port by port, and its paste
+sketch needed one change — the adapters live in `apps/web/src/prank-wiring.ts` rather than in a `game-core` composition
+file, because boot composition needs `@rbr2/content` record shapes and no `game-core` module may import that package (the
+per-package rule `eslint.config.js` enforces). The row's other two suggestions were no-ops: `vfx-ledger.ts` needed no
+`accept` — `spawnVfx` is the surface D-744 already blessed — and `renderer-setup.ts` needed no prop lookup, because the
+burst's position travels on the `PrankStartRequest` instead of being fetched back out of the renderer.
+
+**The four sinks, and where each stops.** Heat goes to `HeatSystem.addHeat` unwrapped. The HUD callout needed no code:
+`packages/ui/src/hud-state.ts` has subscribed to `prank.triggered` since UI-001, so constructing the executor switched the
+callout on — a second callout path out of boot would have been a second owner of one event. The score port is
+`createPrankScoreBridge`, which publishes **only** `score.awarded` (its own running counter as `total`, exposed as
+`GameHandle.scoreTally`) and pointedly not `score.summary`; the `?debug=1` overlay's `score:` slot stays `n/a` and
+`boot.test.ts:904` is left asserting exactly that, because filling it is SCI-001's exit gate (`01_sequence.md:98`) and a
+PRNK-002 test that read a real number there would let row 2 look like row 3. The VFX sink is
+`prankEffectVfxCues(definition, position)` reading the *registered definition's* own `effectSteps` for `vfx.*` entries:
+`boot.ts` names no VFX id and draws nothing for a stage, so the audio entries in the same array draw nothing, and the
+out-of-range, facing, cooldown and wrong-verb refusals produce zero cues because `spawnVfx` is only ever reached from
+`prank.effect`. One overlay field is added — `interact`, joined from `InteractionPromptSystem.snapshot()` — and no new
+segment, which is what keeps INT-001's format assertions where they were.
+
+**Gate measurements on the final tree.** lint exit 0, no diagnostics · typecheck exit 0 (every workspace plus the root test
+project) · unit **77 files / 1,718 tests** (+1 file / **+28** over INT-001's 76 / 1,690, the whole delta being
+`prank-wiring.test.ts`; two census assertions in `boot.test.ts` moved, `loop.systemCount 4 → 6` and panel `listeners 2 → 3`)
+· integration **18 files / 123 tests** (+1 file / **+10**, all of it `prank-executor-boot.test.ts`) · content **13 files /
+455 records / 0 errors / 13 warnings, `pranks: 2`** — byte-for-byte INT-001's ledger, this packet adds no record, and
+`vfx.steam_burst` is not among the 13 warnings · assets **1 manifest / 2 entries / 0 errors / 0 warnings** · build exit 0
+(`✓ built in 4.71 s`, the same chunk-size advisory `main` prints) · **e2e 21 / 21 in 1.7 m, 0 failed, 0 skipped**, with
+`e2e/**` an empty diff. **`docker:build` not run** — no `docker` CLI here, `deploy/**` untouched. The row's manual clause
+("`pnpm dev`, walk to the alarm, see the marker") is **not run and not attached**: no display, no browser session, no clip.
+
+**INT-001's two debts, as settled here.** Its **F-3** — "gate **G4**'s `shell: prompt` cell has never been filled: no file in
+`test/` imports the new system" — is closed: the new integration file boots and asserts against
+`handle.interaction.snapshot()` (`:382`) and the real `interaction.prompted` stream off the bus (`:405`). Its **F-2** ask —
+the prompted storm bounded at **≤ 2 events through the real bus into the real HUD reducer** — is only *partly* answered, and
+is recorded as this packet's **F-5** rather than claimed as done: the rig pins one publisher at ≤ one publish per tick, but it
+does not mount `packages/ui`'s reducer, and the bound is per-tick (≤ 60 over the settle window), not ≤ 2 in total.
+`interaction.prompted` still has exactly one publisher in the shipped build, and no second subscriber re-emits it — the two
+constraints INT-001's Deferred section put on whoever pasted its sketch are both held.
+
+**Five findings, and the first is the one to read.** **F-1: as shipped, the player cannot trigger the fire alarm.**
+`prop.fire_alarm.basic` carries `requiredVerb: "E"` while `prank.fire_alarm` carries `triggerVerb: "pull"`; the prompt system
+forwards the **prop's** verb into the request (`interaction-prompt-system.ts:749`) and the executor compares it against the
+**definition's** (`executor.ts:407`), so the shipped combination answers `wrong_verb` and nothing draws. Every success-path
+test in the new file therefore runs on a fixture that rewrites the prop's verb (`:182`), and the pair as shipped is pinned at
+`:620`, where the assertion is the refusal (`:640`) and the empty renderer (`:644`). Reconciling the two canon fields is not
+this packet's call and `packages/content/json/**` is not an owned path — but until it happens, `01_sequence.md:83`'s "pranks
+fire end-to-end" cannot close for row 5, and this row's V-1…V-5 are boot-level evidence, not browser evidence. **F-2**: of the
+three prank ids the shipped props hook — `prank.fire_alarm` once, `prank.locker_open` twice — only one has a record, and
+`prank.pull_my_finger`'s record is hooked by nothing; D-745's registry gate turns each miss into `hookReport` rather than a
+dead prompt, which is the right behaviour and the wrong ledger. **F-3**: under that same gate a non-prank hook —
+`zone.enter('zone.classroom_104')`, `audio.broadcast_announcement`, `pa.play_morning_announcement` — can never prompt. That is
+what this packet asked for and what INT-001's snapshot semantics expect, but "Press E to enter 104" needs a grammar decision
+first. **F-4**: the heat clause is asserted as "it moved" (`:567`), not "by the record's delta"; the delta itself is pinned in
+PRNK-001's suite (`executor.test.ts:443`). **F-5** is the INT-001 ask above.
+
+**Tracker drift, corrected in this branch's docs commit.** `PACKETS.md`'s `INT-001` row still read "**IN PROGRESS** … PR **not
+opened**" two merges after `INT-001` landed in `main` as `cb99178`; it now reads MERGED, and PRNK-002's row moves from PLANNED
+to delivered-in-PR. Editing another packet's row is a deviation and is declared as one — the precedent is WRLD-004's row-42
+correction, recorded rather than quietly amended.
+
+**What this changes for `main`.** For the first time the hallway answers a keypress with a stage machine: one `interact` press,
+in reach and facing, becomes exactly one `PrankExecutor.start`; the record's five stages run in order; its steam burst draws at
+the alarm rather than at Roger; its 150 points publish as the event `packages/ui`'s score box has mirrored since UI-001; its
+heat cost lands on the ladder. `boot().loop.systems` is **6** — input ungated, then movement, physics, heat, prompt, executor,
+the last two behind the simulation gate so a cutscene holds prompt and executor shut together. The debt line that read "the
+authority exists, nothing shipped constructs it" stops being true, and Wave 4's row 2 closes on everything except the visible
+marker. Four things stay open and go up rather than down: the verb pair (F-1), the prank-hook and hook-grammar ledger (F-2,
+F-3), the HUD-reducer half of INT-001's F-2 (F-5), and the screenshot, which is a human's.
 
