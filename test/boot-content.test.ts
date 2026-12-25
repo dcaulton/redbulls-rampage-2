@@ -113,11 +113,19 @@ const PLACED_SHIPPED_CHARACTER_IDS = new Set(
 /** The zones the stub builder should claim, in first-seen pack order. */
 const PROP_ZONE_IDS = [...new Set(ZONE_FED_PROPS.map((record) => String(record.zoneId)))];
 /**
- * The colour slots in `packages/render-three/src/prop-palette.ts` — counted there, written as a number
- * here because this project may not import `@rbr2/render-three`. A zone's material batch must stay inside
- * the palette so every material belongs to one zone root; the day the palette grows, this moves with it.
+ * The colour slots a zone's prop batch can reach: the 17 flat slots in
+ * `packages/render-three/src/prop-palette.ts` plus the 14 ENVD-001 is allowed to introduce
+ * (`KIND_PALETTE_SLOTS` in `packages/render-three/src/props/kind-palette.ts`, counted there from the kind
+ * recolour and the dressing accents rather than typed in).
+ *
+ * Written as one number here because this project may not import `@rbr2/render-three`. The invariant the
+ * integration test keeps is unchanged — a zone's material batch must stay inside the palette so every
+ * material belongs to one zone root, and a cross-zone fade cannot travel through a material two zone roots
+ * hold in common — but since ENVD-001 the palette is two layers deep, so the bound is 31, not 17. `props/
+ * prop-visuals.test.ts` pins `KIND_PALETTE_SLOTS === 14` against the tables it is counted from; the day
+ * either table grows, both numbers move with it.
  */
-const PALETTE_SLOTS = 17;
+const PALETTE_SLOTS = 17 + 14;
 
 /** A one-zone pack whose prop has a ground anchor that is *not* its bounds centre. */
 const ONE_ZONE: Pack = {
@@ -395,12 +403,15 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
   it("reports the shipped pack's geometry in exact numbers, with nothing dropped quietly", async () => {
     // The packet's acceptance 4 as arithmetic. Every expectation is either read off the pack or written
     // out as a sum, so Content moving moves the test instead of moving the goalposts: `byTag` is what the
-    // records actually carry, and 143 is that histogram times the grammar's part table — `floor` 14×2 +
+    // records actually carry, and 178 is that histogram times the grammar's part table — `floor` 14×2 +
     // `wall` 12×1 + `locker` 9×6 + `equipment` 6×3 + `door` 4×3 + `sign` 3×2 + `furniture` 2×4 +
-    // `stair` 1×4 + `decoration` 1×1. The part table itself is pinned against the shipped constant in
+    // `stair` 1×4 + `decoration` 1×1, which is WRLD-004's 143 — plus ENVD-001's 35 dressing parts, whose
+    // own histogram is `locker` 9×2 + `door` 3×1 + `notice_board` 3×2 + `pa_speaker` 4×1 + `storage` 1×1 +
+    // `fire_alarm` 1×1 + `vehicle` 1×1 + `stairwell` 1×1, with `bus_stop` and `generic` (28 records) adding
+    // nothing. The two tables themselves are pinned against the shipped constants in
     // `packages/render-three/src/budgets.test.ts`; this project may not import `@rbr2/render-three`, so
-    // the table cannot be multiplied out here, and the pair of files is what makes "52 props produced
-    // 143 zone parts" a checkable sentence rather than a screenshot.
+    // neither can be multiplied out here, and the pair of files is what makes "52 props produced
+    // 178 zone parts" a checkable sentence rather than a screenshot.
     const rig = await bootPack(SHIPPED);
     // `totalReport()` aggregates the zones the builder was actually asked for, so ask for all of them.
     const stubs = PROP_ZONE_IDS.map((zoneId) => rig.propSource(zoneId as `zone.${string}`));
@@ -409,7 +420,7 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
     const totals = rig.propSource.source.totalReport();
     expect(totals.zones).toBe(PROP_ZONE_IDS.length);
     expect(totals.props).toBe(ZONE_FED_PROPS.length);
-    expect(totals.parts).toBe(143);
+    expect(totals.parts).toBe(178);
     expect(totals.unplaceable).toEqual([]);
     expect(totals.unknownTags).toEqual([]);
     expect(totals.outOfBounds).toEqual([]);
@@ -432,15 +443,18 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
         .sort(),
     );
     expect(totals.yawRequested).toHaveLength(2);
-    // And the budget sentence: 143 prop draw calls against the WebGL2 ceiling of 450 — under a third of
-    // it, with the blockout and characters still to come. An inequality, because the ceiling belongs to
-    // `@rbr2/render-three`; the arithmetic against the real limit object is the budgets test's job.
+    // And the budget sentence: 178 prop draw calls against the WebGL2 ceiling of 450 — under half of it even
+    // with the blockout's stub and the characters on top (196 of 450, `budgets.test.ts`), with the characters
+    // and lights still to come. An inequality, because the ceiling belongs to `@rbr2/render-three`; the
+    // arithmetic against the real limit object is the budgets test's job.
     expect(totals.parts).toBeLessThan(450);
-    // Acceptance 3 counted rather than assumed: the 143 parts are drawn from a shared geometry cache — 97
+    // Acceptance 3 counted rather than assumed: the 178 parts are drawn from a shared geometry cache — 116
     // distinct boxes, not one `BoxGeometry` per mesh — and no zone's material batch is bigger than the
-    // shared palette, which is why a cross-zone fade cannot travel through a material two zone roots hold
-    // in common. The palette itself (17 flat, unlit slots) is `packages/render-three/src/prop-palette.ts`.
-    expect(totals.geometries).toBe(97);
+    // palette, which is why a cross-zone fade cannot travel through a material two zone roots hold in common.
+    // ENVD-001 moved both numbers and neither bound: dressing parts go through the same size-keyed cache, and
+    // a recoloured prop costs one more material in its own zone (17 flat slots in `prop-palette.ts` plus the
+    // 14 ENVD-001 may introduce, `PALETTE_SLOTS` above).
+    expect(totals.geometries).toBe(116);
     expect(totals.geometries).toBeLessThan(totals.parts);
     const materialsPerZone = PROP_ZONE_IDS.map(
       (zoneId) => rig.propSource.source.reportFor(zoneId)?.materials ?? 0,

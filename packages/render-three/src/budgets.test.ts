@@ -9,6 +9,9 @@ import {
 } from "./budgets";
 import { HALLWAY_STUB_RENDERABLES } from "./hallway-stub";
 import { PROPART_COUNT_BY_TAG } from "./prop-geometry";
+import { PROP_PALETTE } from "./prop-palette";
+import { KIND_PALETTE_SLOTS } from "./props/kind-palette";
+import { PROP_KIND_PART_COUNT } from "./props/prop-dressing";
 
 describe("BACKEND_BUDGET_LIMITS", () => {
   it("mirrors the 06 table, with WebGPU strictly looser than the WebGL2 fallback", () => {
@@ -115,6 +118,13 @@ describe("BudgetMonitor", () => {
  * histogram — not read from the pack — because `packages/render-three` may not import `@rbr2/content`
  * (ESLint `SHARED_ONLY`); the records themselves are counted against the same table in
  * `test/boot-content.test.ts`, and if the two ever disagree that is a Content change nobody priced.
+ *
+ * ENVD-001 adds the second histogram: the same 52 records cut by `kind` instead of by tag, multiplied by
+ * `PROP_KIND_PART_COUNT`. Two tables rather than one bigger number, because they price two different things
+ * — what WRLD-004's grammar costs, and what the dressing layer on top of it costs — and the row's whole
+ * design rests on the second being additive (`docs/packets/ENVD-001.md` ED-1). A kind that adds a part
+ * silently is a draw-call budget that grew silently, which is why the multiplier is the registry's own table
+ * and not a number remembered from the packet.
  */
 describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
   const SHIPPED_TAG_HISTOGRAM = {
@@ -129,16 +139,53 @@ describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
     decoration: 1,
   } as const;
 
-  type ShippedTag = keyof typeof SHIPPED_TAG_HISTOGRAM;
+  /**
+   * The same 52 records by `kind` — `docs/packets/ENVD-001.md`'s Background, and the census
+   * `props/prop-visuals.test.ts` V-1 checks the registry against. 28 of them are `generic`, which is the
+   * pack's most common kind and, by ED-6, the cheapest: it adds nothing.
+   */
+  const SHIPPED_KIND_HISTOGRAM = {
+    generic: 28,
+    locker: 9,
+    pa_speaker: 4,
+    notice_board: 3,
+    door: 3,
+    vehicle: 1,
+    storage: 1,
+    stairwell: 1,
+    fire_alarm: 1,
+    bus_stop: 1,
+  } as const;
 
-  const propRecords = (Object.keys(SHIPPED_TAG_HISTOGRAM) as ShippedTag[]).reduce(
-    (total, tag) => total + SHIPPED_TAG_HISTOGRAM[tag],
-    0,
-  );
-  const propParts = (Object.keys(SHIPPED_TAG_HISTOGRAM) as ShippedTag[]).reduce(
+  type ShippedTag = keyof typeof SHIPPED_TAG_HISTOGRAM;
+  type ShippedKind = keyof typeof SHIPPED_KIND_HISTOGRAM;
+  const shippedTags = Object.keys(SHIPPED_TAG_HISTOGRAM) as ShippedTag[];
+  const shippedKinds = Object.keys(SHIPPED_KIND_HISTOGRAM) as ShippedKind[];
+
+  /**
+   * `PROP_KIND_PART_COUNT` is keyed by `string` because it is read with whatever a record's `kind` field
+   * carries, so indexing it here would type as `number | undefined`. Throwing is the honest fallback: a kind
+   * the registry has never heard of means this arithmetic prices a scene that no longer exists, and reading it
+   * as zero is exactly how a dressing would slip into the draw-call budget unnoticed.
+   */
+  const partCountOf = (kind: string): number => {
+    const count = PROP_KIND_PART_COUNT[kind];
+    if (count === undefined) throw new Error(`PROP_KIND_PART_COUNT has no entry for "${kind}"`);
+    return count;
+  };
+
+  const propRecords = shippedTags.reduce((total, tag) => total + SHIPPED_TAG_HISTOGRAM[tag], 0);
+  const kindRecords = shippedKinds.reduce((total, kind) => total + SHIPPED_KIND_HISTOGRAM[kind], 0);
+  const baseParts = shippedTags.reduce(
     (total, tag) => total + SHIPPED_TAG_HISTOGRAM[tag] * PROPART_COUNT_BY_TAG[tag],
     0,
   );
+  const dressingParts = shippedKinds.reduce(
+    (total, kind) => total + SHIPPED_KIND_HISTOGRAM[kind] * partCountOf(kind),
+    0,
+  );
+  /** What the shipped pack really draws per zone pair: WRLD-004's silhouette plus ENVD-001's detail. */
+  const propParts = baseParts + dressingParts;
 
   /**
    * What the prop parts share the ceiling with: the hand-written hallway blockout the content-less
@@ -151,21 +198,46 @@ describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
     vfxInstances: 24,
   });
 
-  it("turns 52 records into 143 parts, which is what the draw-call arithmetic is built on", () => {
+  it("turns 52 records into 143 base parts plus 35 dressings, which is what the arithmetic is built on", () => {
     expect(propRecords).toBe(52);
-    expect(propParts).toBe(143);
+    // The two histograms are the same records cut two ways — if they ever stop agreeing, one of them has
+    // been left behind by Content, and the arithmetic below prices a scene that no longer exists.
+    expect(kindRecords).toBe(propRecords);
+    expect(baseParts).toBe(143);
+    expect(dressingParts).toBe(35);
+    expect(propParts).toBe(178);
+    // ED-6's cost sentence: the pack's most common kind, and the one flat banner it dresses with colour
+    // rather than geometry, add no draw calls at all. 29 of 52 records are free.
+    expect(
+      SHIPPED_KIND_HISTOGRAM.generic * partCountOf("generic") +
+        SHIPPED_KIND_HISTOGRAM.bus_stop * partCountOf("bus_stop"),
+    ).toBe(0);
   });
 
   it("fits both backends' limits alongside the blockout, the characters and the lights", () => {
+    // Dressed, not base: 178 prop parts + `HALLWAY_STUB_RENDERABLES` + 8 companions is 196 draw calls
+    // against WebGL2's 450 — under half the ceiling, so ENVD-001's 35 extra parts are paid for out of slack
+    // rather than out of the blockout's headroom.
     expect(checkBudget(BACKEND_BUDGET_LIMITS.webgl2, companions(propParts))).toEqual([]);
     expect(checkBudget(BACKEND_BUDGET_LIMITS.webgpu, companions(propParts))).toEqual([]);
   });
 
   it("still trips when the prop load grows — the ceiling is a number, not a mood", () => {
-    // A scene four packs deep does not fit WebGL2, and nothing here makes that quiet.
+    // A scene four packs deep does not fit WebGL2, and nothing here makes that quiet. The dressed 178 makes
+    // it trip four packs sooner than the base 143 did: this is the row's own growth priced.
     expect(checkBudget(BACKEND_BUDGET_LIMITS.webgl2, companions(propParts * 4))).toEqual([
-      { dimension: "drawCalls", used: 590, limit: 450 },
+      { dimension: "drawCalls", used: 730, limit: 450 },
     ]);
+  });
+
+  it("bounds a zone's colours at the base palette plus what ENVD-001 is allowed to introduce", () => {
+    // `test/boot-content.test.ts` checks each shipped zone's material count against `17 + 14` written out by
+    // hand, because that project may not import this one. This is the half that keeps the 14 honest: both
+    // halves of the bound are counted from the tables they come from, so a kind that starts introducing new
+    // colours raises the census here and has to be argued for, rather than sliding under a stale 17.
+    expect(new Set(Object.values(PROP_PALETTE)).size).toBe(17);
+    expect(KIND_PALETTE_SLOTS).toBe(14);
+    expect(Object.keys(PROP_PALETTE).length + KIND_PALETTE_SLOTS).toBe(31);
   });
 });
 
