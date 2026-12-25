@@ -687,20 +687,32 @@ describe("fixed loop wiring", () => {
     // never wrap `input`. PRNK-002 adds the two systems INT-001 and CORE-002 shipped but nobody constructed:
     // the interaction prompt system and the prank executor, both gated, both after `physicsSystem` because the
     // reach gate measures against the capsule transform that step is what moves. CRWD-001 adds the seventh,
-    // `crowd`, last and gated with the rest — a frozen cutscene should not have students walking behind it — and
-    // inert-but-registered when the boot zone authored no crowd, so the count is 7 either way (SC-8).
-    expect(handle.loop?.systemCount()).toBe(7); // input, movement, physics, heat, interact, prank, crowd
+    // `crowd`, and AUTH-001 the eighth, `patrol` — both last and gated with the rest, so a frozen cutscene has
+    // neither students nor an authority walking behind it, and both inert-but-registered when the boot zone
+    // authored nothing, so the count is 8 either way (CRWD-001 SC-8's shape, kept on purpose).
+    expect(handle.loop?.systemCount()).toBe(8); // input, movement, physics, heat, interact, prank, crowd, patrol
     expect(handle.loop?.running).toBe(true);
     expect(handle.loop?.fixedStepMs).toBe(16);
     // The handle carries the same instance the loop ticks, which is what lets the `crowd:` overlay, the
     // per-frame entity writes and a test read one state rather than three (`GameHandle.crowd` in boot.ts).
     expect(handle.crowd.name).toBe("crowd");
     // …and this rig's boot zone authors no `crowd` block, which is exactly SC-8's inert case: the system is
-    // constructed, registered, counted among the seven, and holds nobody. The authored crowd — six students in
+    // constructed, registered, counted among the eight, and holds nobody. The authored crowd — six students in
     // `zone.hallway_north_1`, the staggered release, the retirement — is asserted where the shipped pack can be
     // imported, in `test/crowd-boot-render.test.ts`; the `@rbr2/testing` rule cuts the same way for `@rbr2/content`.
     expect(handle.crowd.snapshot().target).toBe(0);
     expect(handle.crowd.snapshot().live).toBe(0); // nothing walks until a tick runs, and none has
+    // AUTH-001: the same shape for the authority. `patrolBlockForActiveZone` found no `patrol` block, so boot
+    // built the system with game-core's own unusable shapes — no id, no polyline, speed 0 — and `live` reads
+    // false. It is still named, still registered and still on the handle, because the wiring is one path: the
+    // authored walk is asserted below (a fabricated block) and in `test/patrol-boot-render.test.ts` (the pack).
+    expect(handle.patrol.name).toBe("patrol");
+    expect(handle.patrol.live).toBe(false);
+    expect(handle.patrol.snapshot().speedMps).toBe(0);
+    // And the boot line says who is not patrolling, the way `crowd: none authored` names an empty zone (D-723).
+    expect(
+      handle.report.messages.some((message) => message.startsWith("patrol: none authored for ")),
+    ).toBe(true);
 
     stop();
     expect(handle.loop).toBeNull(); // stop clears the handle's reference

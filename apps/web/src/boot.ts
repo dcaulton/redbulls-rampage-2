@@ -35,6 +35,7 @@ import {
   createHeatSystem,
   createInteractionPromptSystem,
   createLocalSaveStore,
+  createPatrolRouteSystem,
   createPlayerMovementSystem,
   createPrankExecutor,
   createSaveService,
@@ -48,6 +49,7 @@ import {
   type FixedLoopSystem,
   type HeatSystem,
   type InteractionPromptSystem,
+  type PatrolRouteSystem,
   type PlayerMovementSystem,
   type PrankRegistry,
   type SaveService,
@@ -79,6 +81,9 @@ import {
   DEFAULT_BOOT_ZONE_ID,
   hallwayFallbackStub,
   packZoneIds,
+  patrolAuthorityFor,
+  patrolBlockForActiveZone,
+  patrolCharacterRenderEntity,
   placedCharacterEntities,
   planPropEntities,
   playerCameraFraming,
@@ -169,6 +174,16 @@ export interface GameHandle {
    * `setActive(false)` holds the population down without dropping the system (finding F-5).
    */
   readonly crowd: CrowdSystem;
+  /**
+   * AUTH-001: the zone's authority on its authored route — D-747's route follower, registered on the fixed loop
+   * behind the cutscene gate and built from the boot zone's `patrol` block. Exposed for
+   * {@link GameHandle.crowd}'s reasons: `snapshot()` is the observable half of the wiring (where the monitor
+   * stands, which waypoint it is heading for, whether it is walking or waiting), it is the same object both the
+   * `authorities:` segment and the per-frame entity write are built from, and `live` is what tells a test whether
+   * the pack authored a patrol at all. Like `crowd`, it stays registered when the pack authored nothing — inert,
+   * not absent — so a zone transition is `setActive`, not a rebuild.
+   */
+  readonly patrol: PatrolRouteSystem;
   readonly save: SaveService;
 
   /**
@@ -1269,6 +1284,64 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         ` · asset ${crowdAssetId ?? "capsule fallback (no crowd-tagged character record)"}`,
   );
 
+  /**
+   * AUTH-001: the hallway patrol — the other half of the same D-747 split the crowd made. The zone record owns the
+   * route, `packages/game-core/src/authorities/route.ts` owns the walking, and this block is the only place the
+   * two touch: `patrolBlockForActiveZone` reads the boot zone's `patrol` block, and the numbers that reach the
+   * system are the ones `packages/content/json/zones/*.json` states. No coordinate is spelled in this file.
+   *
+   * One authority, one route, one entity. The entity id is the authority's own `char.*` id — the same id
+   * {@link placedCharacterEntities} already drew a statically placed hall monitor under — so the per-frame
+   * re-describe below moves that character instead of adding a second body beside it (exit gate 2, D-748's
+   * "exactly one authority entity"). `patrolAuthorityFor` is what makes that id safe: a block naming a record the
+   * pack does not carry, or naming the player, patrols nobody rather than drawing an asset nothing declares
+   * (D-731, and PLY-005's one-subject-one-entity rule).
+   *
+   * A zone with no `patrol`-shaped block, a block naming nobody, and a block whose route cannot be walked all
+   * produce the same thing: a registered, inert system. That is CRWD-001's SC-8 shape on purpose — the wiring
+   * stays one path and `systemCount()` does not depend on what a pack happens to author — and it is D-724's
+   * division of labour: `content:validate` refuses a malformed block, the shell puts nobody on the screen.
+   */
+  const patrolSource = patrolBlockForActiveZone(bootZones, contentZones);
+  /** The zone the boot line names when the pack populates none — the boot zone, by boot's own decision. */
+  const patrolZoneLabel =
+    patrolSource?.zoneId ?? bootZones.find((zone) => zone.weight === 1)?.zoneId ?? DEFAULT_BOOT_ZONE_ID;
+  /** The character record the authority wears, or `null` when the pack carries no such body. */
+  const patrolAuthority =
+    patrolSource === null
+      ? null
+      : patrolAuthorityFor(contentCharacters, patrolSource.block.authorityCharacterId);
+  /** What to draw when a route is live — `null` is "no authority on screen", so the draw is one branch. */
+  const patrolDraw =
+    patrolAuthority === null
+      ? null
+      : { assetId: patrolAuthority.assetId, debugLabel: patrolAuthority.debugLabel };
+  const patrolWaitSeconds = patrolSource?.block.waitSeconds ?? null;
+  // The three fields `route.ts` requires are handed its own "unusable" shapes when the pack authored none: an
+  // empty id, no polyline and a speed of zero. The system's `live` turns on all three, so this is how a pack that
+  // never mentioned a patrol still gets a system, an inert one (SC-8's shape above).
+  const patrol = createPatrolRouteSystem({
+    entityId: patrolSource?.block.authorityCharacterId ?? "",
+    waypoints: patrolSource?.block.waypoints ?? [],
+    speedMps: patrolSource?.block.speedMps ?? 0,
+    ...(patrolWaitSeconds === null ? {} : { waitSeconds: patrolWaitSeconds }),
+  });
+  // Said once, on the stage that reads the pack, the way `crowd:` reports a zone with no students. An absent patrol
+  // is not a fault — most zones hold no authority — so that branch says "none authored". A block that names a
+  // record the pack does not carry *is* a pack fault the validator cannot see (a waypoint is not an id reference),
+  // so it says who was named rather than staying quiet, which is D-723's "what a pack holds is visible".
+  messages.push(
+    patrolSource === null
+      ? `patrol: none authored for ${patrolZoneLabel} — no authority patrols`
+      : patrolAuthority === null
+        ? `patrol: ${patrolSource.zoneId} names ${patrolSource.block.authorityCharacterId}, which the pack does not` +
+          ` carry as a non-player character record — no authority patrols`
+        : `patrol: ${patrolSource.block.authorityCharacterId} in ${patrolSource.zoneId}` +
+          ` · route ${String(patrolSource.block.waypoints.length)} waypoints` +
+          ` · ${String(patrolSource.block.speedMps)} m/s` +
+          ` · wait ${patrolWaitSeconds === null ? "none" : `${String(patrolWaitSeconds)}s`}`,
+  );
+
   // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
   // that freeze lands, and it lands by not ticking the systems the loop owns: no gameplay system
   // reads `simulationPaused`, and the cutscene package never learns what Rapier is (07 'Package
@@ -1309,6 +1382,14 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // Ordered last because it depends on nothing here: it reads no physics body, no input edge, and no save. It
     // is *not* wrapped around `input`'s per-tick marker below, which is deliberately outside the gate.
     simulationGate.gate(crowd),
+    // AUTH-001: the patrol, after the crowd and gated with the rest of the simulation. It is a simulation system —
+    // it advances simulated time and decides where an authority stands — so a cutscene holds it shut (07:238) and
+    // the monitor picks the walk up where the timeline left it, exactly as the crowd's students do.
+    //
+    // Registered whether or not the pack authored a route, which is CRWD-001 SC-8's shape: an inert patrol is
+    // still a registered system, so `systemCount()` says eight whatever a zone happens to hold and the wiring
+    // stays one path. Ordered last because it depends on nothing here — no body, no input edge, no save.
+    simulationGate.gate(patrol),
   ];
 
   // INP-001: the per-tick input marker, registered first so the systems below read the action state of the
@@ -1472,7 +1553,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // finished prank had already paid 150 points and drawn a HUD popup — the number existed and the panel lied
       // about it. `score.value()` is the same total the executor's React stage pays into and the same number the
       // `score.awarded` payload carries as `total`, so the overlay and `packages/ui`'s chip cannot disagree.
-      // AUTH-001's authority states and CONTENT's live validator count stay null; those rows are not shipped.
+      // AUTH-001's `authorities:` slot is swapped in below from the patrol's own snapshot; `null` here is the
+      // formatter's own `authorities: none`, which is what a boot zone that authored no patrol prints. CONTENT's
+      // live validator count stays null — that row is still CONTENT's.
       score: score.value(),
       authorities: null,
       contentErrors: null,
@@ -1527,6 +1610,21 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         `crowd: ${crowdFrame.live} of ${crowdFrame.target}`,
       );
     }
+    // AUTH-001 (exit gate 5): the `authorities:` slot, from the patrol's own report — this is the one line in the
+    // shell that reads it, which is D-748's "the machine reports; the shell renders" boundary. What is printed is
+    // the snapshot's own `activity`, verbatim and un-derived: `walking` while the monitor spends metres on the leg,
+    // `idle` while the authored end-of-loop wait holds it still. `state` is deliberately not what distinguishes the
+    // two — it is `"patrol"` for the whole of this wave, because escalation is `AUTH-002`'s problem (D-748) and
+    // `@rbr2/shared` has no `idle` in `AuthorityState` for anyone to widen without a decision (D-813). The words are
+    // the package's own `PatrolActivity` union, so a panel reading this line is reading the system, not the shell.
+    if (patrolDraw !== null) {
+      const patrolFrame = patrol.snapshot();
+      overlayText = withOverlaySegment(
+        overlayText,
+        "authorities:",
+        `authorities: ${patrolFrame.entityId} ${patrolFrame.activity}`,
+      );
+    }
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
     // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
@@ -1566,6 +1664,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     prankRegistry: prankRegistryFor(prankExecutor),
     interaction: interactionPrompt,
     crowd,
+    patrol,
     save,
     hud,
     cutscene,
@@ -1670,6 +1769,23 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             }
             for (const removedId of crowdFrame.removed) {
               renderer.removeEntity(removedId);
+            }
+            // AUTH-001 (exit gate 2): one authority, re-described every frame from its own snapshot. The descriptor
+            // carries the character record's id — the same id `placedNpcs` wrote once at mount for a statically
+            // placed hall monitor — so this is that character moving, not a second body appearing beside it: D-748's
+            // "exactly one authority entity" and PLY-005's one-subject-one-entity rule read together, and the reason
+            // the system is built with the record's id rather than a synthetic one. Like the crowd's, this is a
+            // re-describe and not a spawn: the adapter keeps one visual per entity id and interpolates between
+            // descriptors (`entity-visuals.ts`), which is what makes the walk read as a walk at 60 fps on a 60 Hz
+            // loop rather than as three hops along the leg.
+            //
+            // Rendered only while the route is live. An inert patrol — a zone that authored no block, or a block
+            // naming a record the pack does not carry — must not park an authority at the origin and overwrite where
+            // PLY-005 placed it; the mount write stands, and the boot line says who is not patrolling.
+            if (patrolDraw !== null) {
+              renderer.createOrUpdateEntity(
+                patrolCharacterRenderEntity(patrol.snapshot(), patrolDraw),
+              );
             }
             // RNDR-004's half of the ownership pair: the frame still carries a complete `CameraState`,
             // because `RenderFrame.camera` requires one and a renderer with no rig of its own must keep

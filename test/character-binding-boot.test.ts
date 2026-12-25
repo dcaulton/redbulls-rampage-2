@@ -195,6 +195,30 @@ function characterAssetsOnScreen(entities: Map<string, RenderEntity>): string[] 
   return worn.sort();
 }
 
+/**
+ * The records a zone claims as its patrol authority, mapped to the first waypoint of that zone's authored route.
+ *
+ * Read off the zone records rather than named here (AUTH-001's `patrol.authorityCharacterId`). A record in this
+ * set is still *placed* by PLY-005 — it gets the same mount, under the same id, wearing the same asset — but
+ * `boot.ts` overwrites its transform every frame from the patrol snapshot, so the point on screen is the route's,
+ * not the `placement`'s. What the authority does along the route is pinned in `test/patrol-boot-render.test.ts`;
+ * this file only has to stop claiming a placed record never moves.
+ */
+function patrolAuthorities(
+  zones: readonly Record<string, unknown>[],
+): Map<string, { x: number; y: number; z: number }> {
+  const claimed = new Map<string, { x: number; y: number; z: number }>();
+  for (const zone of zones) {
+    const patrol = zone.patrol as Record<string, unknown> | undefined;
+    const authorityId = patrol?.authorityCharacterId;
+    const waypoints = patrol?.waypoints as Array<{ x: number; y: number; z: number }> | undefined;
+    if (typeof authorityId !== "string" || !Array.isArray(waypoints) || waypoints.length === 0) continue;
+    const head = waypoints[0]!;
+    claimed.set(authorityId, { x: head.x, y: head.y, z: head.z });
+  }
+  return claimed;
+}
+
 describe("content character records drive the rendered characters (PLY-005)", () => {
   it("renders the player as the asset of the record the pack marks", async () => {
     const rig = await bootPack(SHIPPED);
@@ -208,12 +232,13 @@ describe("content character records drive the rendered characters (PLY-005)", ()
     rig.stop();
   });
 
-  it("stands every placed record on the point its own record states, wearing its own asset", async () => {
+  it("stands every placed record on the point its own record states, or on its route if a zone walks it", async () => {
     const rig = await bootPack(SHIPPED);
     rig.run(2);
 
     const entities = latestEntities(rig.renderer);
     const placed = placedRecords(SHIPPED_CHARACTERS);
+    const patrolling = patrolAuthorities(SHIPPED_ZONES);
     // PAL-5's precondition: the pack carries a second character to place. An empty list here would make the
     // loop below vacuous, so the count is pinned first.
     expect(placed.length).toBeGreaterThan(0);
@@ -224,6 +249,19 @@ describe("content character records drive the rendered characters (PLY-005)", ()
       // The record's own id is both the entity key and the asset (D-734). This is the line that fails if an
       // NPC is ever drawn with the player's asset.
       expect(meshIdOf(entity)).toBe(record.id);
+
+      const routeHead = patrolling.get(record.id);
+      if (routeHead !== undefined) {
+        // AUTH-001: a zone claims this record as its patrol authority, so the frame pump has already rewritten the
+        // mount by the time this is read — the body is a tick of walking off the route's first waypoint, and its
+        // yaw faces down the leg rather than the `placement`'s. The route itself, the speed and the wait are
+        // pinned in `test/patrol-boot-render.test.ts`; this branch exists so the two packets' claims about one
+        // entity are both stated rather than silently contradicting each other.
+        expect(entity!.transform.position.x).toBeCloseTo(routeHead.x, 6);
+        expect(Math.abs(entity!.transform.position.z - routeHead.z)).toBeLessThan(1);
+        continue;
+      }
+
       // The position is a ground point and the committed assets already stand on `y = 0`, so the coordinates
       // are transcribed, not re-derived (decision P5-3).
       expect(entity!.transform.position).toEqual(record.position);
