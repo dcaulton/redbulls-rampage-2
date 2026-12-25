@@ -74,6 +74,14 @@ const NO_TESTING_IMPORT = {
  * browser seam (`packages/input/src/event-source.ts`) is not exported, so a listener spec or an `Event`
  * factory cannot leak into the shell and be driven by hand.
  *
+ * `@rbr2/audio` joins the list from AUD-001: 07 "Boot sequence" step 2 is "input mapping + audio unlock", and
+ * `packages/shared/src/audio.ts` puts the whole autoplay problem in the shell's lap — `unlock()` "Must be called
+ * from a user gesture (browser autoplay policy)", which is a DOM listener, which is a composition-root job. The
+ * shell constructs the adapter inertly, hands it to the gesture gate, and disposes it; nothing else may. Naming
+ * the root export pulls the adapter, the bus table and the URL rule — the WebAudio node shapes are structural
+ * types, and every browser global in the package is read at call time rather than at import, so this grant adds
+ * no path for a DOM global to reach the shell's module scope.
+ *
  * The `!` exemptions match the bare package name only, so a deep import such as
  * `@rbr2/game-core/src/core/heat` is still caught by the deep-pattern entry
  * (`@rbr2/` plus two wildcards), and vendor internals (`@dimforge/rapier3d-compat`,
@@ -87,6 +95,7 @@ const ADMITTED_ROOT_EXPORTS = [
   "!@rbr2/render-three",
   "!@rbr2/ui",
   "!@rbr2/input",
+  "!@rbr2/audio",
 ];
 
 export default tseslint.config(

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type {
   ActiveZone,
+  AudioStatus,
   CameraCommand,
   CameraState,
   CharacterDesc,
@@ -8,6 +9,7 @@ import type {
   CollisionEvent,
   CutsceneId,
   GameEventPayload,
+  IAudio,
   IRenderer,
   MovementIntent,
   PhysicsOptions,
@@ -38,6 +40,7 @@ import {
   type GameHandle,
   type PhysicsWorld,
 } from "./boot";
+import type { AudioGestureHost } from "./audio-setup";
 import type { CapabilityProbe } from "./capability";
 import {
   CAMERA_ORBIT_RADIANS_PER_PIXEL,
@@ -2535,4 +2538,213 @@ describe("character binding at the boot seam (PLY-005)", () => {
     bootRig.handle.dispose();
   });
 });
+
+/**
+ * AUD-001 at the composition root: what the shell says about audio, and what it does with the engine.
+ *
+ * `boot()` used to record "audio-gate: not implemented; deferred to first user gesture" while nothing was listening
+ * for one. The first two cases below are the ones that would have failed then: the stage line names listeners that
+ * exist, and an engine nobody has gestured at has never been spoken to. The rest pin what only shows up across a
+ * file boundary — the segment the overlay gains, the engine on the handle, and what `dispose()` owes a page that is
+ * about to re-`boot()` itself on a hot reload.
+ *
+ * The engine is a fake because `@rbr2/audio` will not build an `AudioContext` in `node` (D1), so the answer a real
+ * browser gives after a gesture — `running`, at some rate the pack may not have been authored for — has to be put
+ * in by hand to be asserted. The default-boot case still uses the real adapter, which is what the seam is for.
+ */
+
+/** `IAudio` recording every call the shell makes, so "audio never speaks before a gesture" is checkable. */
+interface FakeAudioEngine extends IAudio {
+  readonly calls: string[];
+  /** What `status()` reports from the moment `unlock()` resolves — the browser's answer, supplied by the case. */
+  afterUnlock: AudioStatus;
+}
+
+function fakeAudioEngine(): FakeAudioEngine {
+  let status: AudioStatus = { unlocked: false, contextState: "suspended", sampleRate: 0, missingAssets: 0 };
+  const calls: string[] = [];
+  const engine: FakeAudioEngine = {
+    calls,
+    afterUnlock: { unlocked: true, contextState: "running", sampleRate: 48000, missingAssets: 0 },
+    get unlocked(): boolean {
+      return status.unlocked;
+    },
+    unlock(): Promise<void> {
+      calls.push("unlock");
+      status = engine.afterUnlock;
+      return Promise.resolve();
+    },
+    playCue: (): void => {
+      calls.push("playCue");
+    },
+    playBark: (): void => {
+      calls.push("playBark");
+    },
+    setMusic: (): void => {
+      calls.push("setMusic");
+    },
+    setRedbullsSeparation: (): void => {
+      calls.push("setRedbullsSeparation");
+    },
+    setBusLevel: (): void => {
+      calls.push("setBusLevel");
+    },
+    setMasterMuted: (): void => {
+      calls.push("setMasterMuted");
+    },
+    status: (): AudioStatus => status,
+    dispose: (): void => {
+      calls.push("dispose");
+    },
+  };
+  return engine;
+}
+
+/** The page the gesture happens on — with both halves of the listener pairing visible. */
+interface FakeGestureHost extends AudioGestureHost {
+  readonly attached: string[];
+  readonly detached: string[];
+  dispatch(type: string): number;
+}
+
+function fakeGestureHost(): FakeGestureHost {
+  const listeners = new Map<string, Array<() => void>>();
+  const attached: string[] = [];
+  const detached: string[] = [];
+  const live = (type: string): Array<() => void> => listeners.get(type) ?? [];
+  return {
+    attached,
+    detached,
+    dispatch(type: string): number {
+      const forType = [...live(type)];
+      for (const fn of forType) {
+        fn();
+      }
+      return forType.length;
+    },
+    addEventListener(type: string, listener: () => void): void {
+      attached.push(type);
+      listeners.set(type, [...live(type), listener]);
+    },
+    removeEventListener(type: string, listener: () => void): void {
+      detached.push(type);
+      listeners.set(type, live(type).filter((entry) => entry !== listener));
+    },
+  };
+}
+
+/** Every `audio-gate:` line boot has written, in order: the stage line first, a gesture's answer after it. */
+function audioGateLines(handle: GameHandle): string[] {
+  return handle.report.messages.filter((message) => message.startsWith("audio-gate:"));
+}
+
+const AWAITING = "audio-gate: suspended, awaiting gesture — listening for pointerdown, keydown";
+const UNLOCKED = "audio-gate: running — unlocked by pointerdown @ 48000 Hz, 0 cue(s) with no file";
+
+describe("audio gesture gate at the boot seam (AUD-001)", () => {
+  it("records the listeners it actually attached, and has not spoken to the engine", async () => {
+    const audio = fakeAudioEngine();
+    const host = fakeGestureHost();
+    const handle = await boot(bootOptions({ audio, audioGestureHost: host }));
+
+    expect(audioGateLines(handle)).toEqual([AWAITING]);
+    expect(host.attached).toEqual(["pointerdown", "keydown"]);
+    // 07:69 — the stage may be reached, but audio stays locked until the player acts.
+    expect(audio.calls).toEqual([]);
+    expect(handle.audio).toBe(audio);
+
+    handle.dispose();
+  });
+
+  it("says there is nothing to listen on when the page offers no host", async () => {
+    // The `node` case, and the honest alternative to the old line: a shell that cannot hear a gesture must not
+    // print one it is waiting for.
+    const audio = fakeAudioEngine();
+    const handle = await boot(bootOptions({ audio }));
+
+    expect(audioGateLines(handle)).toEqual([
+      "audio-gate: suspended — no host to listen on, so @rbr2/audio was never asked for a context",
+    ]);
+    expect(audio.calls).toEqual([]);
+
+    handle.dispose();
+  });
+
+  it("appends the browser's answer after a gesture without rewriting the stage list", async () => {
+    const audio = fakeAudioEngine();
+    const host = fakeGestureHost();
+    const handle = await boot(bootOptions({ audio, audioGestureHost: host }));
+
+    expect(host.dispatch("pointerdown")).toBe(1);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 0);
+    });
+
+    expect(audioGateLines(handle)).toEqual([AWAITING, UNLOCKED]);
+    expect(audio.calls).toEqual(["unlock"]);
+    // D8: the answer arrives through `messages.push`, not `record()` — a post-boot event may not rewind the stage
+    // the report claims to have reached, and it lands at the tail rather than beside its own stage line.
+    expect(handle.report.reached).toBe("loop-started");
+    expect(handle.report.messages.at(-1)).toBe(UNLOCKED);
+
+    handle.dispose();
+  });
+
+  it("builds @rbr2/audio itself when the shell is not handed an engine", async () => {
+    // The production default, and the reason step 5 could stop being a promise: the adapter is inert at
+    // construction, so the composition root can build the real one even in a `node` process — no context, no fetch,
+    // nothing to complain about before a gesture.
+    const host = fakeGestureHost();
+    const handle = await boot(bootOptions({ audioGestureHost: host }));
+
+    expect(handle.audio.status()).toEqual({
+      unlocked: false,
+      contextState: "suspended",
+      sampleRate: 0,
+      missingAssets: 0,
+    });
+    expect(audioGateLines(handle)).toEqual([AWAITING]);
+    // Nothing to close and no browser global to have touched: disposing a never-unlocked adapter is inert (D9).
+    handle.dispose();
+  });
+
+  it("gives the debug line an audio segment ahead of the input segment", async () => {
+    const audio = fakeAudioEngine();
+    const host = fakeGestureHost();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: host } });
+    bootRig.pump(1);
+
+    const line = bootRig.panel();
+    expect(line).toContain("audio: locked (suspended) — awaiting gesture");
+    // Ahead of `input:` because INP-001 reads its own segment to the end of the line — appended after that call,
+    // this would land inside someone else's slice. The neighbour still has to survive: the lesson `content:` learnt.
+    expect(line.indexOf("audio:")).toBeLessThan(line.indexOf("input:"));
+    expect(line).toContain("input:");
+
+    expect(host.dispatch("pointerdown")).toBe(1);
+    await bootRig.settle();
+    bootRig.pump(1);
+
+    expect(bootRig.panel()).toContain("audio: running @ 48000 Hz · missing 0");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("detaches the gesture listeners and disposes the engine on teardown", async () => {
+    // The hot-reload case: `main.ts` re-`boot()`s, so a listener left behind would unlock a game nobody owns, and
+    // an open `AudioContext` would be one more per reload.
+    const audio = fakeAudioEngine();
+    const host = fakeGestureHost();
+    const handle = await boot(bootOptions({ audio, audioGestureHost: host }));
+
+    handle.dispose();
+
+    expect(host.detached).toEqual(["pointerdown", "keydown"]);
+    expect(audio.calls).toEqual(["dispose"]);
+    expect(host.dispatch("pointerdown")).toBe(0);
+    expect(audio.calls).toEqual(["dispose"]);
+  });
+});
+
 
