@@ -4,6 +4,7 @@ import type {
   CharacterDesc,
   CutsceneDefinition,
   EntityId,
+  IAudio,
   IPhysics,
   IRenderer,
   QualityTier,
@@ -57,6 +58,7 @@ import {
   type StorageLike,
 } from "@rbr2/game-core";
 import { createKeyboardMouseInput, type KeyboardMouseInput } from "@rbr2/input";
+import { AUDIO_PACKAGE, AudioAdapter } from "@rbr2/audio";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
 import type {
   BackendLoaderMap,
@@ -67,6 +69,11 @@ import type {
   ZonePropStubBuilder,
 } from "@rbr2/render-three";
 import { mountHud, type HudHandle, type HudSurface } from "@rbr2/ui";
+import {
+  attachAudioGestureGate,
+  audioOverlaySegment,
+  type AudioGestureHost,
+} from "./audio-setup";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
 import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
@@ -209,6 +216,15 @@ export interface GameHandle {
    * `value` / `held` / `pressed` / `released`, never raw keys (07 "Input abstraction").
    */
   readonly input: KeyboardMouseInput;
+  /**
+   * AUD-001: the audio engine boot constructed and gated. Production gets `@rbr2/audio`'s real adapter — the one
+   * this file builds at step 5 and the reason `boot()` stopped promising a gate it did not have. It is on the handle
+   * for the jobs that live outside the package: {@link GameHandle.dispose} disposes it, the `audio:` debug segment
+   * reads `status()` from it every frame, and `BARK-001`'s dispatcher plays cues on whatever the shell hands it.
+   * `unlock()` is deliberately not one of its jobs here — only the gesture gate calls that, because a system that
+   * unlocks behind the player's back is how a tab ends up with an autoplay warning.
+   */
+  readonly audio: IAudio;
   readonly report: BootReport;
   /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
   readonly loop: FixedLoop | null;
@@ -369,6 +385,26 @@ export interface BootOptions extends BootDependencies {
    * boot report says so, and the camera still orbits from the unlocked client-coordinate diff.
    */
   readonly pointerLockCanvas?: PointerLockRequestTarget;
+
+  /**
+   * AUD-001: the `IAudio` the shell reports and the gesture gate unlocks. Production leaves it unset and boot
+   * constructs `@rbr2/audio`'s real {@link AudioAdapter}, which is **inert at construction** — it resolves an
+   * `AudioContext` only inside `unlock()` (`packages/audio/src/audio-context.ts`), which is what lets the same
+   * composition root come up in a `node` process with no WebAudio, and is the property the 20 files in `test/`
+   * quietly prove on every run.
+   *
+   * The seam exists for the case the packet names: a test that wants the gate's *answer* (a resume the browser
+   * refused, an adapter that reports a missing asset) hands over a double instead of patching a global.
+   */
+  readonly audio?: IAudio;
+  /**
+   * AUD-001: the host the audio gesture gate listens on. Production leaves it unset and the gate resolves `window`
+   * itself, then `document` — the same resolution `@rbr2/input`'s `defaultEventTarget()` uses, and for the same
+   * reason: the listener has to catch a gesture made anywhere in the page, not only on the canvas. It is a seam for
+   * the reason {@link inputTarget} is: the unit project boots in `environment: "node"` with no DOM, so a case that
+   * wants to prove the gate is attached hands boot a plain `EventTarget` and dispatches at it — no jsdom.
+   */
+  readonly audioGestureHost?: AudioGestureHost;
 
   /**
    * CUT-002: `#cutscene-overlay`, the node a `panel` step's card is drawn into (`apps/web/index.html`).
@@ -572,8 +608,27 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   }
   record("save-loaded", describeSaveLoad(envelope, saveStore.status()));
 
-  // 5. Audio user-gesture gate — audio packets pending.
-  record("audio-gate", "not implemented; deferred to first user gesture");
+  // 5. Audio user-gesture gate (AUD-001, 07:131 step 2's "audio unlock"). The adapter is constructed inert:
+  //    `AudioAdapter` reads no browser global until `unlock()` asks it to, so the composition root builds the real
+  //    `IAudio` here even in a `node` process, and there is still nothing for a browser to complain about before a
+  //    gesture. The listeners belong to the shell because the gate is a *user* event, not an engine concern, and the
+  //    words belong here because the gate stays silent until a gesture answers it — so this stage prints exactly one
+  //    line whether or not the host has anything to listen on.
+  const audio: IAudio = deps.audio ?? new AudioAdapter();
+  const audioGate = attachAudioGestureGate(audio, {
+    ...(deps.audioGestureHost === undefined ? {} : { host: deps.audioGestureHost }),
+    // D8: the post-gesture line is a `messages.push`, not `record()` — `record()` also rewinds `reached`, which a
+    // post-boot event has no business doing (the same reason `boot()` prints the camera-framing note by hand).
+    report: (line: string): void => {
+      messages.push(line);
+    },
+  });
+  record(
+    "audio-gate",
+    audioGate.attached.length === 0
+      ? `${audio.status().contextState} — no host to listen on, so ${AUDIO_PACKAGE} was never asked for a context`
+      : `${audio.status().contextState}, awaiting gesture — listening for ${audioGate.attached.join(", ")}`,
+  );
 
   // 6. Init renderer (WebGPU -> WebGL2) and content.
   //
@@ -1627,6 +1682,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     }
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
     // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
+    // AUD-001: swapped in ahead of `input:` because INP-001 reads its own segment *to the end of the line* — a
+    // segment appended after that call would land inside `input:`'s slice and disappear from the assertion.
+    overlayText = withOverlaySegment(overlayText, "audio:", audioOverlaySegment(audio));
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
     // RNDR-005 (R5-5): `chars:` is suppressed when the renderer cannot answer (see `characterVisualReport`)
     // rather than shown as zeroes, so a boot onto the mock renderer keeps the line it has always had.
@@ -1669,6 +1727,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     hud,
     cutscene,
     input,
+    audio,
     report: {
       reached,
       backend: capability.backend,
@@ -1831,6 +1890,12 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // `main.ts` re-`boot()`s on reload, and a second canvas listener would fire a second `requestPointerLock`
       // per click on a canvas whose game has already been thrown away.
       pointerLock.dispose();
+      // AUD-001: the gesture listeners go with the other page listeners for the same hot-reload reason — a click
+      // still attached after `main.ts` re-boots would call `unlock()` on a graph that has already been torn down.
+      // Then the adapter itself: `dispose()` closes the `AudioContext`, and a context left open across reloads is a
+      // resource the page has no owner for. Both are idempotent and neither throws (D5, D9).
+      audioGate.detach();
+      audio.dispose();
 
       // PLY-004: `playerMovement` gets no line here because it has nothing to release — no listener, timer or
       // DOM node, only a last-intent and a facing value. Both of its ports are torn down by the lines around

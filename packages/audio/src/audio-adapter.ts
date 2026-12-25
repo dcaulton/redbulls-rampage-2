@@ -1,0 +1,631 @@
+/**
+ * The real `IAudio`: a WebAudio graph behind the same contract `MockAudio` pretends to be.
+ *
+ * Four rules shape the whole file.
+ *
+ * **Construction is inert.** `BootFn`s run before the first user gesture (D-580) and `bootGame` builds every
+ * engine up front, so constructing this must not create an `AudioContext` (Chrome starts one already suspended
+ * and logs a warning), must not fetch, and must not read `window`. Everything browser-shaped is injected or read
+ * at call time — the discipline `KeyboardMouseInputSource.attach` keeps.
+ *
+ * **Nothing in the playback path throws.** `IAudio` documents `playCue`/`playBark`/`setMusic` as "calling this
+ * before `unlock()` or with a missing asset must never throw", and the callers are gameplay code — a thrown error
+ * from a footstep cue takes the frame with it. So every WebAudio call is guarded by a context check or wrapped,
+ * and every failure becomes one log line plus a number in `status()`. `MockAudio` sets the bar: its body for an
+ * unknown id is `_missingAssets.add(cueId)` and a counter.
+ *
+ * **The graph is built once, at unlock.** One `GainNode` per bus (06:231), master feeding `destination`, every
+ * voice feeding a bus — see `./audio-buses.ts`. Before unlock there is no graph, which is why bus levels set by a
+ * menu interaction are remembered and replayed onto the graph the moment it exists.
+ *
+ * **Sample rate is a canon rule, not a detail.** 06:241 fixes the pack at 48 kHz and 06:296 repeats it as "No
+ * exceptions." Most hosts already run at 48 kHz; a host that does not gets the MP3 container instead of the
+ * Vorbis ({@link chooseAudioFormat}) and one log line naming the rate it found.
+ *
+ * See `docs/packets/AUD-001.md` for the acceptance list, and Q3 there for the autoplay question `unlock()` answers.
+ */
+
+import type {
+  AudioBus,
+  AudioCueId,
+  AudioStatus,
+  BarkId,
+  CharacterId,
+  IAudio,
+  PlayOptions,
+  PositionalParams,
+  Vector3,
+} from "@rbr2/shared";
+import { AudioAssetLoader, AUDIO_ASSET_SAMPLE_RATE, chooseAudioFormat } from "./audio-assets";
+import type { FetchLike } from "./audio-assets";
+import { BusGraph, clampLevel } from "./audio-buses";
+import type { AudioContextFactory } from "./audio-context";
+import { defaultAudioContextFactory } from "./audio-context";
+import type {
+  AudioContextLike,
+  AudioNodeLike,
+  AudioParamLike,
+  PannerNodeLike,
+} from "./webaudio-types";
+
+/** The bus `playCue` lands on when the caller does not say. */
+const DEFAULT_CUE_BUS: AudioBus = "sfx";
+/** The bus `playBark` lands on — never the generic one, so 06:231's separate bus stays meaningful. */
+const DEFAULT_BARK_BUS: AudioBus = "bark";
+/** The bus `setMusic` loops on. */
+const DEFAULT_MUSIC_BUS: AudioBus = "music";
+
+/**
+ * A stand-in for `console.warn` — injectable so the "logs it once" assertions never touch the real console, and a
+ * warning rather than a log because everything the adapter has to say is about something not working (D5, and
+ * 07:400's "continue silently with a logged warning"). The default sink is `console.warn` on purpose: the repo's
+ * `no-console` rule allows `warn` and `error` and nothing else.
+ */
+export interface AudioLogger {
+  warn(message: string, error?: unknown): void;
+}
+
+const defaultLogger: AudioLogger = {
+  warn: (message: string, error?: unknown): void => {
+    if (error === undefined) console.warn(message);
+    else console.warn(message, error);
+  },
+};
+
+/** Everything {@link AudioAdapter} refuses to hard-code. */
+export interface AudioAdapterOptions {
+  /**
+   * How to obtain the `AudioContext`. Defaults to reading `AudioContext` / `webkitAudioContext` off the global at
+   * call time, and to a factory returning `null` where neither exists — the degraded path, never a throw.
+   */
+  readonly contextFactory?: AudioContextFactory;
+  /** An already-built loader; takes precedence over {@link fetchImpl} and {@link baseUrl}. */
+  readonly assetLoader?: AudioAssetLoader;
+  /** Passed to a new {@link AudioAssetLoader}. Defaults to `globalThis.fetch` at call time. */
+  readonly fetchImpl?: FetchLike;
+  /** Passed to a new {@link AudioAssetLoader}. Defaults to `/assets/audio`. */
+  readonly baseUrl?: string;
+  /** Bus levels to build the graph with — the shape a settings screen will hand over. */
+  readonly busLevels?: Partial<Record<AudioBus, number>>;
+  /** Defaults to `console`. */
+  readonly logger?: AudioLogger;
+}
+
+/** A track asked for before the graph existed, kept so `unlock()` can start it. */
+interface PendingMusic {
+  readonly cueId: AudioCueId;
+  readonly options: PlayOptions;
+}
+
+/** Any node this adapter stops and disconnects — an `AudioBufferSourceNode`, structurally. */
+type Voice = AudioNodeLike & {
+  stop(when?: number): void;
+  onended?: (() => void) | null;
+};
+
+/**
+ * The `IAudio` the shipped game runs on.
+ *
+ * The class also exposes the read-only counters the boot overlay and the tests need — `requestedUrls`,
+ * `missingAssetIds`, `activeVoices` — because "it logs it once, including the request it tried" is an acceptance
+ * criterion, and a criterion nobody can observe is not one.
+ */
+export class AudioAdapter implements IAudio {
+  private readonly contextFactory: AudioContextFactory;
+  private readonly loader: AudioAssetLoader;
+  private readonly logger: AudioLogger;
+
+  /** Set when no context could be had, so the reason is logged once rather than per cue. */
+  private unsupported = false;
+  private disposed = false;
+
+  private context: AudioContextLike | null = null;
+  private buses: BusGraph | null = null;
+
+  /** Levels asked for before the graph existed, replayed onto it at unlock. */
+  private readonly pendingLevels = new Map<AudioBus, number>();
+  private muted = false;
+  private separation = 0;
+
+  /** The one looping music voice, the track it is playing, and any track asked for before unlock. */
+  private musicVoice: Voice | null = null;
+  private musicId: AudioCueId | null = null;
+  private pendingMusic: PendingMusic | null = null;
+
+  /** Every one-shot voice still running, so `dispose()` can silence them. */
+  private readonly active = new Set<Voice>();
+
+  /** Keys of log lines already written — the once-per-each rule behind every `logOnce` call. */
+  private readonly logged = new Set<string>();
+  private droppedBeforeUnlock = 0;
+  private positionalFallbacks = 0;
+
+  constructor(options: AudioAdapterOptions = {}) {
+    this.contextFactory = options.contextFactory ?? defaultAudioContextFactory();
+    this.loader =
+      options.assetLoader ??
+      new AudioAssetLoader({ fetchImpl: options.fetchImpl, baseUrl: options.baseUrl });
+    this.logger = options.logger ?? defaultLogger;
+    for (const [bus, level] of Object.entries(options.busLevels ?? {})) {
+      this.pendingLevels.set(bus as AudioBus, clampLevel(level));
+    }
+  }
+
+  /** Whether the gate is open: a gesture has been answered with a context that is still alive. */
+  get unlocked(): boolean {
+    return this.context !== null && this.context.state !== "closed";
+  }
+
+  /**
+   * Create and resume the `AudioContext`. Call it from a real user gesture (D-580) — see `./audio-context.ts`.
+   *
+   * Idempotent, and the idempotency is not dead code: a tab that lost audio focus comes back through this same
+   * gesture, and a second call resumes the context it already has rather than building a second one. It never
+   * rejects — a rejected promise handed to a click handler is an unhandled rejection, a worse bug than a silent
+   * game.
+   */
+  async unlock(): Promise<void> {
+    if (this.disposed) {
+      this.logOnce("unlock-after-dispose", "unlock() was called after dispose(); this audio engine is off");
+      return;
+    }
+    const existing = this.context;
+    if (existing !== null) {
+      await this.resume(existing);
+      this.startPendingMusic();
+      return;
+    }
+    if (this.unsupported) return;
+
+    let context: AudioContextLike | null;
+    try {
+      context = this.contextFactory();
+    } catch (error) {
+      this.unsupported = true;
+      this.logger.warn("creating an AudioContext threw, so audio is off for this session", error);
+      return;
+    }
+    if (context === null) {
+      this.unsupported = true;
+      this.logger.warn(
+        "this browser offers no AudioContext, so every cue, bark and track will be logged silence — " +
+          "the game stays playable and mute",
+      );
+      return;
+    }
+
+    this.context = context;
+    const levels: Partial<Record<AudioBus, number>> = {};
+    for (const [bus, level] of this.pendingLevels) levels[bus] = level;
+    this.buses = new BusGraph(context, { levels });
+    this.logSampleRate(context);
+    // A menu can mute or move the separation slider before the first gesture; those calls were remembered, so
+    // they land here rather than having been thrown away.
+    this.buses.setMuted(this.muted);
+    this.buses.setSeparation(this.separation);
+    await this.resume(context);
+    this.startPendingMusic();
+  }
+
+  /** The counters the audio UI reads — see `AudioStatus` in `@rbr2/shared`. */
+  status(): AudioStatus {
+    const context = this.context;
+    return {
+      unlocked: this.unlocked,
+      contextState: this.contextState(),
+      sampleRate: context === null ? 0 : context.sampleRate,
+      missingAssets: this.loader.missingCount,
+    };
+  }
+
+  /**
+   * What the host's context reports — or `"suspended"` while there is not one to ask.
+   *
+   * `AudioContextState` has no member for "the gesture gate has not fired yet", and the pre-gesture state *is*
+   * suspended, so that is what an unbuilt graph reports (AUD-001 D1, and the same answer `@rbr2/testing`'s
+   * `MockAudio` gives for a locked adapter). `"closed"` stays reserved for a context that existed and was closed —
+   * a host with no WebAudio at all still reads `unlocked: false`, and the degraded-mode line says who refused.
+   */
+  private contextState(): AudioContextLike["state"] | "closed" {
+    if (this.disposed) return "closed";
+    const context = this.context;
+    return context === null ? "suspended" : context.state;
+  }
+
+  /** The one place `resume()` is awaited — a refusal to grant audio is a log line, never a rejection. */
+  private async resume(context: AudioContextLike): Promise<void> {
+    try {
+      await context.resume();
+    } catch (error) {
+      this.logger.warn("the browser has not granted audio yet; resume() refused", error);
+    }
+  }
+
+  /**
+   * One line if this host's context does not run at the rate the pack is authored at (06:241, 06:296).
+   *
+   * There is nothing to fix at runtime — the loader has already chosen the MP3 container over the Vorbis — so the
+   * log exists to make the quality compromise visible to whoever is holding the mix, and to the test that proves
+   * the rule is read from the context rather than assumed.
+   */
+  private logSampleRate(context: AudioContextLike): void {
+    if (context.sampleRate === AUDIO_ASSET_SAMPLE_RATE) return;
+    this.logger.warn(
+      `the AudioContext runs at ${context.sampleRate} Hz but the audio pack is authored at ` +
+        `${AUDIO_ASSET_SAMPLE_RATE} Hz (06:241), so assets are served as ${chooseAudioFormat(context.sampleRate)} ` +
+        "instead of Vorbis and every voice is resampled by the browser",
+    );
+  }
+
+  /** Set a bus's authored level — `0…1`, idempotent, and it survives a mute. */
+  setBusLevel(bus: AudioBus, level: number): void {
+    if (this.disposed) return;
+    const clamped = clampLevel(level);
+    // Remembered even once the graph exists: this is the level a settings screen will read back, and it is the
+    // level a mute restores to (06:231's buses keep their authored levels across a master mute).
+    this.pendingLevels.set(bus, clamped);
+    this.buses?.setLevel(bus, clamped);
+  }
+
+  /** Zero the master only. Per-bus levels are untouched and come back on unmute. */
+  setMasterMuted(muted: boolean): void {
+    if (this.disposed) return;
+    this.muted = muted;
+    this.buses?.setMuted(muted);
+  }
+
+  /**
+   * Move the two gangs apart: 0 = both audible, 1 = the redbulls bus closed so the player band is clear.
+   *
+   * See `BusGraph.applySeparation` for what this does to the music bed, and `docs/packets/AUD-001.md` Q5 for the
+   * bus it uses to do it.
+   */
+  setRedbullsSeparation(separation01: number): void {
+    if (this.disposed) return;
+    const clamped = clampLevel(separation01);
+    this.separation = clamped;
+    this.buses?.setSeparation(clamped);
+  }
+
+  /** One-shot on the `sfx` bus (or `options.bus`). Never throws; a missing asset becomes one log line. */
+  playCue(cueId: AudioCueId, options: PlayOptions = {}): void {
+    this.play(cueId, options, DEFAULT_CUE_BUS, false);
+  }
+
+  /**
+   * One-shot on the `bark` bus — never the generic one, because 06:231 gives barks their own bus precisely so the
+   * mix can move them apart from footsteps without either following the other.
+   *
+   * `speaker` does not change the URL: the pack names a bark by its line, not by its throat, and per-speaker
+   * variants are an open question (`docs/packets/AUD-001.md` Q1/Q2). It does name the voice in the log line the
+   * missing-asset rule requires, so "bark.alert is missing" arrives as "bark.alert, spoken by char.roger".
+   */
+  playBark(barkId: BarkId, speaker: CharacterId, options: PlayOptions = {}): void {
+    this.play(barkId, options, DEFAULT_BARK_BUS, false, `spoken by ${speaker}`);
+  }
+
+  /**
+   * Replace the one looping music track, or stop it with `null`.
+   *
+   * Asking twice for the same track is a no-op rather than two copies of the soundtrack in phase opposition, and
+   * asking for a different one silences the old first — `MockAudio.setMusic` has the same three branches, and a
+   * real engine that diverges from them would make every future music test ambiguous.
+   *
+   * Called before `unlock()` the request is remembered and starts with the graph, so a menu that starts the
+   * soundtrack on load still gets it after the first gesture.
+   */
+  setMusic(cueId: AudioCueId | null, options: PlayOptions = {}): void {
+    if (this.disposed) return;
+    if (cueId === null) {
+      this.pendingMusic = null;
+      this.stopMusic();
+      return;
+    }
+    if (this.musicId === cueId || this.pendingMusic?.cueId === cueId) return;
+    this.stopMusic();
+    this.pendingMusic = { cueId, options };
+    const context = this.context;
+    if (context === null || this.buses === null) return; // `startPendingMusic()` will pick it up at unlock.
+    this.startMusic(cueId, options, context);
+  }
+
+  /** Silence everything, disconnect the graph, close the context. Idempotent; later calls are inert. */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopMusic();
+    for (const voice of [...this.active]) stopVoice(voice);
+    this.active.clear();
+    this.pendingMusic = null;
+    this.buses?.dispose();
+    this.buses = null;
+    const context = this.context;
+    this.context = null;
+    if (context === null) return;
+    // A context that is already closed rejects, and closed is the state this method was trying to reach.
+    void context.close().catch(() => undefined);
+  }
+
+  /** How many one-shot voices are still playing — the number a debug line and the dispose test both want. */
+  get activeVoices(): number {
+    return this.active.size;
+  }
+
+  /** Ids with no audio file, in the order they went missing — `AudioStatus.missingAssets` with the names. */
+  get missingAssetIds(): readonly string[] {
+    return this.loader.missingIds;
+  }
+
+  /** Candidate URLs asked for so far — "the request it tried is visible", straight from the loader. */
+  get requestedUrls(): readonly string[] {
+    return this.loader.requestedUrls;
+  }
+
+  /** How many positional voices had to play un-positioned because this host has no panner. */
+  get pannerFallbacks(): number {
+    return this.positionalFallbacks;
+  }
+
+  /**
+   * How many cues were asked for before the gate opened.
+   *
+   * They are dropped — there is no graph to play them on — but the count stays visible, because "one log line
+   * instead of one per footstep" is only a good trade if the number of footsteps is still findable.
+   */
+  get droppedBeforeUnlockCount(): number {
+    return this.droppedBeforeUnlock;
+  }
+
+  /**
+   * The one playback path every cue, bark and track goes through.
+   *
+   * `note` exists only for the missing-asset sentence (a bark names its speaker); it never reaches the URL.
+   */
+  private play(id: string, options: PlayOptions, defaultBus: AudioBus, loop: boolean, note = ""): void {
+    if (this.disposed) return;
+    const context = this.context;
+    const buses = this.buses;
+    if (context === null || buses === null) {
+      this.droppedBeforeUnlock += 1;
+      // One line for the whole class of failure — footsteps before a gesture would otherwise write a new line
+      // every frame — naming the first thing lost and how many more followed it.
+      this.logOnce(
+        "not-unlocked",
+        `audio is not unlocked yet, so "${id}" was dropped; the gate installed by boot opens it on the first ` +
+          "pointer or key press",
+      );
+      return;
+    }
+    const bus = options.bus ?? defaultBus;
+    const target = buses.node(bus);
+    if (target === undefined) {
+      this.logger.warn(`"${id}" asked for the audio bus "${bus}", which does not exist; nothing was played`);
+      return;
+    }
+    void this.loader
+      .load(id, context)
+      .then((buffer) => {
+        if (buffer === null) {
+          this.logMissing(id, note);
+          return;
+        }
+        // The asset can arrive after the game has been torn down; either way this voice has nowhere to go.
+        if (this.disposed || this.context !== context) return;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.loop = loop;
+        source.playbackRate.value = playbackRateOf(options);
+        this.wireVoice(context, source, options, target);
+        source.start();
+        this.track(source);
+      })
+      .catch((error: unknown) => {
+        // `load` is built not to reject, so arriving here means a seam misbehaved; that is still no reason to let
+        // a cue throw at the gameplay code that asked for it.
+        this.logger.warn(`playing "${id}" failed unexpectedly`, error);
+      });
+  }
+
+  /** source → [panner] → [voice gain] → bus, skipping whichever of the two extras this call does not need. */
+  private wireVoice(
+    context: AudioContextLike,
+    source: AudioNodeLike,
+    options: PlayOptions,
+    target: AudioNodeLike,
+  ): void {
+    let node = source;
+    const positional = options.positional;
+    if (positional !== undefined) {
+      const panner = this.makePanner(context, positional);
+      if (panner !== null) {
+        node.connect(panner);
+        node = panner;
+      }
+    }
+    const gain = options.gain;
+    if (gain !== undefined && gain !== 1) {
+      const voice = context.createGain();
+      voice.gain.value = clampLevel(gain);
+      node.connect(voice);
+      node = voice;
+    }
+    node.connect(target);
+  }
+
+  /**
+   * A distance-attenuated panner for these params, or `null` when this host cannot give one.
+   *
+   * The position always lands on the node when the node exists: `positionX/Y/Z` are the current API and
+   * `setPosition` is the one a Safari from a few versions ago still needs, so both spellings are honoured. The
+   * attenuation params are optional on the interface and simply do not move on a node that lacks them.
+   */
+  private makePanner(context: AudioContextLike, positional: PositionalParams): PannerNodeLike | null {
+    if (typeof context.createPanner !== "function") {
+      this.positionalFallbacks += 1;
+      this.logOnce(
+        "no-panner",
+        "this browser offers no PannerNode, so positional cues play at full level instead of attenuating",
+      );
+      return null;
+    }
+    let panner: PannerNodeLike;
+    try {
+      panner = context.createPanner();
+    } catch (error) {
+      this.positionalFallbacks += 1;
+      this.logger.warn("creating a PannerNode failed, so this cue plays un-positioned", error);
+      return null;
+    }
+    this.setPannerPosition(panner, positional.position);
+    this.setDistance(panner, "refDistance", positional.refDistance);
+    this.setDistance(panner, "maxDistance", positional.maxDistance);
+    this.setDistance(panner, "rolloffFactor", positional.rolloffFactor);
+    return panner;
+  }
+
+  private setPannerPosition(panner: PannerNodeLike, position: Vector3): void {
+    const { x, y, z } = position;
+    if (panner.positionX !== undefined && panner.positionY !== undefined && panner.positionZ !== undefined) {
+      panner.positionX.value = x;
+      panner.positionY.value = y;
+      panner.positionZ.value = z;
+      return;
+    }
+    if (panner.setPosition !== undefined) {
+      panner.setPosition(x, y, z);
+      return;
+    }
+    this.logOnce("no-panner-position", "this PannerNode accepts no position, so positional cues play un-positioned");
+  }
+
+  /**
+   * One attenuation field, written whichever way this host spells it.
+   *
+   * `refDistance`, `maxDistance` and `rolloffFactor` are `AudioParam`s on a current browser and plain numbers on
+   * every older one (see {@link PannerNodeLike}), and writing `.value` onto a number throws — so the number spelling
+   * is replaced rather than poked, and a node with neither keeps its own default rolloff.
+   */
+  private setDistance(
+    panner: PannerNodeLike,
+    field: "refDistance" | "maxDistance" | "rolloffFactor",
+    value: number | undefined,
+  ): void {
+    if (value === undefined) return;
+    const slot: AudioParamLike | number | undefined = panner[field];
+    if (slot === undefined) return;
+    if (typeof slot === "number") {
+      (panner as unknown as Record<string, unknown>)[field] = value;
+      return;
+    }
+    slot.value = value;
+  }
+
+  /** A voice that has not reported `onended` yet — tracked so `dispose()` can stop it rather than leak it. */
+  private track(source: Voice): void {
+    this.active.add(source);
+    source.onended = (): void => {
+      this.active.delete(source);
+    };
+  }
+
+  /** Begin the looping track, guarded so a stale request cannot start after a newer one replaced it. */
+  private startMusic(cueId: AudioCueId, options: PlayOptions, context: AudioContextLike): void {
+    const buses = this.buses;
+    if (buses === null) return;
+    const target = buses.node(options.bus ?? DEFAULT_MUSIC_BUS);
+    if (target === undefined) {
+      this.logger.warn(`music "${cueId}" asked for the audio bus "${String(options.bus)}", which does not exist`);
+      return;
+    }
+    void this.loader
+      .load(cueId, context)
+      .then((buffer) => {
+        if (buffer === null) {
+          this.pendingMusic = null;
+          this.logMissing(cueId, "the music track");
+          return;
+        }
+        const pending = this.pendingMusic;
+        if (this.disposed || this.context !== context || pending === null || pending.cueId !== cueId) return;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.playbackRate.value = playbackRateOf(options);
+        this.wireVoice(context, source, options, target);
+        source.start();
+        this.musicVoice = source;
+        this.musicId = cueId;
+        this.pendingMusic = null;
+      })
+      .catch((error: unknown) => {
+        this.logger.warn(`starting music "${cueId}" failed unexpectedly`, error);
+      });
+  }
+
+  /** Start whatever `setMusic` asked for before there was a graph, if anything still applies. */
+  private startPendingMusic(): void {
+    const pending = this.pendingMusic;
+    const context = this.context;
+    if (pending === null || context === null || this.buses === null) return;
+    this.startMusic(pending.cueId, pending.options, context);
+  }
+
+  private stopMusic(): void {
+    const voice = this.musicVoice;
+    this.musicVoice = null;
+    this.musicId = null;
+    if (voice !== null) stopVoice(voice);
+  }
+
+  /**
+   * The missing-asset line: once per id, naming the id, what came back, and the URLs that were asked for — the
+   * evidence AUD-001's acceptance asks for, since there are no audio bytes to fail in any other way.
+   */
+  private logMissing(id: string, note: string): void {
+    const suffix = note === "" ? "" : ` (${note})`;
+    this.logOnce(
+      `missing:${id}`,
+      `no audio file for "${id}"${suffix}: ${this.loader.missingReason(id) ?? "no request was made"}; ` +
+        `tried ${this.loader.missingUrls(id).join(" and ")}`,
+    );
+  }
+
+  /** Write a line the first time a key comes up, and never again — the once-per-each rule in one place. */
+  private logOnce(key: string, message: string, error?: unknown): void {
+    if (this.logged.has(key)) return;
+    this.logged.add(key);
+    this.logger.warn(message, error);
+  }
+}
+
+/**
+ * The rate to play at: `1` unless a usable number was asked for.
+ *
+ * A negative or non-finite `playbackRate` would reach `AudioBufferSourceNode.start()` and throw there, which is
+ * the one place this file's "never throws" rule could break in a browser rather than in a test.
+ */
+function playbackRateOf(options: PlayOptions): number {
+  const rate = options.playbackRate;
+  if (rate === undefined) return 1;
+  return Number.isFinite(rate) && rate >= 0 ? rate : 1;
+}
+
+/**
+ * Silence a voice and cut it loose.
+ *
+ * `stop()` throws on a source that has already finished playing, which is the ordinary case for a one-shot whose
+ * `onended` has not been collected yet — hence the empty catch, and the disconnect outside it so the node really
+ * does leave the graph either way.
+ */
+function stopVoice(voice: Voice): void {
+  try {
+    voice.stop();
+  } catch {
+    // Already ended.
+  }
+  voice.disconnect();
+}
+
+
+
+

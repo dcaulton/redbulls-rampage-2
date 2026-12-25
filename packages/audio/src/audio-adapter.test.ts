@@ -1,0 +1,776 @@
+/**
+ * The real `IAudio` — `AUD-001`.
+ *
+ * Node, like every unit test in this repo (`vitest.config.ts` runs a `node` environment with no jsdom), which is
+ * exactly what the package's structural WebAudio types (`./webaudio-types`) were written for. The fakes below
+ * implement *those* shapes, so nothing needs a DOM shim and every assertion is about a graph the adapter actually
+ * built — which node was created, what it was wired to, what number ended up on a gain — rather than about a spy
+ * that only recorded that a method was called.
+ *
+ * What the file exists to protect, in the order the describes run:
+ *  - constructing the adapter is inert, and the context arrives only with `unlock()` (D-580);
+ *  - the mixer is seven gains into one master, and only the master reaches `destination` (06:231);
+ *  - mute and band separation are multipliers on the master and on two buses — never edits to authored levels;
+ *  - nothing a caller does makes `play*` throw, whatever the asset layer does: AUD-001's "logged silence";
+ *  - `dispose()` leaves nothing running and nothing listening.
+ */
+
+import { describe, expect, it } from "vitest";
+import type { AudioBus, IAudio } from "@rbr2/shared";
+import { AudioAdapter, type AudioLogger } from "./audio-adapter";
+import { AudioAssetLoader, AUDIO_ASSET_SAMPLE_RATE, audioAssetCandidates } from "./audio-assets";
+import { AUDIO_BUSES, MUSIC_DUCK_AT_FULL_SEPARATION } from "./audio-buses";
+import type {
+  AudioBufferLike,
+  AudioBufferSourceLike,
+  AudioContextLike,
+  AudioNodeLike,
+  AudioParamLike,
+  FetchLike,
+  GainNodeLike,
+  PannerNodeLike,
+} from "./index";
+
+/** The bus each `createGain()` belongs to: `BusGraph` builds the master, then the rest, in `AUDIO_BUSES` order. */
+const GAIN_ORDER: readonly (AudioBus | undefined)[] = [...AUDIO_BUSES];
+
+/** One node in a fake graph: what it is wired to, and whether it was unwired. */
+class FakeNode implements AudioNodeLike {
+  readonly connections: AudioNodeLike[] = [];
+  disconnects = 0;
+  connect(destination: AudioNodeLike): void {
+    this.connections.push(destination);
+  }
+  disconnect(): void {
+    this.disconnects += 1;
+    this.connections.length = 0;
+  }
+}
+
+class FakeParam implements AudioParamLike {
+  value: number;
+  constructor(initial = 0) {
+    this.value = initial;
+  }
+}
+
+class FakeGainNode extends FakeNode implements GainNodeLike {
+  readonly gain = new FakeParam(1);
+}
+
+class FakeSourceNode extends FakeNode implements AudioBufferSourceLike {
+  buffer: AudioBufferLike | null = null;
+  loop = false;
+  readonly playbackRate = new FakeParam(1);
+  onended: (() => void) | null = null;
+  readonly startCalls: (number | undefined)[] = [];
+  readonly stopCalls: (number | undefined)[] = [];
+  start(when?: number): void {
+    this.startCalls.push(when);
+  }
+  stop(when?: number): void {
+    this.stopCalls.push(when);
+  }
+  /** What a finished one-shot looks like in a browser: `onended` fires while the node is still there to stop. */
+  end(): void {
+    this.onended?.();
+  }
+}
+
+class FakePannerNode extends FakeNode implements PannerNodeLike {
+  readonly positionX = new FakeParam();
+  readonly positionY = new FakeParam();
+  readonly positionZ = new FakeParam();
+  refDistance: AudioParamLike | number;
+  maxDistance: AudioParamLike | number;
+  rolloffFactor: AudioParamLike | number;
+
+  /** `legacy` is the older host: the attenuation fields are plain numbers there, not `AudioParam`s. */
+  constructor(legacy = false) {
+    super();
+    this.refDistance = legacy ? 1 : new FakeParam(1);
+    this.maxDistance = legacy ? 10000 : new FakeParam(10000);
+    this.rolloffFactor = legacy ? 1 : new FakeParam(1);
+  }
+}
+
+/**
+ * The host the adapter believes it is running in.
+ *
+ * `decodeAudioData` is a recorder, not a decoder: what the adapter cares about is which bytes were asked for and
+ * whether the decode accepted them. A context that refuses to decode is AUD-001's "bad audio file" case, a context
+ * with `createPanner` removed is the pre-Firefox-121 case, and a `resume()` that waits is the case where the
+ * context exists but the device has not been handed over yet.
+ */
+class FakeContext implements AudioContextLike {
+  readonly destination = new FakeNode();
+  readonly sampleRate: number;
+  state: "suspended" | "running" | "closed" = "suspended";
+  currentTime = 0;
+  readonly gains: FakeGainNode[] = [];
+  readonly sources: FakeSourceNode[] = [];
+  readonly panners: FakePannerNode[] = [];
+  readonly decoded: ArrayBuffer[] = [];
+  resumes = 0;
+  closes = 0;
+
+  private readonly pannerAvailable: boolean;
+  private readonly decodeBehaviour: "ok" | "throws";
+  private readonly resumeHangs: boolean;
+  private resumeGate: (() => void) | null = null;
+
+  constructor(
+    sampleRate: number,
+    options: { panner?: boolean; legacyPanner?: boolean; decode?: "ok" | "throws"; hangResume?: boolean } = {},
+  ) {
+    this.sampleRate = sampleRate;
+    this.pannerAvailable = options.panner ?? true;
+    this.decodeBehaviour = options.decode ?? "ok";
+    this.resumeHangs = options.hangResume === true;
+    if (this.resumeHangs) {
+      // The browser reports the context running; only the `resume()` promise is withheld.
+      this.state = "running";
+    }
+    if (this.pannerAvailable) {
+      this.createPanner = (): PannerNodeLike => {
+        const node = new FakePannerNode(options.legacyPanner === true);
+        this.panners.push(node);
+        return node;
+      };
+    }
+  }
+
+  /** Absent entirely on a host without panners — the adapter tests `typeof context.createPanner`. */
+  createPanner?: () => PannerNodeLike;
+
+  createGain(): GainNodeLike {
+    const node = new FakeGainNode();
+    this.gains.push(node);
+    return node;
+  }
+
+  createBufferSource(): AudioBufferSourceLike {
+    const node = new FakeSourceNode();
+    this.sources.push(node);
+    return node;
+  }
+
+  decodeAudioData(audioData: ArrayBuffer): Promise<AudioBufferLike> {
+    if (this.decodeBehaviour === "throws") {
+      return Promise.reject(new Error("this host cannot decode those bytes"));
+    }
+    this.decoded.push(audioData);
+    // `AudioBufferLike` declares only what the adapter reads; samples of our own would prove nothing.
+    return Promise.resolve({ duration: 0.5 });
+  }
+
+  async resume(): Promise<void> {
+    this.resumes += 1;
+    this.state = "running";
+    if (this.resumeHangs) {
+      await new Promise<void>((resolve) => {
+        this.resumeGate = resolve;
+      });
+    }
+  }
+
+  /** Let the withheld `resume()` settle — see the rig's `releaseResume`. */
+  releaseResume(): void {
+    const resolve = this.resumeGate;
+    this.resumeGate = null;
+    resolve?.();
+  }
+
+  async close(): Promise<void> {
+    this.closes += 1;
+    this.state = "closed";
+  }
+
+  /** The node sounds of one bus connect through, or `undefined` for a name with no gain. */
+  nodeOf(bus: AudioBus): FakeGainNode | undefined {
+    return this.gains[GAIN_ORDER.indexOf(bus)];
+  }
+
+  /** The number actually on one bus's fader — after mute and separation, not the authored value. */
+  gainOf(bus: AudioBus): number | undefined {
+    return this.nodeOf(bus)?.gain.value;
+  }
+
+  /** Which bus a node was wired into, or `undefined` when it went somewhere that is not a bus. */
+  busOf(node: AudioNodeLike | undefined): AudioBus | undefined {
+    const index = this.gains.findIndex((gain) => gain === node);
+    return index < 0 ? undefined : GAIN_ORDER[index];
+  }
+
+  /** Everything wired straight to the speakers — the one wire the mixer is allowed to own. */
+  get toDestination(): number {
+    return [...this.gains, ...this.sources, ...this.panners].filter((node) =>
+      node.connections.includes(this.destination),
+    ).length;
+  }
+}
+
+/** What the network says about an audio file: bytes, a 404, or no connection at all. */
+const fakeFetch = (serve: "ok" | "missing" | "offline"): { fetch: FetchLike; urls: string[] } => {
+  const urls: string[] = [];
+  const fetch: FetchLike = (url: string) => {
+    urls.push(url);
+    if (serve === "offline") return Promise.reject(new Error("the network is down"));
+    if (serve === "missing") {
+      return Promise.resolve({ ok: false, status: 404, arrayBuffer: async () => new ArrayBuffer(0) });
+    }
+    return Promise.resolve({ ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) });
+  };
+  return { fetch, urls };
+};
+
+/** How the fake host is built and what the network does — every test's one knob panel. */
+interface RigOptions {
+  /** The sample rate the fake context reports; defaults to the authored 48 kHz. */
+  readonly sampleRate?: number;
+  /** Serve bytes (`ok`), 404 every candidate (`missing`), or refuse the connection (`offline`). */
+  readonly serve?: "ok" | "missing" | "offline";
+  /** Whether the fake context accepts the bytes it is handed. */
+  readonly decode?: "ok" | "throws";
+  /** Whether the host has a `createPanner` at all. */
+  readonly panner?: boolean;
+  /** Whether the panner's attenuation fields are `AudioParam`s (`false`) or plain numbers (`true`). */
+  readonly legacyPanner?: boolean;
+  /** The host offers no `AudioContext` whatsoever. */
+  readonly noHost?: boolean;
+  /** Hold `resume()` open until `releaseResume()`: the gap between "a context exists" and "audio is ours". */
+  readonly hangResume?: boolean;
+  /** Levels to construct the adapter with, which is the shape a settings screen hands over. */
+  readonly busLevels?: Partial<Record<AudioBus, number>>;
+}
+
+interface Rig {
+  readonly audio: AudioAdapter;
+  /** Every context the adapter has asked for, in order — empty until a gesture has been answered. */
+  readonly contexts: readonly FakeContext[];
+  /** Every line the adapter wrote, in order. */
+  readonly logs: readonly string[];
+  /** Every URL its loader asked for, in order. */
+  readonly urls: readonly string[];
+  /** Release a `resume()` withheld by {@link RigOptions.hangResume}. */
+  releaseResume(): void;
+}
+
+const makeRig = (options: RigOptions = {}): Rig => {
+  const net = fakeFetch(options.serve ?? "ok");
+  const contexts: FakeContext[] = [];
+  const logs: string[] = [];
+  const logger: AudioLogger = {
+    warn: (message: string): void => {
+      logs.push(message);
+    },
+  };
+  const audio = new AudioAdapter({
+    logger,
+    fetchImpl: net.fetch,
+    ...(options.busLevels === undefined ? {} : { busLevels: options.busLevels }),
+    contextFactory: () => {
+      if (options.noHost === true) return null;
+      const context = new FakeContext(options.sampleRate ?? AUDIO_ASSET_SAMPLE_RATE, {
+        panner: options.panner,
+        legacyPanner: options.legacyPanner,
+        decode: options.decode,
+        hangResume: options.hangResume,
+      });
+      contexts.push(context);
+      return context;
+    },
+  });
+  return {
+    audio,
+    contexts,
+    logs,
+    urls: net.urls,
+    releaseResume: (): void => {
+      contexts[0]?.releaseResume();
+    },
+  };
+};
+
+/** The nth context the adapter has built, with a failure message that says so instead of a `TypeError`. */
+const built = (rig: Rig, index = 0): FakeContext => {
+  const context = rig.contexts[index];
+  if (context === undefined) throw new Error(`the adapter built no context number ${index + 1}`);
+  return context;
+};
+
+/** Let the adapter's asset chains run: a cue's nodes appear a few microtasks after the call. */
+const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
+/** A panner attenuation field's number, whichever way this host spells it (`AudioParam` or bare number). */
+const numberOf = (slot: AudioParamLike | number | undefined): number | undefined =>
+  typeof slot === "number" ? slot : slot?.value;
+
+/** The lines out of `rig.logs` that mention something — how every "it logs it once" assertion reads. */
+const linesAbout = (rig: Rig, needle: string): string[] => rig.logs.filter((line) => line.includes(needle));
+
+// Any `cue.*` / `bark.*` / `char.*` string is a legal id (`@rbr2/shared`'s template-literal brands), so these are
+// ordinary names rather than casts — the same freedom `docs/context/07_TECH_ARCHITECTURE.md` gives callers.
+const CUE = "cue.impact";
+const THEME = "cue.theme_store";
+const BATTLE = "cue.battle";
+const BARK = "bark.alert";
+const ROGER = "char.roger";
+
+describe("the user-gesture gate", () => {
+  it("reads the AudioContext global only when unlock() asks for it", async () => {
+    // Built on the *default* factory — the one `apps/web` boots with — so this is the real seam rather than a fake:
+    // a constructor that reached the global would build a context in the pre-gesture window, which is the exact
+    // thing `packages/shared/src/audio.ts` forbids and the autoplay warning AUD-001 exists to avoid.
+    const reads: string[] = [];
+    Object.defineProperty(globalThis, "AudioContext", {
+      configurable: true,
+      get: (): undefined => {
+        reads.push("AudioContext");
+        return undefined;
+      },
+    });
+    try {
+      const audio = new AudioAdapter({
+        fetchImpl: fakeFetch("ok").fetch,
+        logger: { warn: (): void => undefined }, // the degraded-mode line this path writes is not what this test is about
+      });
+      expect(reads).toEqual([]);
+      expect(audio.unlocked).toBe(false);
+      // D1: with no context built, the honest answer is `suspended` — the same thing `MockAudio` reports for a locked
+      // adapter, and the wording the boot line and the `audio:` segment print before a gesture.
+      expect(audio.status()).toEqual({ unlocked: false, contextState: "suspended", sampleRate: 0, missingAssets: 0 });
+
+      await audio.unlock();
+      // `node` has no WebAudio, so the honest outcome is a logged degraded mode: the gate opened, the host refused.
+      expect(reads).toEqual(["AudioContext"]);
+      expect(audio.unlocked).toBe(false);
+      expect(audio.status().contextState).toBe("suspended");
+      audio.dispose();
+    } finally {
+      Reflect.deleteProperty(globalThis, "AudioContext");
+    }
+  });
+
+  it("asks for no audio file and builds no voice before the gate opens", async () => {
+    const rig = makeRig();
+    const audio: IAudio = rig.audio; // the gameplay side only ever sees the interface.
+    audio.playCue(CUE);
+    audio.playBark(BARK, ROGER);
+    audio.setMusic(THEME);
+    await settle();
+    expect(rig.urls).toEqual([]);
+    expect(rig.contexts).toEqual([]);
+    expect(rig.audio.activeVoices).toBe(0);
+    // The two one-shots are dropped and counted; the track is remembered for later (see the music block).
+    expect(rig.audio.droppedBeforeUnlockCount).toBe(2);
+    // One line for the whole class of failure, not one per footstep — but the number stays findable.
+    expect(linesAbout(rig, "not unlocked")).toHaveLength(1);
+  });
+
+  it("builds the mixer once on the first gesture, and only the master reaches the speakers", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.contexts).toHaveLength(1);
+    expect(context.gains).toHaveLength(AUDIO_BUSES.length);
+
+    const master = context.gains[0];
+    const buses = context.gains.slice(1);
+    expect(master?.connections).toEqual([context.destination]);
+    expect(buses).toHaveLength(AUDIO_BUSES.length - 1);
+    expect(buses.every((bus) => bus.connections.length === 1 && bus.connections[0] === master)).toBe(true);
+    expect(context.toDestination).toBe(1);
+
+    await rig.audio.unlock();
+    expect(rig.contexts).toHaveLength(1);
+    expect(context.gains).toHaveLength(AUDIO_BUSES.length);
+    // A second gesture is a resume of the context it already has, not a second engine.
+    expect(context.resumes).toBe(2);
+  });
+
+  it("keeps the game playable and mute on a host with no WebAudio", async () => {
+    const rig = makeRig({ noHost: true });
+    await rig.audio.unlock();
+    await rig.audio.unlock();
+    expect(rig.contexts).toEqual([]);
+    expect(rig.audio.unlocked).toBe(false);
+    expect(linesAbout(rig, "no AudioContext")).toHaveLength(1);
+    rig.audio.playCue(CUE);
+    await settle();
+    expect(rig.urls).toEqual([]);
+    expect(rig.audio.status().unlocked).toBe(false);
+  });
+
+  it("logs the 48 kHz rule once and serves the pack as MP3 to an off-canon context", async () => {
+    const rig = makeRig({ sampleRate: 44100 });
+    await rig.audio.unlock();
+    expect(linesAbout(rig, "44100")).toHaveLength(1);
+    rig.audio.playCue(CUE);
+    await settle();
+    // Vorbis is the canonical container only for a canonical context; the preferred container flips (06:239, 06:241).
+    expect(rig.urls).toEqual(["/assets/audio/cue.impact.mp3"]);
+  });
+
+  it("does not claim the device until the browser has granted it", async () => {
+    const rig = makeRig({ hangResume: true });
+    rig.audio.setMusic(THEME);
+    let granted = false;
+    const unlocking = rig.audio.unlock().then(() => {
+      granted = true;
+    });
+    await settle();
+    const context = built(rig);
+    expect(context.gains).toHaveLength(AUDIO_BUSES.length); // the mixer is built…
+    expect(granted).toBe(false); // …but `unlock()` has not promised the device yet
+    expect(rig.urls).toEqual([]); // and the soundtrack it is holding is still waiting
+    rig.releaseResume();
+    await unlocking;
+    expect(granted).toBe(true);
+    await settle();
+    expect(rig.urls[0]).toBe("/assets/audio/cue.theme_store.ogg");
+  });
+});
+
+describe("the mixer", () => {
+  it("clamps a level into 0…1 and writes it to that bus's gain, and no other", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.setBusLevel("sfx", 2);
+    expect(context.gainOf("sfx")).toBe(1);
+    rig.audio.setBusLevel("sfx", -3);
+    expect(context.gainOf("sfx")).toBe(0);
+    rig.audio.setBusLevel("sfx", Number.NaN);
+    expect(context.gainOf("sfx")).toBe(0);
+    rig.audio.setBusLevel("ambience", 0.4);
+    expect(context.gainOf("ambience")).toBeCloseTo(0.4);
+    expect(context.gainOf("bark")).toBe(1);
+  });
+
+  it("builds the graph already at the levels a settings screen asked for", async () => {
+    const rig = makeRig({ busLevels: { music: 0.5, ui: 0.2 } });
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(context.gainOf("music")).toBeCloseTo(0.5);
+    expect(context.gainOf("ui")).toBeCloseTo(0.2);
+    expect(context.gainOf("sfx")).toBe(1);
+  });
+
+  it("closes the master on mute and hands the authored mix back on unmute", async () => {
+    const rig = makeRig({ busLevels: { music: 0.5, sfx: 0.8 } });
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.setMasterMuted(true);
+    expect(context.gainOf("master")).toBe(0);
+    // The player's own mix is muted, not forgotten — `IAudio` has no setter to re-author it with.
+    expect(context.gainOf("music")).toBeCloseTo(0.5);
+    rig.audio.setMasterMuted(false);
+    expect(context.gainOf("master")).toBe(1);
+    expect(context.gainOf("sfx")).toBeCloseTo(0.8);
+  });
+
+  it("pulls the Redbulls bus down and only ducks the music at full separation", async () => {
+    const rig = makeRig({ busLevels: { redbulls: 1, music: 0.8 } });
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.setRedbullsSeparation(1);
+    expect(context.gainOf("redbulls")).toBe(0);
+    expect(context.gainOf("music")).toBeCloseTo(0.8 * (1 - MUSIC_DUCK_AT_FULL_SEPARATION));
+    expect(context.gainOf("sfx")).toBe(1); // the general mix is not part of this rule (06:243)
+    expect(context.gainOf("bark")).toBe(1);
+    rig.audio.setRedbullsSeparation(0);
+    expect(context.gainOf("redbulls")).toBe(1);
+    expect(context.gainOf("music")).toBeCloseTo(0.8);
+    rig.audio.setRedbullsSeparation(0.5);
+    expect(context.gainOf("redbulls")).toBeCloseTo(0.5);
+  });
+
+  it("replays mute, separation and levels set before there was a graph to set them on", async () => {
+    const rig = makeRig();
+    rig.audio.setMasterMuted(true);
+    rig.audio.setRedbullsSeparation(1);
+    rig.audio.setBusLevel("ui", 0.3);
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(context.gainOf("master")).toBe(0);
+    expect(context.gainOf("redbulls")).toBe(0);
+    expect(context.gainOf("ui")).toBeCloseTo(0.3);
+  });
+});
+
+describe("voices", () => {
+  it("routes a cue to sfx, a bark to bark, and an explicit bus to itself", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    // One at a time so `sources` is in the order they were asked for: each voice appears when its bytes arrive.
+    rig.audio.playCue(CUE);
+    await settle();
+    rig.audio.playBark(BARK, ROGER);
+    await settle();
+    rig.audio.playCue(CUE, { bus: "ui" });
+    await settle();
+    // Barks are on their own bus so the separation rule can pull them without taking the world's sound with them.
+    expect(context.sources).toHaveLength(3);
+    expect(context.busOf(context.sources[0]?.connections[0])).toBe("sfx");
+    expect(context.busOf(context.sources[1]?.connections[0])).toBe("bark");
+    expect(context.busOf(context.sources[2]?.connections[0])).toBe("ui");
+    expect(context.sources.every((source) => source.startCalls.length === 1)).toBe(true);
+    // A voice at unity owns no extra node: the mixer is not padded with pass-through gains.
+    expect(context.gains).toHaveLength(AUDIO_BUSES.length);
+  });
+
+  it("hangs a non-unity voice gain on its own node between the source and the bus", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE, { gain: 0.5 });
+    await settle();
+    expect(context.gains).toHaveLength(AUDIO_BUSES.length + 1);
+    const voice = context.gains[AUDIO_BUSES.length];
+    expect(context.sources[0]?.connections).toEqual([voice]);
+    expect(voice?.gain.value).toBeCloseTo(0.5);
+    expect(voice?.connections).toEqual([context.nodeOf("sfx")]);
+  });
+
+  it("sanitises a playback rate a browser would throw on instead of throwing itself", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE, { playbackRate: -2 });
+    rig.audio.playCue(CUE, { playbackRate: Number.NaN });
+    rig.audio.playCue(CUE, { playbackRate: 1.5 });
+    await settle();
+    expect(context.sources.map((source) => source.playbackRate.value)).toEqual([1, 1, 1.5]);
+    expect(context.sources.every((source) => source.startCalls.length === 1)).toBe(true);
+    expect(linesAbout(rig, "failed unexpectedly")).toEqual([]);
+  });
+
+  it("positions a cue through a panner, feeding it to the bus rather than the speakers", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE, {
+      positional: { position: { x: 3, y: 0, z: -2 }, refDistance: 2, maxDistance: 40, rolloffFactor: 0.5 },
+    });
+    await settle();
+    const panner = context.panners[0];
+    expect(context.sources[0]?.connections).toEqual([panner]);
+    expect(panner?.connections).toEqual([context.nodeOf("sfx")]);
+    expect([panner?.positionX.value, panner?.positionY.value, panner?.positionZ.value]).toEqual([3, 0, -2]);
+    expect(numberOf(panner?.refDistance)).toBe(2);
+    expect(numberOf(panner?.maxDistance)).toBe(40);
+    expect(numberOf(panner?.rolloffFactor)).toBe(0.5);
+  });
+
+  it("still positions a cue on a host whose attenuation fields are plain numbers", async () => {
+    // `lib.dom` still describes `refDistance` as a plain number, so every older host is like this one, and a
+    // naive `.value` write throws. AUD-001's rule is that no audio failure may take the game down.
+    const rig = makeRig({ legacyPanner: true });
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE, { positional: { position: { x: 1, y: 0, z: 0 }, refDistance: 2 } });
+    await settle();
+    const panner = context.panners[0];
+    expect(context.panners).toHaveLength(1);
+    expect(numberOf(panner?.refDistance)).toBe(2);
+    expect(context.busOf(panner?.connections[0])).toBe("sfx");
+    expect(rig.audio.pannerFallbacks).toBe(0);
+    expect(linesAbout(rig, "failed unexpectedly")).toEqual([]);
+  });
+
+  it("plays a positional cue un-positioned, once logged, on a host with no PannerNode", async () => {
+    const rig = makeRig({ panner: false });
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE, { positional: { position: { x: 1, y: 0, z: 0 } } });
+    await settle();
+    expect(context.panners).toEqual([]);
+    expect(context.busOf(context.sources[0]?.connections[0])).toBe("sfx");
+    expect(rig.audio.pannerFallbacks).toBe(1);
+    expect(linesAbout(rig, "no PannerNode")).toHaveLength(1);
+  });
+});
+
+describe("assets the pack does not have yet", () => {
+  it("logs a missing asset once, naming the id, the reason and every URL it tried", async () => {
+    const rig = makeRig({ serve: "missing" });
+    await rig.audio.unlock();
+    rig.audio.playCue(CUE);
+    await settle();
+    expect(rig.audio.status().missingAssets).toBe(1);
+    expect(rig.audio.missingAssetIds).toEqual([CUE]);
+    // Vorbis first at the canonical rate (06:239), and both candidates are always sent.
+    expect(rig.urls).toEqual(["/assets/audio/cue.impact.ogg", "/assets/audio/cue.impact.mp3"]);
+    const [line] = linesAbout(rig, "no audio file");
+    expect(linesAbout(rig, "no audio file")).toHaveLength(1);
+    expect(line).toContain(CUE);
+    expect(line).toContain("HTTP 404");
+    expect(line).toContain("/assets/audio/cue.impact.ogg");
+    expect(line).toContain("/assets/audio/cue.impact.mp3");
+    // Nothing is built for a sound that does not exist, and the game keeps running without it.
+    expect(built(rig).sources).toEqual([]);
+    expect(rig.audio.activeVoices).toBe(0);
+
+    rig.audio.playCue(CUE);
+    await settle();
+    // One round of network per id, not one per footstep.
+    expect(rig.urls).toHaveLength(2);
+    expect(linesAbout(rig, "no audio file")).toHaveLength(1);
+    expect(rig.audio.status().missingAssets).toBe(1);
+  });
+
+  it("swallows a network that refuses and a body that will not decode", async () => {
+    const offline = makeRig({ serve: "offline" });
+    await offline.audio.unlock();
+    offline.audio.playCue(CUE);
+    await settle();
+    expect(offline.audio.status().missingAssets).toBe(1);
+    expect(offline.audio.activeVoices).toBe(0);
+    expect(linesAbout(offline, "the request for")).toHaveLength(1);
+
+    const corrupt = makeRig({ serve: "ok", decode: "throws" });
+    await corrupt.audio.unlock();
+    corrupt.audio.playBark(BARK, ROGER);
+    await settle();
+    expect(corrupt.audio.status().missingAssets).toBe(1);
+    expect(linesAbout(corrupt, "did not decode")).toHaveLength(1);
+    expect(built(corrupt).sources).toEqual([]);
+  });
+
+  it("plays the bytes that arrive, and decodes a cue only once however often it fires", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE);
+    rig.audio.playCue(CUE);
+    await settle();
+    expect(context.decoded).toHaveLength(1);
+    // One round of bytes for a cue fired twice: the second voice is built from the buffer it already has.
+    expect(rig.urls).toEqual(["/assets/audio/cue.impact.ogg"]);
+    expect(rig.audio.activeVoices).toBe(2);
+    expect(context.sources).toHaveLength(2);
+    expect(context.sources.every((source) => source.buffer !== null)).toBe(true);
+    // One-shots do not loop; only the music track does (see the music block).
+    expect(context.sources.every((source) => source.loop === false)).toBe(true);
+  });
+
+  it("names the speaker in a missing bark's line", async () => {
+    const rig = makeRig({ serve: "missing" });
+    await rig.audio.unlock();
+    rig.audio.playBark(BARK, ROGER);
+    await settle();
+    const [line] = linesAbout(rig, "no audio file");
+    expect(linesAbout(rig, "no audio file")).toHaveLength(1);
+    expect(line).toContain(BARK);
+    expect(line).toContain(ROGER);
+  });
+});
+
+describe("the one music track", () => {
+  it("loops a track, replaces it without a second copy, and stops it with null", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.setMusic(THEME);
+    await settle();
+    expect(context.sources).toHaveLength(1);
+    expect(context.sources[0]?.loop).toBe(true); // the bed loops; a cue does not
+    expect(context.busOf(context.sources[0]?.connections[0])).toBe("music");
+    expect(rig.urls).toEqual(["/assets/audio/cue.theme_store.ogg"]);
+
+    rig.audio.setMusic(THEME); // the store screen opens, closes and opens again
+    await settle();
+    expect(context.sources).toHaveLength(1);
+    expect(context.sources[0]?.startCalls).toHaveLength(1);
+    expect(rig.urls).toHaveLength(1);
+
+    rig.audio.setMusic(BATTLE);
+    await settle();
+    expect(context.sources).toHaveLength(2);
+    expect(rig.urls).toEqual(["/assets/audio/cue.theme_store.ogg", "/assets/audio/cue.battle.ogg"]);
+    expect(context.sources[0]?.stopCalls).toHaveLength(1); // the old bed is closed, not left under the new one
+    expect(context.sources[1]?.stopCalls).toHaveLength(0);
+
+    rig.audio.setMusic(null);
+    await settle();
+    expect(context.sources[1]?.stopCalls).toHaveLength(1);
+    // Stopped means stopped: nothing is waiting to start the bed again.
+    await rig.audio.unlock();
+    await settle();
+    expect(context.sources).toHaveLength(2);
+  });
+
+  it("starts, once, the track a menu asked for before there was a gesture", async () => {
+    const rig = makeRig();
+    rig.audio.setMusic(THEME);
+    rig.audio.setMusic(THEME);
+    await settle();
+    expect(rig.urls).toEqual([]); // nothing is fetched into a context that does not exist
+    await rig.audio.unlock();
+    await settle();
+    const context = built(rig);
+    expect(context.sources).toHaveLength(1); // the last request wins, and it wins only once
+    expect(rig.urls).toEqual(["/assets/audio/cue.theme_store.ogg"]);
+  });
+});
+
+describe("dispose()", () => {
+  it("silences every voice, unwires the graph, closes the context, then stays inert", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.playCue(CUE);
+    rig.audio.playCue(CUE, { bus: "ui" });
+    rig.audio.setMusic(THEME);
+    await settle();
+    expect(context.sources).toHaveLength(3);
+    expect(rig.audio.activeVoices).toBe(2); // the music bed is the track's own, not a voice
+
+    rig.audio.dispose();
+    expect(context.sources.every((source) => source.stopCalls.length === 1)).toBe(true);
+    expect(context.sources.every((source) => source.disconnects >= 1)).toBe(true);
+    // The master and every bus leave the graph — the seven gains made at unlock, not the voice nodes.
+    expect(context.gains.slice(0, AUDIO_BUSES.length).every((gain) => gain.disconnects >= 1)).toBe(true);
+    expect(context.closes).toBe(1);
+    expect(rig.audio.activeVoices).toBe(0);
+    // D9: locked again, and this is the one place the adapter reports `"closed"` — a context existed and was
+    // closed. An adapter that never opened its gate says `"suspended"` instead (D1), because it has nothing to close.
+    expect(rig.audio.status()).toEqual({ unlocked: false, contextState: "closed", sampleRate: 0, missingAssets: 0 });
+
+    rig.audio.playCue(CUE);
+    rig.audio.setMusic(BATTLE);
+    rig.audio.setBusLevel("sfx", 0.5);
+    await rig.audio.unlock();
+    await settle();
+    // Inert: no new nodes, no rebuilt graph, no second close.
+    expect(context.sources).toHaveLength(3);
+    expect(context.gains).toHaveLength(AUDIO_BUSES.length);
+    expect(context.closes).toBe(1);
+    expect(rig.contexts).toHaveLength(1);
+    rig.audio.dispose();
+    expect(context.closes).toBe(1);
+  });
+});
+
+describe("the loader's own counters", () => {
+  it("separates bytes that never arrived from bytes the host refused to decode", async () => {
+    const net = fakeFetch("ok");
+    const loader = new AudioAssetLoader({ fetchImpl: net.fetch });
+    const context = new FakeContext(AUDIO_ASSET_SAMPLE_RATE, { decode: "throws" });
+    expect(await loader.load(CUE, context)).toBeNull();
+    // Both containers came back — a decode failure is exactly why the fallback candidate exists — and this host
+    // could read neither. `okRequests - decodeFailures` is what the overlay would read as "the pack has no file".
+    expect(loader.okRequests).toBe(2);
+    expect(loader.decodeFailures).toBe(2);
+    expect(loader.missingIds).toEqual([CUE]);
+    expect(loader.missingReason(CUE)).toContain("did not decode");
+  });
+
+  it("asks for Vorbis at the authored rate and MP3 at any other", () => {
+    // The canonical container is conditional on the context the pack will actually play through (06:239, 06:241).
+    expect(audioAssetCandidates(CUE)).toEqual(["/assets/audio/cue.impact.ogg", "/assets/audio/cue.impact.mp3"]);
+    expect(audioAssetCandidates(CUE, 44100)).toEqual(["/assets/audio/cue.impact.mp3", "/assets/audio/cue.impact.ogg"]);
+  });
+});
