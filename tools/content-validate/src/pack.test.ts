@@ -425,7 +425,12 @@ describe("validateContentRoot — character placement (PLY-005)", () => {
     // CUT-002 does change it, and by exactly its own file: `json/cutscenes/pause_catch.json` is nine
     // objects — the file's wrapper, the record inside it, and the seven steps — none of them a placement, so
     // the canary above still reads clean at the new number.
-    expect(report.recordCount).toBe(455);
+    //
+    // AUTH-001 changes it again, by three: `zone.hallway_north_1`'s `patrol` block is the patrol object and
+    // its two waypoints (D-747 puts the route in the record). None of the three declares an id, so the
+    // declared-record tally — the number the manifest and every id assertion in this file read — is unchanged;
+    // what moved is the walker's footfall count, which CONTENT-001 note 7 already says not to read as records.
+    expect(report.recordCount).toBe(458);
     expect(
       errorsOf(report)
         .filter((issue) => issue.message.includes("placement."))
@@ -682,6 +687,24 @@ interface ShippedPrank {
 }
 
 const readPack = <T>(rel: string): T => JSON.parse(readFileSync(join(PACK_ROOT, rel), "utf8")) as T;
+
+/**
+ * The dotted paths of every string value in a record that names a `char.generic_*` id.
+ *
+ * AUTH-001 turned "does a non-character record reference a generic?" from a file question into a field question —
+ * `zones/hallway_north_1.json` now legitimately names one — so the ban in the clip test is stated per path, and a
+ * string-matching grep over the whole file is no longer precise enough to allow exactly one edge.
+ */
+function genericReferencePaths(value: unknown, prefix = ""): string[] {
+  if (typeof value === "string") return value.startsWith("char.generic_") ? [prefix] : [];
+  if (Array.isArray(value)) return value.flatMap((item, index) => genericReferencePaths(item, `${prefix}[${index}]`));
+  if (value !== null && typeof value === "object") {
+    return Object.entries(value as Record<string, unknown>).flatMap(([key, item]) =>
+      genericReferencePaths(item, prefix === "" ? key : `${prefix}.${key}`),
+    );
+  }
+  return [];
+}
 
 const manifest = readPack<ShippedManifest>("manifest.json");
 const entranceZones = readPack<{ zones: ShippedZone[] }>("zones/north_entrance.json").zones;
@@ -1484,15 +1507,28 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       const character = must(genericCharacters.find((c) => c.id === id), id);
       expect(character.role ?? "", `${id}'s role restates 02:30-34's Role column`).toContain(column);
     }
-    // And nothing depends on them yet: 07 puts generic spawn placement in later zone/gameplay packets, so
-    // the pack must not carry a hidden edge into these four ids.
-    const referrers = report.files
-      .filter((file) => !file.startsWith("characters/"))
-      .filter(
-        (file) =>
-          JSON.stringify(JSON.parse(readFileSync(join(PACK_ROOT, file), "utf8"))).includes("char.generic_"),
-      );
-    expect(referrers, "no zone, prop, flag, prank, cutscene or the manifest spawns a generic").toEqual([]);
+    // And nothing depends on them beyond the one edge AUTH-001 was authorised to draw: 07 puts generic spawn
+    // placement in later zone/gameplay packets, so the pack must not carry a hidden edge into these four ids.
+    // D-747/D-748 authored exactly one — `zone.hallway_north_1`'s `patrol` block names the monitor whose record it
+    // walks — so the ban is now a per-path allowlist: the same reference under any other key, or in any other file,
+    // still lands in `referrers` and fails here.
+    const authorisedGenericEdges: ReadonlyMap<string, readonly string[]> = new Map([
+      // A zone file is a `{ zones: [ … ] }` wrapper, so array indices are normalised out of the comparison: which
+      // entry in the file carries the block is Content's business, which key carries the id is this assertion's.
+      ["zones/hallway_north_1.json", ["zones[].patrol.authorityCharacterId"]],
+    ]);
+    const referrers: string[] = [];
+    for (const file of report.files.filter((file) => !file.startsWith("characters/"))) {
+      const allowed = authorisedGenericEdges.get(file) ?? [];
+      const unexpected = genericReferencePaths(readPack<unknown>(file))
+        .map((path) => path.replace(/\[\d+\]/g, "[]"))
+        .filter((path) => !allowed.includes(path));
+      if (unexpected.length > 0) referrers.push(`${file}: ${unexpected.join(", ")}`);
+    }
+    expect(
+      referrers,
+      "the only generic a non-character record names is the patrol authority of the zone that walks it (AUTH-001)",
+    ).toEqual([]);
   });
 
   it("gives a prefab to no record the validator does not read", () => {

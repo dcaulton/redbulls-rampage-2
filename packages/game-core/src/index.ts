@@ -54,6 +54,22 @@ export {
 } from "./interaction/interaction-prompt-system.js";
 
 /*
+ * AUTH-001 — the hallway patrol (`docs/ws4/01_sequence.md` §3 order 6). The route follower is the machine half of
+ * D-747's split: game-core owns walking a polyline, `apps/web`'s `patrolBlockOf` owns the zone record that supplies
+ * it, and the zone id, the waypoint list, the walk speed and the end-of-loop wait are all arguments. The state
+ * machine stays where it is: `AUTH-001` patrols and cannot catch, so `state-machine.ts` is a later wave's wiring,
+ * and `GameHandle.patrol` is the seam it will replace.
+ */
+export {
+  createPatrolRouteSystem,
+  type PatrolActivity,
+  type PatrolDirection,
+  type PatrolRouteSnapshot,
+  type PatrolRouteSystem,
+  type PatrolRouteSystemOptions,
+} from "./authorities/route";
+
+/*
  * Fixed simulation rate from D-708 (60 Hz, 30 Hz fallback). Defined in `core/sim-step.ts`
  * and re-exported here: a core module that uses the rate at module scope cannot read it
  * from this barrel without creating an import cycle.

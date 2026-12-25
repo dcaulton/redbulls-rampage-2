@@ -332,14 +332,15 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     const rig = await bootPack(NO_CROWD);
     for (let frame = 0; frame < 30; frame += 1) rig.frame();
 
-    // SC-8: the system is still there — `start()` registers seven systems either way — but it is inert, so the
-    // renderer never sees a `crowd.` id and the panel never prints a misleading `crowd: 0 of 0`.
+    // SC-8: the system is still there — `start()` registers eight systems either way (AUTH-001 adds `patrol`,
+    // and it is registered inert too) — but the crowd is inert, so the renderer never sees a `crowd.` id and the
+    // panel never prints a misleading `crowd: 0 of 0`.
     expect(crowdEntityIds(rig.renderer)).toEqual([]);
     expect(crowdRemovedIds(rig.renderer)).toEqual([]);
     expect(crowdSegment(rig.overlay)).toBe("");
     expect(rig.handle.crowd.snapshot().target).toBe(0);
     expect(rig.handle.crowd.snapshot().live).toBe(0);
-    expect(rig.handle.loop?.systemCount()).toBe(7);
+    expect(rig.handle.loop?.systemCount()).toBe(8);
 
     const line = rig.handle.report.messages.find((message) => message.startsWith("crowd:")) ?? "";
     expect(line).toContain("none authored");

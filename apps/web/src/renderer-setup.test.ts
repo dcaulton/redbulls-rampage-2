@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { RendererCapability, Transform } from "@rbr2/shared";
+import type { ActiveZone, RendererCapability, Transform } from "@rbr2/shared";
+import { createPatrolRouteSystem, type PatrolRouteSnapshot } from "@rbr2/game-core";
 import {
   characterFeetY,
   createRendererAdapter,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
+  patrolAuthorityFor,
+  patrolBlockForActiveZone,
+  patrolBlockOf,
+  patrolCharacterRenderEntity,
   placedCharacterEntities,
   planPropEntities,
   playerCameraFraming,
@@ -627,6 +632,244 @@ describe("character binding from content records (PLY-005)", () => {
       const both = { ...PLACED_RECORD, playerCharacter: true };
       expect(placedCharacterEntities([both])).toEqual([]);
       expect(playerCharacterAssetId([both])).toBe("char.generic_hall_monitor");
+    });
+  });
+});
+
+/**
+ * AUTH-001 — the four reads that hold D-747's split at the seam.
+ *
+ * The zone record owns the route, the speed, the wait and which authority walks it; game-core's route system
+ * owns the walking; these four functions are the whole of what `apps/web` is allowed to know about it. So every
+ * test here is a question about *reading*, never about moving: does the shell carry the record's own numbers,
+ * and when a record states nothing usable, does it invent nobody?
+ *
+ * The refusal cases matter more than the happy path. `tools/content-validate` is what rejects a malformed block
+ * (D-724), but the shell runs on records as they arrive on disk, and the alternative to a `null` here is a
+ * fabricated default — a speed the record never stated, an entity id no character file declares (D-731), or the
+ * player patrolling twice.
+ */
+describe("authority patrol reads (AUTH-001)", () => {
+  /** The shipped shapes restated as a fabricated record: a 12 m leg at 1.2 m/s with a 4 s wait. */
+  const PATROL_ZONE: Record<string, unknown> = {
+    id: "zone.hallway_north_1",
+    patrol: {
+      authorityCharacterId: "char.generic_hall_monitor",
+      waypoints: [
+        { x: 1.25, y: 0, z: 14 },
+        { x: 1.25, y: 0, z: 26 },
+      ],
+      speedMps: 1.2,
+      waitSeconds: 4,
+    },
+  };
+
+  const MONITOR_RECORD: Record<string, unknown> = {
+    id: "char.generic_hall_monitor",
+    displayName: "Hall Monitor",
+  };
+
+  /** An `ActiveZone` as `bootActiveZones` makes one — `weight: 1` is its mark for "the player is standing in". */
+  function activeZone(zoneId: ActiveZone["zoneId"], weight: number): ActiveZone {
+    return { zoneId, weight };
+  }
+
+  /** A snapshot from the real system rather than a hand-built one, which could drift from the contract. */
+  function patrolSnapshotAt(secondsWalked: number): PatrolRouteSnapshot {
+    const patrol = createPatrolRouteSystem({
+      entityId: "char.generic_hall_monitor",
+      waypoints: [
+        { x: 1.25, y: 0, z: 14 },
+        { x: 1.25, y: 0, z: 26 },
+      ],
+      speedMps: 1.2,
+    });
+    patrol.tick(secondsWalked);
+    return patrol.snapshot();
+  }
+
+  describe("patrolBlockOf", () => {
+    it("carries the record's own numbers, in the record's own order", () => {
+      const block = patrolBlockOf(PATROL_ZONE);
+      expect(block?.authorityCharacterId).toBe("char.generic_hall_monitor");
+      expect(block?.speedMps).toBe(1.2);
+      expect(block?.waitSeconds).toBe(4);
+      // Point for point, in order: no re-ordering, no closing the loop by repeating the first point the record
+      // never repeated, no midpoint between two points the record never named.
+      expect(block?.waypoints).toEqual([
+        { x: 1.25, y: 0, z: 14 },
+        { x: 1.25, y: 0, z: 26 },
+      ]);
+    });
+
+    it("leaves a wait the record never states as null, not as a default", () => {
+      // `waitSeconds` is optional in `zone.schema.json`, and "turn around on arrival" is `route.ts`'s reading, so
+      // the default belongs to game-core. Restating it here would put a shell number in front of a system rule.
+      const unstated = { ...PATROL_ZONE, patrol: { ...(PATROL_ZONE.patrol as object), waitSeconds: null } };
+      expect(patrolBlockOf(unstated)?.waitSeconds).toBeNull();
+      expect(patrolBlockOf(PATROL_ZONE)?.waitSeconds).toBe(4);
+    });
+
+    it("keeps a one-point leg rather than inventing a second waypoint", () => {
+      // Fewer than two usable points is inertness, and inertness is the system's `live` flag. This reader's duty
+      // is to hand over what the record stated; padding the leg to two points would move a patrol.
+      const onePoint = {
+        ...PATROL_ZONE,
+        patrol: { ...(PATROL_ZONE.patrol as object), waypoints: [{ x: 1, y: 0, z: 3 }] },
+      };
+      expect(patrolBlockOf(onePoint)?.waypoints).toEqual([{ x: 1, y: 0, z: 3 }]);
+    });
+
+    it("drops a malformed waypoint instead of clamping it into the route", () => {
+      // The crowd's `usableRoute` rule applied to content read off disk: dropping can shorten a leg, clamping
+      // would move a point to somewhere the record never stated.
+      const ragged = {
+        ...PATROL_ZONE,
+        patrol: {
+          ...(PATROL_ZONE.patrol as object),
+          waypoints: [
+            { x: 1.25, y: 0, z: 14 },
+            { x: Number.NaN, y: 0, z: 20 },
+            "in the corner",
+            null,
+            { x: 1.25, y: 0, z: 26 },
+          ],
+        },
+      };
+      expect(patrolBlockOf(ragged)?.waypoints).toEqual([
+        { x: 1.25, y: 0, z: 14 },
+        { x: 1.25, y: 0, z: 26 },
+      ]);
+    });
+
+    it("reads nobody from a block that cannot describe a walk", () => {
+      // One null per case: an absent block (the common zone), an authority that is not a `char.*` record
+      // (D-731), a speed no clock could keep, a negative wait, a `waypoints` that is not a list, and a block
+      // that is not an object. Each is a content fault `content:validate` refuses; the shell's half of D-724 is
+      // to be incapable of inventing the walk anyway.
+      const refusals: Record<string, unknown>[] = [
+        { id: "zone.quiet" },
+        {
+          id: "zone.naughty",
+          patrol: { ...(PATROL_ZONE.patrol as object), authorityCharacterId: "npc.hall_monitor" },
+        },
+        { id: "zone.stopped", patrol: { ...(PATROL_ZONE.patrol as object), speedMps: 0 } },
+        { id: "zone.backwards", patrol: { ...(PATROL_ZONE.patrol as object), speedMps: -1.2 } },
+        { id: "zone.nan", patrol: { ...(PATROL_ZONE.patrol as object), speedMps: Number.NaN } },
+        { id: "zone.past", patrol: { ...(PATROL_ZONE.patrol as object), waitSeconds: -4 } },
+        { id: "zone.shape", patrol: { ...(PATROL_ZONE.patrol as object), waypoints: { x: 1, y: 0, z: 2 } } },
+        { id: "zone.word", patrol: "up the hall and back" },
+      ];
+      for (const record of refusals) {
+        expect([record.id, patrolBlockOf(record)]).toEqual([record.id, null]);
+      }
+      expect(patrolBlockOf(undefined)).toBeNull();
+    });
+  });
+
+  describe("patrolBlockForActiveZone", () => {
+    it("takes the block of the zone the player is standing in", () => {
+      const found = patrolBlockForActiveZone(
+        [activeZone("zone.cafeteria", 0), activeZone("zone.hallway_north_1", 1)],
+        [{ id: "zone.cafeteria", patrol: { ...(PATROL_ZONE.patrol as object), speedMps: 9 } }, PATROL_ZONE],
+      );
+      // The weight-1 zone wins even though another active zone authored a block: the ride-along zones at weight
+      // 0 are deliberately unpopulated, the same reading `crowdBlockForActiveZone` makes.
+      expect(found?.zoneId).toBe("zone.hallway_north_1");
+      expect(found?.block.speedMps).toBe(1.2);
+    });
+
+    it("answers null when the active zone populates no block", () => {
+      expect(
+        patrolBlockForActiveZone(
+          [activeZone("zone.hallway_north_1", 1)],
+          [{ id: "zone.hallway_north_1", displayName: "North Hall" }],
+        ),
+      ).toBeNull();
+    });
+
+    it("takes the only active zone when none carries a weight", () => {
+      // `bootActiveZones` leaves every weight at 0 in edge cases; `bootCrowd` falls back to the first active zone
+      // rather than booting no crowd, and a zone is one patrol or zero, so a wrong pick cannot populate two.
+      const found = patrolBlockForActiveZone([activeZone("zone.hallway_north_1", 0)], [PATROL_ZONE]);
+      expect(found?.zoneId).toBe("zone.hallway_north_1");
+    });
+
+    it("answers null when there is no active zone at all", () => {
+      expect(patrolBlockForActiveZone([], [PATROL_ZONE])).toBeNull();
+    });
+  });
+
+  describe("patrolAuthorityFor", () => {
+    it("resolves the record the block names, and wears its asset", () => {
+      // A lookup, not a tag search (unlike `crowdAssetIdFor`): the block already named the authority, and D-734
+      // makes the record's id the entity id, so `assetId` is that id rather than an art asset's.
+      expect(patrolAuthorityFor([MONITOR_RECORD], "char.generic_hall_monitor")).toEqual({
+        assetId: "char.generic_hall_monitor",
+        debugLabel: "Hall Monitor",
+      });
+    });
+
+    it("labels an unnamed record with its own id", () => {
+      expect(patrolAuthorityFor([{ id: "char.silent" }], "char.silent")?.debugLabel).toBe("char.silent");
+    });
+
+    it("refuses an id the pack does not carry, and a missing pack", () => {
+      // The block describes nobody, so `boot.ts` leaves the walk unmade and says so on its boot line rather than
+      // drawing an asset no character file declares.
+      expect(patrolAuthorityFor([MONITOR_RECORD], "char.vice_principal")).toBeNull();
+      expect(patrolAuthorityFor([], "char.generic_hall_monitor")).toBeNull();
+      expect(patrolAuthorityFor(undefined, "char.generic_hall_monitor")).toBeNull();
+    });
+
+    it("refuses the player, because one subject gets one entity", () => {
+      // The `placedCharacterEntities` rule restated: the player is drawn under `PLAYER_ENTITY_ID`, so patrolling
+      // the same record under its own id would put Roger on screen twice.
+      const roger = { id: "char.roger", displayName: "Roger Alvarez", playerCharacter: true };
+      expect(patrolAuthorityFor([roger], "char.roger")).toBeNull();
+    });
+  });
+
+  describe("patrolCharacterRenderEntity", () => {
+    it("describes one entity under the record's id, at the snapshot's ground point", () => {
+      const snapshot = patrolSnapshotAt(2);
+      const entity = patrolCharacterRenderEntity(snapshot, {
+        assetId: "char.generic_hall_monitor",
+        debugLabel: "Hall Monitor",
+      });
+      // D-748's "exactly one authority entity": the key is the record's id, so the per-frame write moves the
+      // character `placedCharacterEntities` mounted rather than adding a body beside it. No `patrol.*` namespace
+      // is minted here the way `crowdCharacterEntities` mints `crowd.*` ids — that would be a second entity.
+      expect(entity.entityId).toBe("char.generic_hall_monitor");
+      expect(entity.primitive).toEqual({ kind: "mesh", meshId: "char.generic_hall_monitor" });
+      // Positions pass through unchanged: a waypoint is a ground point, so there is no body height for the shell
+      // to subtract and no magic number in `apps/web` (the crowd's reason, CRWD-001 D4).
+      expect(entity.transform.position).toEqual({
+        x: snapshot.position.x,
+        y: snapshot.position.y,
+        z: snapshot.position.z,
+      });
+      expect(entity.debugLabel).toBe("Hall Monitor");
+    });
+
+    it("labels with the entity id when the record states no name, and turns the yaw about +Y", () => {
+      const snapshot = patrolSnapshotAt(0);
+      const entity = patrolCharacterRenderEntity(snapshot, { assetId: "char.generic_hall_monitor" });
+      expect(entity.debugLabel).toBe("char.generic_hall_monitor");
+      // The yaw is the system's, expressed as a quaternion about +Y — the same convention the crowd's and
+      // Roger's use, so all three are comparable in one debug frame.
+      const q = entity.transform.rotation;
+      expect([q.x, q.z]).toEqual([0, 0]);
+      expect(q.y).toBeCloseTo(Math.sin(snapshot.yawRadians / 2), 9);
+      expect(q.w).toBeCloseTo(Math.cos(snapshot.yawRadians / 2), 9);
+    });
+
+    it("copies the position rather than sharing the snapshot's", () => {
+      // The descriptor outlives the frame it was built in, because the adapter interpolates between the pair it
+      // is handed. An aliased `snapshot.position` would let the next tick move a visual already handed over.
+      const snapshot = patrolSnapshotAt(1);
+      const entity = patrolCharacterRenderEntity(snapshot, { assetId: "char.generic_hall_monitor" });
+      expect(entity.transform.position).not.toBe(snapshot.position);
     });
   });
 });

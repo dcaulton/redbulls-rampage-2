@@ -16,7 +16,9 @@ import {
 import { PLAYER_CAPSULE } from "@rbr2/physics-rapier";
 // CRWD-001: the crowd member shape, which `crowdCharacterEntities` below converts into render entities. Types
 // only — this module must not gain a game-core runtime dependency for a conversion that reads plain data.
-import type { CrowdMember, CrowdPriority } from "@rbr2/game-core";
+// AUTH-001 adds the patrol snapshot on the same terms: `patrolCharacterRenderEntity` reads one, and nothing here
+// constructs or steps a system.
+import type { CrowdMember, CrowdPriority, PatrolRouteSnapshot } from "@rbr2/game-core";
 import type {
   ActiveZone,
   CameraState,
@@ -459,6 +461,141 @@ export function crowdCharacterEntities(
     },
     debugLabel: member.id,
   }));
+}
+
+/**
+ * A zone record's `patrol` block, read as data (AUTH-001, D-747).
+ *
+ * `zone.schema.json` owns what the block *means* — which authority walks it, the polyline, the authored speed,
+ * the wait at each end. This is only the reader, in the {@link crowdBlockOf} house style: a record with no block,
+ * or one whose fields are not the schema's shapes, yields `null` and puts nobody on screen.
+ * `tools/content-validate` is what refuses a malformed block; the shell's job is to be unable to invent a walk,
+ * a waypoint or a speed the record never stated — D-747's whole split, held at the seam.
+ *
+ * `waitSeconds` is optional in the schema, so it is `null` when absent rather than defaulted: 0 s at the ends is
+ * `PatrolRouteOptions`' reading, and the default belongs to game-core, the same way
+ * {@link CrowdBlockSource.arrivalWindowSeconds}'s belongs to `crowdArrivalTimesSeconds`.
+ */
+export interface PatrolBlockSource {
+  /** The `char.*` id of the authority whose route this is — its look, and its entity id. */
+  readonly authorityCharacterId: string;
+  /** The one authored polyline, in order. Fewer than two points is inert in game-core, not here. */
+  readonly waypoints: readonly Vector3[];
+  readonly speedMps: number;
+  /** `null` when the record does not state one — game-core's wait is zero seconds. */
+  readonly waitSeconds: number | null;
+}
+
+/** {@link PatrolBlockSource} off a zone record, or `null` when the record populates no patrol. */
+export function patrolBlockOf(record: Record<string, unknown> | undefined): PatrolBlockSource | null {
+  const patrol = record === undefined ? undefined : record.patrol;
+  if (typeof patrol !== "object" || patrol === null) return null;
+  const { authorityCharacterId, waypoints, speedMps, waitSeconds } = patrol as Record<string, unknown>;
+  // The schema's `^char\.` pattern is the only grammar an authority can have (D-731: the character files are the
+  // only place a character can exist). A block naming anything else is a content fault, and the inert reading is
+  // "nobody patrols" rather than an entity id nothing declares.
+  if (typeof authorityCharacterId !== "string" || !authorityCharacterId.startsWith("char.")) return null;
+  // A speed that is not a positive number would put a walk on screen that no clock could keep, and the record —
+  // not a shell default — decides how fast an authority moves, so there is nothing to fall back to.
+  if (typeof speedMps !== "number" || !Number.isFinite(speedMps) || speedMps <= 0) return null;
+  const waitStated = waitSeconds !== undefined && waitSeconds !== null;
+  if (waitStated && (typeof waitSeconds !== "number" || !Number.isFinite(waitSeconds) || waitSeconds < 0)) {
+    return null;
+  }
+  if (!Array.isArray(waypoints)) return null;
+  const points: Vector3[] = [];
+  for (const point of waypoints) {
+    if (typeof point !== "object" || point === null) continue;
+    const { x, y, z } = point as Record<string, unknown>;
+    if (typeof x !== "number" || typeof y !== "number" || typeof z !== "number") continue;
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+    points.push({ x, y, z });
+  }
+  return {
+    authorityCharacterId,
+    waypoints: points,
+    speedMps,
+    waitSeconds: waitStated ? (waitSeconds as number) : null,
+  };
+}
+
+/**
+ * The boot zone's patrol, and which zone it came from — `null` when the zone the player is standing in populates
+ * none.
+ *
+ * The same reading as {@link crowdBlockForActiveZone}: weight 1 is how {@link bootActiveZones} marks the zone it
+ * decided the player is in, the rest ride at weight 0 and are deliberately not populated. One authority per
+ * session, walking the route of the zone that was active at boot — a zone change mid-session does not re-seed the
+ * walk, which is the same limit CRWD-001 D1 recorded for the crowd.
+ */
+export function patrolBlockForActiveZone(
+  activeZones: readonly ActiveZone[],
+  contentZones: readonly Record<string, unknown>[],
+): { readonly zoneId: ZoneId; readonly block: PatrolBlockSource } | null {
+  const active = activeZones.find((zone) => zone.weight === 1) ?? activeZones[0];
+  if (active === undefined) return null;
+  for (const record of contentZones) {
+    if (record.id !== active.zoneId) continue;
+    const block = patrolBlockOf(record);
+    return block === null ? null : { zoneId: active.zoneId, block };
+  }
+  return null;
+}
+
+/**
+ * The character record an authority patrol belongs to, or `null` when the pack carries no such body.
+ *
+ * The mirror of {@link crowdAssetIdFor} with the guessing taken out: a patrol block names its authority by id, so
+ * this is a lookup, not a tag search. D-731 is why the lookup is required at all — `char.*` records are the only
+ * place a character can exist, so a block naming an id the pack does not carry describes nobody, and `boot.ts`
+ * leaves the walk unmade and says so on its boot line rather than drawing an asset nothing declares.
+ *
+ * A record marked `playerCharacter` is refused for the same reason {@link placedCharacterEntities} skips it: one
+ * subject, one entity. The player is drawn under `PLAYER_ENTITY_ID`; a patrol under the record's own id would put
+ * the same character on screen twice.
+ */
+export function patrolAuthorityFor(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+  authorityCharacterId: string,
+): { readonly assetId: string; readonly debugLabel: string } | null {
+  for (const record of contentCharacters ?? []) {
+    const id = characterIdOf(record);
+    if (id !== authorityCharacterId) continue;
+    if (record.playerCharacter === true) return null;
+    return {
+      assetId: id,
+      debugLabel: typeof record.displayName === "string" ? record.displayName : id,
+    };
+  }
+  return null;
+}
+
+/**
+ * The one render entity an authority patrol is drawing this frame (AUTH-001, exit gate 2).
+ *
+ * {@link crowdCharacterEntities}' shape — a `char.*` mesh descriptor, a ground-point transform, the +Y yaw — with
+ * the crowd's `crowd.*` id namespace taken out: an authority patrol has **one** body, and its id is the character
+ * record's own id, because D-734's "`char.*` id is its entity id" is exactly in force here — one record, one body,
+ * no instances to mint. That is also what holds the count at one: the shipped route's authority is the same id
+ * {@link placedCharacterEntities} already used for the static hall monitor, so the frame write moves that
+ * character instead of adding a second one.
+ *
+ * Positions pass through unchanged, for the crowd's reason: a waypoint is a ground point (`y = 0` in the shipped
+ * route), so there is no body height to subtract and no magic number in `apps/web`.
+ */
+export function patrolCharacterRenderEntity(
+  snapshot: PatrolRouteSnapshot,
+  options: { readonly assetId: string; readonly debugLabel?: string },
+): RenderEntity {
+  return {
+    entityId: snapshot.entityId,
+    primitive: { kind: "mesh", meshId: options.assetId },
+    transform: {
+      position: { x: snapshot.position.x, y: snapshot.position.y, z: snapshot.position.z },
+      rotation: yawQuaternion(snapshot.yawRadians),
+    },
+    debugLabel: options.debugLabel ?? snapshot.entityId,
+  };
 }
 
 /**

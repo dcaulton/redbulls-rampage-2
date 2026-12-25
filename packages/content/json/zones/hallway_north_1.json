@@ -1,5 +1,5 @@
 {
-  "$comment": "North hallway spine blockout (05:61-64 'Hallways and Locker Banks'; 08:402 packet title; 08:436 slice criterion). Metrics are map-agent blockout values under D-501, not canon: the 4 m clear width and 3.4 m ceiling are the section packages/render-three/src/hallway-stub.ts already renders (HALLWAY_DIMENSIONS, whose own comment says CONTENT-002 owns the real plan); the 48 m run is this packet's length. Convention inherited from CONTENT-001: -Z is north (the facade), +Z is south into the school, yawRadians 0 faces +Z, bounds are absolute world AABBs. This record is the target of the pending edge in zones/north_entrance.json, which is deliberately not edited. CONTENT-002.",
+  "$comment": "North hallway spine blockout (05:61-64 'Hallways and Locker Banks'; 08:402 packet title; 08:436 slice criterion). Metrics are map-agent blockout values under D-501, not canon: the 4 m clear width and 3.4 m ceiling are the section packages/render-three/src/hallway-stub.ts already renders (HALLWAY_DIMENSIONS, whose own comment says CONTENT-002 owns the real plan); the 48 m run is this packet's length. Convention inherited from CONTENT-001: -Z is north (the facade), +Z is south into the school, yawRadians 0 faces +Z, bounds are absolute world AABBs. This record is the target of the pending edge in zones/north_entrance.json, which is deliberately not edited. CONTENT-002. AUTH-001 adds the `patrol` block below (D-747: the route is content, the machine is not told how to walk it): one hall monitor walks the x 1.25 leg from z 14 to z 52 and waits 4 s at each end. 1.2 m/s is `DEFAULT_AUTHORITY_TUNING.patrolSpeedMps` (packages/game-core/src/authorities/tuning.ts) authored here as data rather than read from there, and the leg is inside these bounds and off the crowd's centre line at x 0 so the two never share a lane. From the first rendered frame the monitor is drawn at this block's first waypoint; the static `placement` in characters/generic_authorities.json stays as the no-patrol fallback (AUTH-001 finding F-1 notes the two differ by 8.5 m).",
   "zones": [
     {
       "id": "zone.hallway_north_1",
@@ -41,6 +41,15 @@
           { "x": 0, "y": 0, "z": 30 },
           { "x": 0, "y": 0, "z": 48 }
         ]
+      },
+      "patrol": {
+        "authorityCharacterId": "char.generic_hall_monitor",
+        "waypoints": [
+          { "x": 1.25, "y": 0, "z": 14 },
+          { "x": 1.25, "y": 0, "z": 52 }
+        ],
+        "speedMps": 1.2,
+        "waitSeconds": 4
       },
       "tags": ["hallway", "primary_route", "locker_bank", "patrol_route"]
     }
