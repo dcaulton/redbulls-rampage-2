@@ -305,16 +305,21 @@ committed with); nothing is inherited from an earlier run, and the two things th
 | Focused — the row's own file | `pnpm exec vitest run --config vitest.config.ts packages/render-three/src/props` | exit 0 — 1 file / **16 tests** |
 | Focused — the moved pin | `pnpm exec vitest run --config vitest.config.ts packages/render-three/src/budgets.test.ts` | exit 0 — 1 file / **14 tests** |
 | Focused — DEV-2's other pin | `pnpm exec vitest run --config vitest.integration.config.ts test/boot-content.test.ts` | exit 0 — 1 file / **11 tests** |
-| Unit | `pnpm test` | exit 0 — **82 files / 1,821 tests** (+1 file / **+17** over AUTH-001's 81 / 1,804; the whole delta is `prop-visuals.test.ts`) |
+| Unit | `pnpm test` | exit 0 — **82 files / 1,821 tests** (+1 file / **+17** over AUTH-001's 81 / 1,804 — 16 of it `prop-visuals.test.ts`, the 17th the one census case `budgets.test.ts` gains) |
 | Integration | `pnpm test:integration` | exit 0 — **20 files / 131 tests, unchanged** — the two boot-census equalities moved inside an already-collected file, which is what a declared deviation should look like on a count |
 | Typecheck | `pnpm typecheck` | exit 0 |
 | Lint | `pnpm lint` | exit 0 |
 | Content | `pnpm content:validate` | exit 0 — **13 files / 458 records / 0 errors / 13 warnings** — the inherited ledger, nothing added: no record was re-tagged, so no id entered or left, which is what ED-10's "say it, do not special-case it" is supposed to cost |
 | Assets | `pnpm assets:validate` | exit 0 — **1 manifest / 2 entries / 0 errors / 0 warnings**, nothing under `assets/**` |
 | Build | `pnpm build` | exit 0 |
-| Browser | `pnpm test:e2e` | exit 0 — **21 / 21 (1.8 m)** |
+| Browser | `pnpm test:e2e` | exit 0 — **21 / 21 (1.7 m)** |
 | Docker | `pnpm docker:build` | **not run** — no `docker` CLI on this box, nothing under `deploy/**` touched |
 | Manual (`01_sequence.md:177-178`) | `?debug=1`, look down the north hallway | **not run** — this box has no display, so there is no screenshot to attach (08:178); the human owes the clip |
+
+**Re-run on the committed tree** (`a3d22b1` plus this file): typecheck exit 0 · build exit 0 · unit **82 files / 1,821
+tests** · integration **20 files / 131 tests** · e2e **21 passed in 1.7 m** · lint exit 0 on the final code tree (only
+markdown has moved since). Those are the runs the table quotes; the one figure an earlier run had rounded is the e2e
+wall-clock, which is 1.7 m, not 1.8.
 
 **What the gate set does and does not prove here.** The browser suite is 21 specs about booting, bytes and input — not
 one of them can see a locker reveal, so V-2's "documented slot set" and the manual clause are covered by unit geometry
