@@ -237,6 +237,41 @@ export {
 
 export { PROP_MATERIAL_STYLE, PROP_PALETTE, PropMaterialCache, type PropPaletteSlot } from "./prop-palette";
 
+// ENVD-001 — the per-`kind` visual layer, re-exported for the same reason WRLD-004 re-exported its
+// geometry tables: the review answers (which `kind`s are dressed, what each one adds, how many colours
+// the recolour may add to a zone) are censuses a reviewer reads, and a cross-package consumer must not
+// have to deep-import them. `DEFAULT_PROP_KIND_VISUALS` / `NO_PROP_KIND_VISUALS` / `PropKindVisuals` from
+// the packet's file map are D-2 naming for what shipped as `paletteSlotsForKind` and
+// `props/kind-palette.ts`; the seam they describe is `partsForRecord` in `./prop-geometry`.
+export {
+  KIND_PALETTE_SLOTS,
+  paletteRemapForKind,
+  paletteSlotsForKind,
+  PROP_KIND_ACCENTS,
+  PROP_KIND_REMAP,
+  type PropKindAccent,
+  type PropVisualKind,
+} from "./props/kind-palette";
+
+export {
+  dressingsForKind,
+  dressingAlongWidth,
+  isRegisteredKind,
+  placeDressing,
+  type DressingAlong,
+  type PlacedDressing,
+  type PropDressingSpec,
+  type PropExtentShape,
+  PROP_KIND_DRESSINGS,
+  PROP_KIND_GRAMMAR,
+  PROP_KIND_PART_COUNT,
+  PROP_KIND_VISUAL_NAMES,
+  REGISTERED_PROP_KINDS,
+  SHIPPED_PROP_KINDS,
+  unknownKindVisualLabel,
+  UNBUILT_SCHEMA_KINDS,
+} from "./props/prop-dressing";
+
 export {
   createPooledMarker,
   VFX_DEFAULT_SCALE,

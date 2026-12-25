@@ -15,13 +15,17 @@
  *
  * Two rules the whole file is organised around:
  *
- *   - **Shape comes from `semanticTag`, never from `kind`.** `kind` is the *physics* field:
- *     `collidersFromPropRecords` reads it to decide blockable vs marker-only. A door is
- *     blockable, a poster is not, and neither fact should change what it looks like.
- *     `kind` is read here for one purpose only: `kind === "trigger"` records are reported
- *     separately, because a trigger is a volume the player is not meant to see, and giving
- *     it furniture geometry would be a content bug the overlay should surface rather than
- *     hide (packet open question N3).
+ *   - **Silhouette comes from `semanticTag`; only detail comes from `kind`.** `kind` is the *physics*
+ *     field: `collidersFromPropRecords` reads it to decide blockable vs marker-only. A door is
+ *     blockable, a poster is not, and neither fact should change the shape of the thing. So the
+ *     silhouette grammar below stays `semanticTag`-only, and `kind` reaches the appearance twice, both
+ *     times from `src/props/`: `kind-palette.ts` re-colours existing parts, and `prop-dressing.ts`
+ *     appends detail parts that reuse this file's own extents and palette slots (ENVD-001 D2). A `kind`
+ *     nobody has dressed renders exactly as it did before ENVD-001 — the dressing step is additive, and
+ *     dropping it would return WRLD-004 rather than something broken. `kind` is read for one further
+ *     purpose: `kind === "trigger"` records are reported separately, because a trigger is a volume the
+ *     player is not meant to see, and giving it furniture geometry would be a content bug the overlay
+ *     should surface rather than hide (packet open question N3).
  *   - **Every part stays inside the record's bounds**, in the record's own frame. A part
  *     that crossed the AABB would disagree with the collider WRLD-001 built from the same
  *     bounds, and "I walked through a locker" is a worse bug than a locker that looks
@@ -40,6 +44,13 @@
 import { BoxGeometry, Group, Mesh } from "three";
 
 import { PROP_PALETTE, PropMaterialCache } from "./prop-palette";
+import { paletteRemapForKind } from "./props/kind-palette";
+import {
+  dressingsForKind,
+  isRegisteredKind,
+  placeDressing,
+  unknownKindVisualLabel,
+} from "./props/prop-dressing";
 import type { ZoneStub, ZoneStubBuilder } from "./zone-roots";
 
 /** The `semanticTag` values this file knows how to model. */
@@ -656,6 +667,48 @@ function partsForRemainingTag(record: ZonePropRecord, e: Extent): PartSpec[] {
   }
 }
 
+/**
+ * Every part one record produces: the `semanticTag` silhouette, then that `kind`'s detail parts.
+ *
+ * This is the seam ENVD-001 opens. {@link partsForTag} stays `kind`-agnostic and remains what WRLD-004's
+ * pinned grammar counts (`PROPART_COUNT_BY_TAG`) refer to; everything that has to know what a record
+ * will actually put on screen — the builder below, and the budget arithmetic in `budgets.test.ts` —
+ * calls this instead, because since ENVD-001 `PROPART_COUNT_BY_TAG[tag]` alone undercounts every
+ * dressed record.
+ *
+ * Dressing offsets resolve against the same {@link Extent} the base parts used, so a dressing is bounded
+ * by the record's AABB for the same reason a base part is, and {@link partStaysInBounds} checks them the
+ * same way.
+ */
+export function partsForRecord(record: ZonePropRecord): readonly PartSpec[] {
+  const remap = paletteRemapForKind(record.kind);
+  const base = partsForTag(record).map((part) => {
+    const recoloured = remap.get(part.color);
+    return recoloured === undefined ? part : { ...part, color: recoloured };
+  });
+  const dressings = dressingsForKind(record.kind);
+  if (dressings.length === 0) return base;
+  const e = extentOf(record);
+  return [
+    ...base,
+    ...dressings.map((dressing) => {
+      // `placeDressing` resolves the final hex itself — accent, or the remapped slot — so nothing here
+      // has to know which parts came from where, and a dressing can't be recoloured twice.
+      const p = placeDressing(dressing, e, remap);
+      return {
+        name: `${record.semanticTag}_${dressing.name}`,
+        color: p.color,
+        dx: p.dx,
+        dy: p.dy,
+        dz: p.dz,
+        sx: p.sx,
+        sy: p.sy,
+        sz: p.sz,
+      };
+    }),
+  ];
+}
+
 /** A record the geometry could not place, with the reason it says on the overlay. */
 export interface PropReject {
   readonly id: string;
@@ -694,6 +747,17 @@ export interface PropGeometryReport {
   readonly yawRequested: readonly string[];
   /** Record ids whose `kind === "trigger"` (packet open question N3). */
   readonly triggers: readonly string[];
+  /**
+   * `prop-visuals:<kind>`, in first-seen order, for every `kind` ENVD-001's registry has never heard of
+   * — one entry per kind, spelled by `unknownKindVisualLabel`.
+   *
+   * This is the exit gate's census ("an unknown kind falls back to the one-box blockout *and reports
+   * `prop-visuals:<kind>` once"), and it lists gaps, not decisions. `generic` and `bus_stop` *do* have
+   * registry entries, ones that add no parts on purpose, and ED-6 keeps them out of here: 28 `generic`
+   * records on this line would read as 28 props missing work. The deliberate empty answers are on the
+   * record in `PROP_KIND_PART_COUNT` and `PROP_KIND_GRAMMAR` instead.
+   */
+  readonly unknownKinds: readonly string[];
   /** Records that produced no geometry, with the reason the overlay prints. */
   readonly unplaceable: readonly PropReject[];
   /** `<recordId>/<part>` for parts dropped for crossing the record's bounds. */
@@ -710,9 +774,11 @@ interface ReportAccumulator {
   readonly unknownTags: string[];
   readonly yawRequested: string[];
   readonly triggers: string[];
+  readonly unknownKinds: string[];
   readonly outOfBounds: string[];
   readonly unplaceable: PropReject[];
   countTag(tag: string, unknown: boolean): void;
+  countKind(kind: string | null): void;
   snapshot(): PropGeometryReport;
 }
 
@@ -729,11 +795,19 @@ function reportAccumulator(zones: number): ReportAccumulator {
     unknownTags,
     yawRequested: [],
     triggers: [],
+    unknownKinds: [],
     outOfBounds: [],
     unplaceable: [],
     countTag(tag, unknown) {
       byTag[tag] = (byTag[tag] ?? 0) + 1;
       if (unknown && !unknownTags.includes(tag)) unknownTags.push(tag);
+    },
+    countKind(kind) {
+      // A record with no `kind` gives the census nothing to name. A kind the registry answers with no
+      // parts (`generic`, `bus_stop`) is a decision rather than a gap — ED-6, on the field above.
+      if (kind === null || isRegisteredKind(kind)) return;
+      const label = unknownKindVisualLabel(kind);
+      if (!this.unknownKinds.includes(label)) this.unknownKinds.push(label);
     },
     snapshot() {
       return {
@@ -746,6 +820,7 @@ function reportAccumulator(zones: number): ReportAccumulator {
         unknownTags: [...unknownTags],
         yawRequested: [...this.yawRequested],
         triggers: [...this.triggers],
+        unknownKinds: [...this.unknownKinds],
         outOfBounds: [...this.outOfBounds],
         unplaceable: [...this.unplaceable],
       };
@@ -779,6 +854,11 @@ export function aggregatePropGeometryReports(
     }
     acc.yawRequested.push(...report.yawRequested);
     acc.triggers.push(...report.triggers);
+    for (const label of report.unknownKinds) {
+      // Pushed, not re-counted: these are already `prop-visuals:<kind>` labels, and a label fed back
+      // through `countKind` would come out labelled twice.
+      if (!acc.unknownKinds.includes(label)) acc.unknownKinds.push(label);
+    }
     acc.outOfBounds.push(...report.outOfBounds);
     acc.unplaceable.push(...report.unplaceable);
   }
@@ -831,6 +911,7 @@ export function buildPropGeometry(
     const record = parsed.record;
     const e = extentOf(record);
     acc.countTag(record.semanticTag, record.unknownTag);
+    acc.countKind(record.kind);
     if (record.isTrigger) acc.triggers.push(record.id);
     if (record.yawRadians !== 0) acc.yawRequested.push(record.id);
 
@@ -848,7 +929,10 @@ export function buildPropGeometry(
     node.position.set(record.position.x, record.position.y, record.position.z);
     node.rotation.y = record.yawRadians;
 
-    for (const part of partsForTag(record)) {
+    // `partsForRecord`, not `partsForTag`: the base silhouette plus this `kind`'s detail parts. The
+    // bounds check below is what the packet's "no part crosses its own AABB" claim runs against, and it
+    // has to run on the dressed list for that claim to still mean what it says.
+    for (const part of partsForRecord(record)) {
       if (!partStaysInBounds(part, e)) {
         // Dropped, not clamped: a clamped part silently changes shape, and a report naming
         // the part that went missing is worth more than a wall with a stub in it.
