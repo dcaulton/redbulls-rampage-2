@@ -252,11 +252,11 @@ home (D-747); nothing in game-core or `apps/web` knows the hallway's coordinates
 | Focused integration | `pnpm exec vitest run --config vitest.integration.config.ts test/patrol-boot-render.test.ts test/crowd-boot-render.test.ts test/character-binding-boot.test.ts` | **3 files / 15 tests passed** (patrol 4 · crowd 4 · character-binding 7) — exit 0 |
 | Pack pins | `pnpm exec vitest run --config vitest.config.ts tools/content-validate/src/pack.test.ts` | **68 tests passed** — exit 0; `recordCount` 458, one `char.generic_*` referrer allowed by path |
 | Content | `pnpm content:validate` | **13 files / 458 records / 0 errors / 13 warnings** — exit 0; warning count unchanged, so `authorityCharacterId` resolves rather than dangling |
-| Assets | same command | **1 manifest / 2 entries / 0 errors / 0 warnings** |
+| Assets | `pnpm assets:validate` | **1 manifest / 2 entries / 0 errors / 0 warnings** — exit 0 (untouched by this row, re-run on the final tree) |
 | Typecheck | `pnpm typecheck` | exit 0 |
 | Lint | `pnpm lint` | exit 0 |
 | Build | `pnpm build` | exit 0 |
-| e2e | `pnpm test:e2e` | **21 passed (1.7 m), zero failures**, including `character-assets.spec.ts:181` ("every committed character file answers at the app's own base url, byte for byte"), which lists `char.generic_hall_monitor` — the boot that now moves the monitor every frame does not disturb what it serves |
+| e2e | `pnpm test:e2e` | **21 passed (1.8 m)** — exit 0, re-run detached on the committed tree, including `character-assets.spec.ts:181` ("every committed character file answers at the app's own base url, byte for byte"), which lists `char.generic_hall_monitor` — the boot that now moves the monitor every frame does not disturb what it serves |
 | `?debug=1`, by hand | — | **not run** — no display on this box, and an agent cannot attach a screenshot (AGENTS §2). *Not run*, not "pass". |
 
 Three intermediate runs are in the history of this branch and are worth recording because they are where the design got corrected
@@ -277,7 +277,8 @@ arithmetic on it, which is the F-1 measurement problem showing up as a type erro
 
 Branch `task/AUTH-001-hall-monitor-patrol-route`, cut from `main` at `e751e70` and pushed to `origin`. The code is three
 commits — `8ab804f` (`packages/game-core`), `9d160e3` (`packages/content` and the pack pins), `eb71996` (`apps/web` and
-`test/`) — and this file with the tracker row is the fourth. **No PR was opened from this box**: there is no `gh` CLI
+`test/`) — and this file with the tracker row is the fourth (`c734cc2`), with a fifth correcting the gate table to the
+numbers the final tree produced. All five are on `origin`. **No PR was opened from this box**: there is no `gh` CLI
 and no `GITHUB_TOKEN` in its environment (AGENTS §1's named gap), so the compare link and the finished body are handed over here
 rather than a PR being claimed.
 
