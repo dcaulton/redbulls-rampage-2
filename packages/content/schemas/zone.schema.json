@@ -62,6 +62,35 @@
         "priority": { "type": "string", "enum": ["boot", "normal"] }
       }
     },
+    "patrol": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["authorityCharacterId", "waypoints", "speedMps"],
+      "properties": {
+        "authorityCharacterId": {
+          "type": "string",
+          "pattern": "^char\\.[a-z0-9]+(_[a-z0-9]+)*(\\.[a-z0-9]+(_[a-z0-9]+)*)*$",
+          "description": "The one authority that walks this zone's route. AUTH-001 / D-747: 'A zone record may declare a patrol block naming the authority character id, its waypoints and its speed'. `packages/content/json/characters/` is the only place a character can exist (D-731), so this is a reference to a record and pass 4 of content:validate resolves it. The pattern mirrors `char.schema.json`'s `characterId`; JSON Schema cannot cross the file boundary."
+        },
+        "waypoints": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/definitions/vector3" },
+          "description": "The route, in walking order. Two points minimum: an authority patrolling one point has no direction to face, and `createPatrolRouteSystem` (`packages/game-core/src/authorities/route.ts`) refuses to walk a shorter route rather than invent a heading. The walker shuttles — it stops and turns around at the first and last entry, and corners anywhere between — so the ends are where it pauses. Ground points in the zone's own space, the same convention `crowd.routes[]` uses."
+        },
+        "speedMps": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Walk speed along the route, metres per second — the number the exit gate times the patrol against ('follows the authored waypoints in order at the authored speed'). Required: unlike `crowd.speedMps`, which the shell may fall back on D-746's default for, a patrol with no authored speed patrols nobody."
+        },
+        "waitSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "How long the authority stands at each end of the route before turning around. Optional; absent or 0 turns it around on arrival. This is the only 'idle' this wave has: `@rbr2/shared`'s `AuthorityState` carries no `idle` (D-813), so the wait is reported as the route's own activity, never as a contract state."
+        }
+      },
+      "description": "The hallway patrol (AUTH-001, D-747): the route is content and the machine is not told how to walk it. `zone.hallway_north_1` is the only zone that ships one. `packages/game-core/src/authorities/route.ts` owns the walking; `apps/web/src/renderer-setup.ts`'s `patrolBlockOf` is the shell half that reads this block and hands plain numbers across. Nothing here moves a player, blocks one or catches one: authority movement in this wave is kinematic and render-only (D-748), and escalation is AUTH-002's."
+    },
     "tags": { "$ref": "#/definitions/tags" }
   },
   "definitions": {
