@@ -318,6 +318,59 @@ and the actual bark bytes, which are waiting on Q1/Q2, not on the dispatcher. Th
 as the docs-only branch `plan/WS4-make-it-alive` (the Wave 2 and 3 plans used `plan/`, not `task/`,
 because a plan carries no packet ID).
 
+## Wave 5 — feel alive (planning)
+
+Planned in [`docs/ws5/README.md`](docs/ws5/README.md), ratified in
+[`docs/ws5/00_decisions.md`](docs/ws5/00_decisions.md) — Wave 5 opens **D-756…D-767**, contiguous
+after Wave 4's D-740…D-755 — and sequenced in
+[`docs/ws5/01_sequence.md`](docs/ws5/01_sequence.md), whose §§2–6 are the only build order: **5A**
+orders 1–3 (designer → run/crouch → animation bands), **5B** 4–5 (synthesised score → crowd variety),
+**5C** 6–8 (contact → monitor body and cone → barks), **5D** 9 (the fire-alarm prank), then the
+off-wave cleanup at order 10. The wave is judged on ALIVE-6…ALIVE-12: a designer that paints and
+proves it, Roger running and crouching with a continuous facing, three gait bands on one integrator,
+a score and an ambience the toolchain can duck, lanes with three student bodies and twins, crowd and
+monitor bodies that stop Roger with one bump callback, barks triggered by events the tree already
+has, and an alarm that is a lamp, a loop and a witness cone. The asks it files rather than edits —
+shared interfaces, content schema, context docs — are in
+[`docs/ws5/02_change_requests.md`](docs/ws5/02_change_requests.md) (CR-5-1…CR-5-5 plus two deliberate
+non-requests), and four questions stay with the human: witnessed or unconditional heat (Q1), where
+`run`/`crouch` live (Q2), three student bodies or a fourth for twins (Q3), and whether the designer
+saves into the repo (Q4) — each with a provisional default the packets are wired to. It was written
+against **`b679ec2`** (PR #61, `BARK-001` merged, 2026-12-25), whose live boot zone is
+`zone.hallway_north_1`; the "Baseline to beat" numbers above are still Wave 3's and are re-read by
+the first packet that gets a toolchain (`DSGN-003`).
+
+**Ten packets are booked; every row is `PLANNED` and none has a branch, a commit or a gate.** Exactly
+as in Waves 2–4, a packet file is written immediately before pickup, so `docs/packets/` holds no
+Wave 5 file yet; `01_sequence.md` §10's status board reserves the ten filenames, and §1's stop
+conditions bind two of them before anything is cut — `PLY-006` waits on **CR-5-1** (`run`/`crouch`
+in `packages/shared/src/input.ts`, Architecture-owned) and `PRNK-003`'s conditional heat waits on
+**CR-5-3** (`inSightCone` + `fovDegrees` in the authority state machine, landed by `AUTH-003`). A row
+moves from `PLANNED` to `OPEN` when its branch exists, to `IN REVIEW` when it is pushed, and to
+`MERGED` only when its PR is in `main` — this plan's merge changes no row. No gate has been run for
+any row: this machine has no `node`/`pnpm` and no `gh`/`GITHUB_TOKEN`, so each row says **not run**
+with its reason rather than pretending (WS4 D-755).
+
+| # | Packet | Title | Owner | Status |
+| --- | --- | --- | --- | --- |
+| 1 | DSGN-003 | The designer paints and proves it: a status panel with schema/fetch/bind/frame readings, plus a 360° turntable with a degree readout, reset, ±15° steps and a walk/run/crouch pose hold | Tooling + Render | **PLANNED** — no branch, no commit, no gate; `pnpm --filter @rbr2/character-designer typecheck`/`build`, the yaw-math suite (readout, reset, steps, held pose) and the `frames > 0` Playwright case are all **not run** (no `node`/`pnpm`, offline browsers a second unknown). The blank page is diagnosed *by* the panel in this packet, not guessed at before it (D-766); the PR states the four readings and the console's first error, or it is not this packet's fix. First, because every later authoring loop is checked in the tool |
+| 2 | PLY-006 | Run and crouch as held actions with authored speeds, and a facing written as a continuous shortest-arc angle — still exactly one `MovementIntent` per tick, crouched and still included | Game core + Input (CR-5-1 on Architecture) | **PLANNED** — **stop condition 1**: cannot start until CR-5-1 lands `run`/`crouch` in `packages/shared/src/input.ts` and `packages/input/src/bindings.ts` re-binds `vault` off `ShiftLeft`; refusal shrinks the entry to a designer-only preview and ALIVE-7 is renegotiated before the branch exists. Gates (`pnpm test` run/crouch speeds, the ±π seam, the silent intent, NaN-free rest; typecheck; lint) **not run** — no toolchain. Crouch is posture and speed only: the capsule stays authored (D-758, CR-5-2 deferred) |
+| 3 | ANIM-002 | Speed bands on the existing gait integrator — stride, cadence, arm swing, forward lean and hip height per walk/run/crouch, plus a second slower idle breath — no clip, no mixer, no new `.glb` | Render | **PLANNED** — no branch, no gates; the band/monotonic-phase/hip-sign/crouch-stride/zero-speed cases are **not run** (no toolchain). It needs order 2's speeds before it can band anything, and WS4 D-751 is re-asserted rather than replaced (D-759) |
+| 4 | AUD-002 | A score and a hallway ambience synthesised in `@rbr2/audio` on the existing 48 kHz graph, into a `music` bus that ducks under `audio.sfx`, driven by one `MusicDirector` with a single mute path | Audio + Game core | **PLANNED** — no branch, no gates; the fake-`AudioContext` cases (nothing before the gesture, one bar after, `duck` exact gain, `restore` on the same tick, idempotent mute, cancel-everything on stop) are **not run** (no toolchain). No bytes, no licence, no `assets/audio/` and no manifest row, so `assets:validate` stays untouched (D-760). It precedes any bark so a cue can be heard *under* the bed |
+| 5 | CRWD-002 | Lanes, three student records and three `.glb` bodies (`char.generic_student_a\|b\|c`), a deterministic per-zone/per-member variant seed, and twins as two adjacent members sharing one variant and one height scale | Content + Render | **PLANNED** — no branch, no gates; the lane `[0,+1,-1,…]`, seed-stability, adjacent-twin and `targetCount: 1` cases plus `pnpm content:validate`/`assets:validate` are **not run** (no toolchain, and no `.glb`s until this packet builds them). Variety is authored, not tinted — `InstanceBinding` carries attachments and morphs only and the rig owns no materials (D-761); the three bodies stay inside `char.generic_student*` (D-211) with the authored `heightScaleRange` `[0.85, 1.05]` |
+| 6 | CRWD-003 | Size-dependent crowd contact: a capsule per member from its record's `stance` and its variant's height scale, contact resolved by pushing the member on the fixed tick, one `onBump(memberId, position, speed)` port per episode | Game core + Physics | **PLANNED** — no branch, no gates; the two-radius stop, no-interpenetration, one-bump-per-approach, walking-away-zero, static-body-at-run-speed and idempotence cases are **not run** (no toolchain). No `applyImpulse`, no ragdoll, no pathfinding (D-762); this reverses WS4 D-748/D-749 exactly and only for contact, and writes the collider factory order 7 reuses |
+| 7 | AUTH-003 | The monitor's own sized body plus `inSightCone(target)` — radius **and** `fovDegrees` from the monitor's facing — as a public method with the radius test unchanged underneath | Game core + Architecture (CR-5-3) | **PLANNED** — **stop condition 2**: `PRNK-003` may not start its conditional heat until this cone lands; refusal shrinks order 7 to the body, leaves heat unconditional and adjusts ALIVE-12 in the packet. The front/behind/out-of-range/old-radius-regression and monitor-bump cases are **not run** (no toolchain). Catching stays out (`AUTH-002` unbooked) and so does pathfinding |
+| 8 | BARK-002 | One `BarkDirector` with three trigger sources — a prank reaction for the nearest crowd member, `CRWD-003`'s bump as the apology, a dev-only key for any shipped bark — plus the `bark.student_apologize` record | Content + Game core | **PLANNED** — no branch, no gates; `pnpm content:validate` (new bark, `cueId` resolves) and the one-bump-one-call, nearest-of-two, missing-asset-one-log-and-resolve and inert-in-production cases are **not run** (no toolchain). No new shared event: `audio.bark` / `audio.sfx` / `audio.music` already exist (`events.ts:92-94`) and no `crowd.bumped` is added (D-763) |
+| 9 | PRNK-003 | The fire alarm as a lamp, a loop and a gate: a red 1 Hz blink on the alarm silhouette for exactly 10.0 s, `cue.fire_bell_loop` played as a loop and stopped with the lamp, and heat moved only when a monitor is inside its sight cone | Game core (composition root) + Render + Audio | **PLANNED** — no branch, no gates; the `t = 0+`/`t = 10.0 s` blink, handle `stop()`, cone-hit `+2` vs cone-miss `+0`, the single `heat.changed`, and the 30 s cooldown case are **not run** (no toolchain). It consumes order 7's cone and is the composite witness (D-764/D-765, Q1's witnessed default); CR-5-4 is **not** a stop condition — a refused `loop` flag still ships the lamp, timer and witnessed heat with a one-shot bell |
+| 10 | CLEAN-001 | The debt with a diff: delete `createPrankScoreBridge` and its `PrankScoreBridge` interface plus their four tests in `apps/web/src/prank-wiring.ts`, correct the `PACKETS.md` cells still claiming "PR not opened" for merged rows, and honour or strike the phantom `forbid-dev-fixtures` promise in `tools/dev-fixtures/src/index.ts` | Tooling / Testing | **PLANNED** — off-wave, no ALIVE line, no branch, no gates; `pnpm lint`/`typecheck`/`test`/`build` are **not run** (no toolchain) and the grep for `createPrankScoreBridge` in `apps`/`packages` still returns its hits today. It exists because cleanup may not ride in another packet's diff (08:223, D-767), and it is last so it sweeps rows 1–9's paperwork as well as WS4's |
+
+> **Flagged, not decided** (08:388): the four Wave 5 questions above and the two stop conditions
+> decide whether ALIVE-7 and ALIVE-12 ship in full, in part, or renegotiated — this tracker records
+> the plan's wiring, not the human's answers. Screenshots and clips any row names cannot be attached
+> by an agent; the human adds them (08:178), and the plan's `G10` manual sitting is the only gate
+> that can show ALIVE-6…ALIVE-12 at once.
+
+
 
 ## Off-wave packets (off the Wave 3 sequence)
 
