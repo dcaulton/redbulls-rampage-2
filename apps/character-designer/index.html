@@ -71,6 +71,20 @@
       .preview3d > [hidden] { display: none; }
       .preview3d > p { margin: 6px; font-size: 11px; }
       .preview-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 2px 12px; margin: 8px 0; }
+      /* --- DSGN-003: the turntable, the pose chips and the evidence panel --- */
+      .preview-controls { display: grid; gap: 4px; margin: 0 0 8px; }
+      .preview-controls .tt, .preview-controls .poses { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+      .preview-controls .tt-label {
+        min-width: 44px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #6d675c;
+      }
+      .preview-controls output { font-variant-numeric: tabular-nums; min-width: 48px; text-align: right; }
+      /* A held chip and a spinning turntable are both pressed buttons — the same reading, so the same
+         rule. `aria-pressed` is the state, never a class a click has to remember to toggle. */
+      .preview-controls button[aria-pressed="true"] { background: #1c2b1e; color: #fff; }
+      .diagnostics { list-style: none; margin: 0; padding: 0; }
+      .diagnostics li { font-size: 11px; border-bottom: 1px dotted var(--rule); padding: 2px 0; }
+      .diagnostics li.bad { color: var(--warn); }
+      .statusbar .evidence { color: #6d675c; font-size: 11px; font-variant-numeric: tabular-nums; }
       fieldset { border: 1px solid var(--rule); margin: 0 0 10px; padding: 6px 8px 8px; }
       legend { font-weight: 700; text-transform: uppercase; font-size: 11px; letter-spacing: 0.06em; padding: 0 4px; }
       label { display: block; }

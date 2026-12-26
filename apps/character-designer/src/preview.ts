@@ -24,8 +24,13 @@
  * `.glb` bytes are still being parsed.
  */
 
-import { createThreeRenderer } from "@rbr2/render-three";
-import type { CharacterAssetLibraryStats, CharacterAssetSource } from "@rbr2/render-three";
+import { CharacterJointRig, createThreeRenderer } from "@rbr2/render-three";
+import type {
+  CharacterAssetLibraryStats,
+  CharacterAssetSource,
+  GaitPose,
+  JointAngles,
+} from "@rbr2/render-three";
 import type {
   CameraState,
   EntityId,
@@ -35,6 +40,7 @@ import type {
   RendererOptions,
   QualityTier,
 } from "@rbr2/shared";
+import { createDiagnostics, type Diagnostics } from "./diagnostics";
 
 // ---------------------------------------------------------------------------
 // Ids, framing, and the empty source
@@ -56,6 +62,222 @@ export const PREVIEW_FIELD_OF_VIEW_DEG = 38;
 export const PREVIEW_ELEVATION_DEG = 7;
 /** Slow enough to read a silhouette, cheap enough to leave running. */
 export const PREVIEW_SPIN_RAD_PER_SEC = 0.42;
+/** One press of the ±15° step (ALIVE-6's `±15° steps`). */
+export const TURNTABLE_STEP_DEG = 15;
+export const DEGREES_PER_RADIAN = 180 / Math.PI;
+export const RADIANS_PER_DEGREE = Math.PI / 180;
+/** A drag moves the turntable by this many radians per pixel - the sensitivity DSGN-002 shipped. */
+export const TURNTABLE_DRAG_RAD_PER_PX = 0.01;
+
+/** Wrap into `[0, 360)`. A non-finite angle reads as 0 rather than as `NaN` in the readout. */
+export function normalizeDegrees(degrees: number): number {
+  if (!Number.isFinite(degrees)) return 0;
+  return ((degrees % 360) + 360) % 360;
+}
+
+/** The turntable's readout: exactly `((yaw * 180/π) % 360 + 360) % 360`, so it never shows 361°. */
+export function degreesOf(yawRadians: number): number {
+  return normalizeDegrees(yawRadians * DEGREES_PER_RADIAN);
+}
+
+/** Degrees back to radians, wrapped the same way, so `step` can be spelled in the unit humans read. */
+export function radiansOf(degrees: number): number {
+  return normalizeDegrees(degrees) * RADIANS_PER_DEGREE;
+}
+
+/**
+ * The turntable: where the camera sits around the body, and nothing else.
+ *
+ * Degrees rather than radians despite `CameraState` taking radians, because every control on this
+ * row is a degree: the readout, the ±15° step and the reset all speak the unit a person reading the
+ * screen uses, and converting at the edge leaves exactly one rounding in the chain.
+ *
+ * The one behaviour worth stating: **any explicit move stops the idle spin.** DSGN-002's turntable
+ * turns by itself so a still character is never a front view only, but a readout that keeps moving
+ * cannot be read, and a pose or a reload compared at 17° would not be compared at all. So `reset`,
+ * `step`, `turnTo` and `drag` pause the spin (the Spin button resumes it) and the chosen angle
+ * stays exactly where it was put.
+ */
+export interface Turntable {
+  /** Camera yaw in radians, as `previewCamera` wants it. */
+  yaw(): number;
+  /** The readout, in `[0, 360)`. */
+  degrees(): number;
+  /** Back to 0°, holding still. */
+  reset(): void;
+  /** One ±15° step; `-1` is counter-clockwise from above, `1` clockwise. */
+  step(direction: -1 | 1): void;
+  /** Put the camera at a given angle. */
+  turnTo(degrees: number): void;
+  /** The page's drag, in degrees of camera yaw. */
+  drag(deltaDegrees: number): void;
+  /** Whether the idle spin is running. */
+  spinning(): boolean;
+  /** Turn the idle spin on or off. */
+  spin(on: boolean): void;
+  /** Advance the idle spin by `elapsedMs` of wall clock; a no-op when it is paused. */
+  tick(elapsedMs: number): void;
+}
+
+export function createTurntable(initialYawRadians: number = 0): Turntable {
+  let yaw = Number.isFinite(initialYawRadians) ? initialYawRadians : 0;
+  let autoSpin = true;
+
+  /** Every hand-driven move lands here, so pausing the spin cannot be forgotten in one of them. */
+  function place(degrees: number): void {
+    yaw = radiansOf(degrees);
+    autoSpin = false;
+  }
+
+  return {
+    yaw: () => yaw,
+    degrees: () => degreesOf(yaw),
+    reset: () => place(0),
+    step: (direction) => place(degreesOf(yaw) + direction * TURNTABLE_STEP_DEG),
+    turnTo: (degrees) => place(degrees),
+    drag: (deltaDegrees) => place(degreesOf(yaw) + deltaDegrees),
+    spinning: () => autoSpin,
+    spin: (on) => {
+      autoSpin = on;
+    },
+    tick: (elapsedMs) => {
+      if (!autoSpin || !Number.isFinite(elapsedMs) || elapsedMs <= 0) return;
+      yaw += (PREVIEW_SPIN_RAD_PER_SEC * elapsedMs) / 1000;
+      if (yaw >= Math.PI * 2) yaw -= Math.PI * 2;
+    },
+  };
+}
+
+
+/**
+ * The three poses the panel can hold still (ALIVE-6: "walk / run / crouch pose hold").
+ *
+ * They are authored stills, not gait maths: ANIM-002 owns the speed→amplitude bands and the phase
+ * machine, and this file must not pretend to reproduce them. What the hold is for is a *readable*
+ * silhouette — a leg split and a flexed knee at a fixed camera angle, so a narrowed hip or a floating
+ * attachment cannot hide in a neutral stance. The signs follow `gait.ts:400` (a knee flex is a negative
+ * pitch) and the arms counter-swing.
+ */
+export const PREVIEW_POSE_IDS = ["walk", "run", "crouch"] as const;
+export type PreviewPoseId = (typeof PREVIEW_POSE_IDS)[number];
+
+const still = (pitch: number): JointAngles => ({ pitch, yaw: 0, roll: 0 });
+
+/**
+ * A pose with no joint left out. `CharacterJointRig.applyPose` skips a joint the pose omits, which
+ * would leave that bone at whatever the last gait write put there — a still has to name all eleven so
+ * it is the same pose on the first frame and the hundredth.
+ */
+const POSES: Readonly<Record<PreviewPoseId, GaitPose>> = Object.freeze({
+  walk: Object.freeze({
+    hips: still(0),
+    torso: still(0.02),
+    head: still(0.02),
+    armUpperL: still(0.26),
+    armUpperR: still(-0.26),
+    armLowerL: still(0.2),
+    armLowerR: still(0.2),
+    legUpperL: still(0.42),
+    legUpperR: still(-0.42),
+    legLowerL: still(-0.15),
+    legLowerR: still(-0.55),
+  }),
+  run: Object.freeze({
+    hips: still(0.04),
+    torso: still(0.12),
+    head: still(-0.06),
+    armUpperL: still(0.45),
+    armUpperR: still(-0.45),
+    armLowerL: still(0.35),
+    armLowerR: still(0.35),
+    legUpperL: still(0.72),
+    legUpperR: still(-0.72),
+    legLowerL: still(-0.3),
+    legLowerR: still(-0.9),
+  }),
+  crouch: Object.freeze({
+    hips: still(0.1),
+    torso: still(0.5),
+    head: still(-0.4),
+    armUpperL: still(0.3),
+    armUpperR: still(0.3),
+    armLowerL: still(0.7),
+    armLowerR: still(0.7),
+    legUpperL: still(0.95),
+    legUpperR: still(0.95),
+    legLowerL: still(-1.3),
+    legLowerR: still(-1.3),
+  }),
+});
+
+/** The authored still for one id. Frozen: a retarget write must not be able to change it for everyone. */
+export function poseById(id: PreviewPoseId): GaitPose {
+  return POSES[id];
+}
+
+export interface PoseHold {
+  /** The held id, or null when the body stands at rest. */
+  id(): PreviewPoseId | null;
+  /** Hold `id` until released. */
+  hold(id: PreviewPoseId): void;
+  /** Back to rest. */
+  release(): void;
+  /** The pose to write this frame, or null. */
+  pose(): GaitPose | null;
+}
+
+/**
+ * Which pose stays on the body.
+ *
+ * A holder rather than a per-frame argument because the contract is *persistence*: the loop asks the
+ * hold every frame and writes whatever it names, last thing before the draw, so a pose cannot be
+ * overwritten by the next `renderer.update()` or lost when a reload swaps the instance. The id is
+ * kept even while the rig cannot be bound (the panel reports that) so the pose lands as soon as a
+ * bindable instance appears.
+ */
+export function createPoseHold(initial: PreviewPoseId | null = null): PoseHold {
+  let held = initial;
+  return {
+    id: () => held,
+    hold: (id) => {
+      held = id;
+    },
+    release: () => {
+      held = null;
+    },
+    pose: () => (held === null ? null : POSES[held]),
+  };
+}
+
+/**
+ * The part of the scene the pose hold needs: node names and entity stamps.
+ *
+ * Structural and optional-member because this file may not depend on `three`: the adapter hands over a
+ * `Scene`, and all this side ever does with it is `traverse` and read `userData.entityId` (which
+ * `render-three.ts:1317` stamps on each character instance).
+ */
+export interface PreviewSceneLike {
+  readonly userData?: { readonly entityId?: unknown } | undefined;
+  traverse?(callback: (object: PreviewSceneLike) => void): void;
+}
+
+/**
+ * The one object in `scene` stamped with `entityId`, or null before a load has put one there.
+ *
+ * Traversal rather than `getObjectsByProperty`: three compares `object[name]` directly, and the stamp
+ * lives in `userData`, so the generic lookup would never find it. The visitor records rather than
+ * recurses - `traverse` is what descends, and it visits the object it was called on first.
+ */
+export function previewRootOf(scene: PreviewSceneLike, entityId: EntityId): unknown | null {
+  let found: unknown = null;
+  const note = (object: PreviewSceneLike): void => {
+    if (found === null && object.userData?.entityId === entityId) found = object;
+  };
+  // No `traverse` at all is an empty scene, not a reason to throw on a frame.
+  if (typeof scene.traverse === "function") scene.traverse(note);
+  return found;
+}
+
 
 /**
  * The preview asset id for the record being edited.
@@ -558,6 +780,12 @@ export interface PreviewRendererHandle extends PreviewRendererApi, PreviewFrameA
    * between "what this page asked for" and "what is painting".
    */
   readonly backend?: RendererBackend;
+  /**
+   * The scene being drawn, when the adapter can name one. The pose hold needs it to find the
+   * character instance by its `userData.entityId` stamp; an adapter that cannot hand one over leaves
+   * the hold unapplied and the panel says so, rather than writing a pose into nothing.
+   */
+  readonly sceneGraph?: () => PreviewSceneLike;
 }
 
 /** What the mount hands the adapter factory - the same shape `apps/web` passes it. */
@@ -575,6 +803,18 @@ export interface PreviewPanelStats {
   readonly residentAssets: number;
   readonly instances: number;
   readonly message: string;
+  /** Frames painted since the mount; ALIVE-6's `frames > 0`. */
+  readonly frames: number;
+  /** The turntable readout, `[0, 360)`. */
+  readonly yawDegrees: number;
+  /** The held pose, or null when the body stands at rest. */
+  readonly pose: PreviewPoseId | null;
+  /**
+   * Whether the held pose was actually written to a bound rig on the last frame. False with a pose
+   * held means "the id is chosen but there was nothing to write it on" - a body still loading, or a
+   * rig that is not `biped_v1` - which is a fact the panel has to say instead of implying a pose.
+   */
+  readonly poseApplied: boolean;
 }
 
 export interface PreviewPanel {
@@ -582,6 +822,12 @@ export interface PreviewPanel {
   /** Feed the panel the document the form is now showing; `renderDerived` calls this. */
   show(edit: PreviewEdit): void;
   stats(): PreviewPanelStats;
+  /** The turntable the canvas is driven by; the readout row and the ±15° buttons call this. */
+  readonly turntable: Turntable;
+  /** The pose hold; the walk/run/crouch chips call this. */
+  readonly poses: PoseHold;
+  /** The four readings this mount owns; `main.ts` merges in what the page owns and publishes it. */
+  readonly diagnostics: Diagnostics;
   dispose(): void;
 }
 
@@ -615,6 +861,18 @@ export interface MountPreviewOptions {
   /** `requestAnimationFrame`/`cancelAnimationFrame`, injectable for tests. */
   readonly raf?: (callback: (timeMs: number) => void) => number;
   readonly cancelRaf?: (handle: number) => void;
+  /**
+   * Where `binder` and `frames` are reported. The page owns `schema` and `record` and hands the same
+   * object in, so one status line speaks for all four stages (D-766). Defaults to a fresh record, which
+   * is what a test that only asserts the mount needs.
+   */
+  readonly diagnostics?: Diagnostics;
+  /**
+   * Called after every painted frame, with the mount's diagnostics. `main.ts` uses it to keep the
+   * degrees readout, the pose chips and `window.__designer` in step with the loop without re-rendering
+   * the whole page.
+   */
+  readonly onFrame?: (diagnostics: Diagnostics) => void;
 }
 
 /**
@@ -668,13 +926,30 @@ export function mountCharacterPreview(options: MountPreviewOptions): PreviewPane
       warn(`preview: ${mountError}`);
     });
 
-  let yaw = 0.6;
+  const diagnostics = options.diagnostics ?? createDiagnostics();
+  const turntable = createTurntable(0.6);
+  const poses = createPoseHold();
   let dragging = false;
   let lastPointerX = 0;
   let lastTimeMs = 0;
   let tick = 0;
+  let frames = 0;
+  let poseApplied = false;
   let handle: number | undefined;
   let disposed = false;
+  /**
+   * The last `binder` state written to the diagnostics, so a quiet frame allocates nothing and a
+   * changed one is still reported the moment it changes. `start()` is deliberately not sticky-cached:
+   * it is the panel's "in progress" and repeating it is harmless.
+   */
+  let binderReport = "";
+  /**
+   * The rig bound to the instance the adapter is currently drawing, and the instance itself. Rebound
+   * whenever that object differs, because a reload swaps the instance and a pose written on the dead
+   * one would be a pose the user cannot see.
+   */
+  let rig: CharacterJointRig | null = null;
+  let rigRoot: unknown = null;
 
   const onPointerDown = (event: PointerEvent): void => {
     dragging = true;
@@ -683,7 +958,7 @@ export function mountCharacterPreview(options: MountPreviewOptions): PreviewPane
   };
   const onPointerMove = (event: PointerEvent): void => {
     if (!dragging) return;
-    yaw += (event.clientX - lastPointerX) * 0.01;
+    turntable.drag((event.clientX - lastPointerX) * TURNTABLE_DRAG_RAD_PER_PX * DEGREES_PER_RADIAN);
     lastPointerX = event.clientX;
   };
   const onPointerUp = (): void => {
@@ -704,6 +979,37 @@ export function mountCharacterPreview(options: MountPreviewOptions): PreviewPane
     renderer.resize(width, height, globalThis.devicePixelRatio ?? 1);
   };
 
+  /**
+   * `binder` is this mount's stage: the backend started, charpipe built, the adapter loaded it.
+   *
+   * Written on change only. A frame that reports nothing new allocates nothing, and a frame that
+   * carries a new problem says so the first time it is seen - which is what makes the panel's failure
+   * the *reason* (`The 3D preview could not start: …`) rather than a guess.
+   */
+  const reportBinder = (): void => {
+    const status = controller.status();
+    const problem = mountError ?? status.error;
+    if (problem !== null) {
+      const report = `failed:${problem}`;
+      if (binderReport !== report) {
+        binderReport = report;
+        diagnostics.fail("binder", problem);
+      }
+      return;
+    }
+    if (status.displayedAssetId !== null) {
+      const report = `ok:${status.displayedAssetId}`;
+      if (binderReport !== report) {
+        binderReport = report;
+        diagnostics.pass("binder", `charpipe built and the adapter loaded ${status.displayedAssetId}`);
+      }
+      return;
+    }
+    const requested = status.requestedAssetId;
+    binderReport = `pending:${requested ?? ""}`;
+    diagnostics.start("binder", requested === null ? "waiting for the first document" : `building ${requested}…`);
+  };
+
   const sync = (): void => {
     const problem = mountError ?? controller.status().error;
     message.hidden = problem === null;
@@ -712,25 +1018,63 @@ export function mountCharacterPreview(options: MountPreviewOptions): PreviewPane
     canvas.hidden = problem !== null;
   };
 
+  /**
+   * Write the held pose, last thing before the draw.
+   *
+   * Order is the contract: `renderer.update()` may have run a locomotion pass over these same joints
+   * (`CharacterLocomotion.apply`), so a pose written before it would be overwritten every frame. The
+   * pose is also re-established from the hold rather than pushed once, which is what makes it survive
+   * the reload that swaps the instance under it. Both facts are why `poseApplied` is an observation of
+   * the last frame and not a flag from the click.
+   */
+  const applyHeldPose = (): void => {
+    poseApplied = false;
+    const pose = poses.pose();
+    if (pose === null) return;
+    const scene = renderer.sceneGraph?.();
+    if (scene === undefined) return;
+    // A held pose with no instance yet walks the scene once per frame until the body appears; the
+    // scene is small and this stops the moment a bind succeeds.
+    const root = previewRootOf(scene, PREVIEW_ENTITY_ID);
+    if (root === null) return;
+    if (rig === null || rigRoot !== root) {
+      // `bind` wants a `three` `Object3D` and this file does not import `three`; the adapter's scene is
+      // the authority on what the stamped object is, so the cast sits at this one seam.
+      rig = CharacterJointRig.bind(root as Parameters<typeof CharacterJointRig.bind>[0]);
+      rigRoot = root;
+    }
+    if (rig === null) return;
+    rig.applyPose(pose);
+    poseApplied = true;
+  };
+
   const frame = (timeMs: number): void => {
     if (disposed) return;
     handle = raf(frame);
     const deltaMs = lastTimeMs === 0 ? 16 : Math.min(timeMs - lastTimeMs, 250);
     lastTimeMs = timeMs;
-    if (!dragging) yaw += (PREVIEW_SPIN_RAD_PER_SEC * deltaMs) / 1000;
+    turntable.tick(deltaMs);
     tick += 1;
     sizeTo();
     const { camera } = controller.status();
-    const state = previewCamera(camera.target, camera.distance, yaw);
+    const state = previewCamera(camera.target, camera.distance, turntable.yaw());
     const renderFrame = { tick, alpha: 0, camera: state };
     renderer.update(renderFrame);
+    applyHeldPose();
     renderer.render(renderFrame);
+    frames += 1;
+    diagnostics.setFrames(frames);
     sync();
+    reportBinder();
+    options.onFrame?.(diagnostics);
   };
   handle = raf(frame);
 
   return {
     controller,
+    turntable,
+    poses,
+    diagnostics,
     show(edit) {
       controller.edit(edit);
     },
@@ -744,6 +1088,10 @@ export function mountCharacterPreview(options: MountPreviewOptions): PreviewPane
         residentAssets: status.residentAssets,
         instances: status.instances,
         message: mountError ?? status.error ?? status.displayedAssetId ?? "no model yet",
+        frames,
+        yawDegrees: turntable.degrees(),
+        pose: poses.id(),
+        poseApplied,
       };
     },
     dispose() {
@@ -758,9 +1106,12 @@ export function mountCharacterPreview(options: MountPreviewOptions): PreviewPane
       // `dispose()` only releases settled assets; an asset whose load never completed goes with
       // the adapter's ledger, which is what the next line frees.
       renderer.dispose();
+      rig = null;
+      rigRoot = null;
       host.replaceChildren();
     },
   };
 }
+
 
 
