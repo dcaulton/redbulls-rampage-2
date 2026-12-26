@@ -10,8 +10,11 @@
  * a `MouseEvent.button` index, or a wheel axis) and, for the analogue half, which end of the vector it
  * pushes (`axis` + `sign`). Four rules, all of them the packet's:
  *
- *   - **Nothing is invented.** Every code in {@link DEFAULT_BINDINGS} is one of the scaffold's nine —
- *     `LEGACY_ACTION_BINDINGS` below keeps those nine verbatim so the change is auditable.
+ *   - **Nothing is invented.** Every code in {@link DEFAULT_BINDINGS} is one of the eleven this package has
+ *     ever named: the scaffold's nine, plus `KeyC` and `KeyV`, which **CR-5-1** added, one each, for
+ *     `crouch` and `vault`. {@link LEGACY_ACTION_BINDINGS} below still keeps the original nine verbatim,
+ *     which is what makes that growth auditable rather than a quiet edit — the legacy row's
+ *     `vault: ["ShiftLeft"]` is precisely the binding CR-5-1 moved.
  *   - **`climb`, `throw`, `aim`, `ride`, `hop`, `skip`, `debug` stay unbound.** An unbound action reports
  *     inactive (`false` / a zero vector), never `undefined` — that is the difference between "the player
  *     never pressed it" and "this build has no key for it".
@@ -59,12 +62,19 @@ export interface InputBindingSource {
 export type InputBindings = Partial<Record<InputAction, readonly InputBindingSource[]>>;
 
 /**
- * The keyboard/mouse defaults. The codes are the scaffold's nine, unchanged; the shape is `IInput`'s.
+ * The keyboard/mouse defaults. The codes were the scaffold's nine, and CR-5-1 grew that set to eleven by
+ * adding `KeyC` and `KeyV` — see the header's "nothing is invented" rule for what changed and why.
  *
  * `look` carries the left mouse button because that is the orbit source D-730 grants the mouse, and
  * because declaring it here is what lets the overlay's binding count and the unbound set answer "what
  * does the mouse do?" from one table. Its *value* is not the button — it is the pointer translation the
  * adapter accumulates while that button is held (or while the document holds a pointer lock).
+ *
+ * `run` takes `ShiftLeft` and `vault` moves to `KeyV`, which is the migration CR-5-1 wrote down: the shift
+ * key was already bound, to an action nothing in `packages` or `apps` reads, and one physical control must
+ * not be two actions at once (`bindings.test.ts` now asserts that of the whole table). `crouch` takes
+ * `KeyC`. Both new actions are digital sources — no `axis`, no `sign` — so `vectorFor` answers `null` for
+ * them and they reach a system as a held level, never as a wish vector.
  */
 export const DEFAULT_BINDINGS: InputBindings = {
   move: [
@@ -78,9 +88,11 @@ export const DEFAULT_BINDINGS: InputBindings = {
     { kind: "key", code: "ArrowRight", axis: "x", sign: 1 },
   ],
   jump: [{ kind: "key", code: "Space" }],
+  run: [{ kind: "key", code: "ShiftLeft" }],
+  crouch: [{ kind: "key", code: "KeyC" }],
   interact: [{ kind: "key", code: "KeyE" }],
   prank: [{ kind: "key", code: "KeyF" }],
-  vault: [{ kind: "key", code: "ShiftLeft" }],
+  vault: [{ kind: "key", code: "KeyV" }],
   pause: [{ kind: "key", code: "Escape" }],
   look: [{ kind: "mouseButton", code: "0" }],
 };
@@ -91,6 +103,11 @@ export const DEFAULT_BINDINGS: InputBindings = {
  * It is exported so a test (and anything written against those nine action names) can see exactly what
  * changed. It is **not** what the adapter uses: four of the nine are one analogue action's four halves,
  * and the scaffold's `as const` arrays of bare strings carry no axis or sign.
+ *
+ * CR-5-1 left every row of this object untouched on purpose. Its `vault: ["ShiftLeft"]` is now a statement
+ * about 2026's scaffold rather than about this build — `DEFAULT_BINDINGS` binds `vault` to `KeyV` and gives
+ * `ShiftLeft` to `run` — and deleting or "correcting" the row would erase the only in-repo record of which
+ * key moved.
  */
 export const LEGACY_ACTION_BINDINGS = {
   move_forward: ["KeyW"],

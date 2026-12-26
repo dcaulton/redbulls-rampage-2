@@ -138,7 +138,8 @@ const ZERO: Vector3 = { x: 0, y: 0, z: 0 };
  * `S` moves the player backwards and `Ctrl+S` saves the page; `Q` is unbound and `Ctrl+Q` quits the browser.
  * Cancelling the default of a key *while a system modifier is down* steals the shortcut, and nothing in the
  * action set is worth that. `Shift` is absent from this list on purpose: it is the one modifier games use
- * (and this table binds `ShiftLeft` to `vault`), and `Shift`+letter is almost never a reserved shortcut.
+ * (and since CR-5-1 this table binds `ShiftLeft` to `run` — before it, to the unread `vault`), and
+ * `Shift`+letter is almost never a reserved shortcut.
  */
 const SYSTEM_MODIFIERS: readonly string[] = ["ControlLeft", "MetaLeft", "AltLeft"];
 
@@ -455,7 +456,7 @@ export class KeyboardMouseInput implements IInput {
     // A bound key pressed *with* a system modifier is the browser's, not the game's: `Ctrl+S` saves and
     // `Alt+D` is the URL bar. Both the cancel and the action are suppressed, so `S` does not walk backwards
     // on the way to a save dialog. `Shift` is excluded from this test in `SYSTEM_MODIFIERS` because it is a
-    // gameplay modifier here (`ShiftLeft` is `vault`).
+    // gameplay modifier here (since CR-5-1, `ShiftLeft` is `run`).
     if (chordIsSystemReserved(readModifierChord(event))) {
       this.chordPassThroughs += 1;
       return;

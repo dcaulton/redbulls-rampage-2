@@ -44,7 +44,17 @@ describe("the default table speaks canonical action names", () => {
   });
 
   it("collapses the scaffold's four move halves into one action with eight sources", () => {
-    expect(table.boundActions).toEqual(["move", "look", "jump", "vault", "interact", "prank", "pause"]);
+    expect(table.boundActions).toEqual([
+      "move",
+      "look",
+      "jump",
+      "run",
+      "crouch",
+      "vault",
+      "interact",
+      "prank",
+      "pause",
+    ]);
     expect(table.sourcesFor("move").map((source) => source.code)).toEqual([
       "KeyW",
       "KeyS",
@@ -55,8 +65,8 @@ describe("the default table speaks canonical action names", () => {
       "ArrowLeft",
       "ArrowRight",
     ]);
-    expect(boundActionCount(DEFAULT_BINDINGS)).toBe(7);
-    expect(bindingSourceCount(DEFAULT_BINDINGS)).toBe(14);
+    expect(boundActionCount(DEFAULT_BINDINGS)).toBe(9);
+    expect(bindingSourceCount(DEFAULT_BINDINGS)).toBe(16);
   });
 
   it("reports the seven actions it binds nothing to instead of inventing a key for them", () => {
@@ -72,7 +82,7 @@ describe("the default table speaks canonical action names", () => {
     expect(table.sourcesFor("look")).toEqual([{ kind: "mouseButton", code: "0" }]);
     expect(table.actionsFor(mouseButtonSourceKey(0))).toEqual(["look"]);
     expect(table.actionsForButton(2)).toEqual([]);
-    expect(table.sourceCount).toBe(14);
+    expect(table.sourceCount).toBe(16);
   });
 
   it("carries the wheel as a legal source kind that no shipped binding uses", () => {
@@ -161,5 +171,49 @@ describe("the resolved index", () => {
     expect(again.unboundActions).toEqual(table.unboundActions);
     expect(again.bindings).toBe(DEFAULT_BINDINGS);
     expect(Object.keys(LEGACY_ACTION_BINDINGS)).toHaveLength(9);
+  });
+});
+
+describe("CR-5-1's gaits are held levels, and one control never fires two actions", () => {
+  it("gives run and crouch one key each, digital rather than analogue", () => {
+    expect(table.sourcesFor("run")).toEqual([{ kind: "key", code: "ShiftLeft" }]);
+    expect(table.sourcesFor("crouch")).toEqual([{ kind: "key", code: "KeyC" }]);
+    // Digital is the point, not a detail: a gait is a level a system reads, not a direction it walks in.
+    // If either grew an `axis`, `vectorFor` would start answering with a vector and a held `Shift` would
+    // push Roger sideways through the `move` sum (`packages/game-core` reads them as held booleans).
+    expect(table.isVectorial("run")).toBe(false);
+    expect(table.isVectorial("crouch")).toBe(false);
+    expect(table.vectorFor("run", down(["ShiftLeft"]))).toBeNull();
+    expect(table.vectorFor("crouch", down(["KeyC"]))).toBeNull();
+  });
+
+  it("moves vault to KeyV rather than doubling up on ShiftLeft", () => {
+    expect(table.sourcesFor("vault")).toEqual([{ kind: "key", code: "KeyV" }]);
+    expect(table.actionsForCode("ShiftLeft")).toEqual(["run"]);
+    expect(table.actionsForCode("KeyV")).toEqual(["vault"]);
+    expect(table.actionsForCode("KeyC")).toEqual(["crouch"]);
+    // The migration note stays exactly what the scaffold wrote, which is what makes the move auditable.
+    expect(LEGACY_ACTION_BINDINGS.vault).toEqual(["ShiftLeft"]);
+  });
+
+  it("binds no physical control to more than one action", () => {
+    // The rule CR-5-1 states for itself — "the shift key is never two actions at once" — asserted over the
+    // whole table rather than over `Shift`, because the binding that breaks it is the one not written yet.
+    const seen = new Map<string, InputAction>();
+    for (const action of ALL_INPUT_ACTIONS) {
+      for (const source of table.sourcesFor(action)) {
+        const key = sourceKey(source.kind, source.code);
+        const previous = seen.get(key);
+        expect(previous, `${key} is bound to both "${previous}" and "${action}"`).toBeUndefined();
+        seen.set(key, action);
+      }
+    }
+    expect(seen.size).toBe(table.sourceCount);
+  });
+
+  it("keeps both new actions out of SAMPLED_ACTIONS, so they stay levels and not pointer reads", () => {
+    expect(isSampledAction("run")).toBe(false);
+    expect(isSampledAction("crouch")).toBe(false);
+    expect(SAMPLED_ACTIONS).toEqual(["look"]);
   });
 });
