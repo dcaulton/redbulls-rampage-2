@@ -857,13 +857,14 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    // Three bus listeners by the time the loop is running: the cutscene manager subscribes to
+    // Five bus listeners by the time the loop is running: the cutscene manager subscribes to
     // `cutscene.requested` on construction (07:156's inbound event, CUT-001), CUT-002's BUSTED trigger
-    // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts), and PRNK-002's VFX sink subscribes to
-    // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744). Nothing else at boot subscribes
-    // to the bus — the screen layer and the camera park are driven from the frame pump, not from events, which
-    // is why this count is three and not one per cutscene feature.
-    expect(bootRig.panel()).toContain("listeners 3");
+    // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts), PRNK-002's VFX sink subscribes to
+    // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744), and BARK-001's audio dispatcher
+    // subscribes to `prank.effect` *and* `prank.reacted` so the same beats reach the audio adapter (D-753).
+    // Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from the frame
+    // pump, not from events, which is why this count is five and not one per cutscene feature.
+    expect(bootRig.panel()).toContain("listeners 5");
     bootRig.stop();
     bootRig.handle.dispose();
   });

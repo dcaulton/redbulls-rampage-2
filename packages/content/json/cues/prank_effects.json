@@ -1,0 +1,69 @@
+{
+  "$comment": "BARK-001 (D-753): the sounds a prank's effect stage can be asked for. Four of these seven are ids the pack already references, in `audioCueIds` and in the `cue.*` entries inside `effectSteps` — `cue.cartoon_fart` (`pranks/pull_my_finger.json:16,19`) and `cue.alarm_ring`, `cue.fire_bell_loop`, `cue.fire_alarm_pull` (`pranks/fire_alarm.json:17,20`) — which is the part of PRNK-001's Notes 4 this packet closes. The other three (`cue.steam_burst`, `cue.confetti_pop`, `cue.fire_alarm_horn`) are declared ahead of use: no shipped prank, prop or zone record carries those ids, so nothing asks for them today and BARK-001's F-3 records them as declared rather than wired. D-753 settles that the pack declares the sounds and the dispatcher plays them. A cue's id is also its audio id (`IAudio.playCue({ cueId })`), and no audio bytes are committed yet (CR-4-3), so each currently plays D-752's logged silence. `bus` is the strip the cue plays through — `@rbr2/audio` owns the seven (`packages/shared/src/audio.ts:15`) and defaults a cue to `sfx`.",
+  "cues": [
+    {
+      "id": "cue.cartoon_fart",
+      "displayName": "Cartoon Fart",
+      "debugLabel": "CARTOON_FART",
+      "bus": "sfx",
+      "assetId": "cue.cartoon_fart",
+      "description": "The payoff noise of the stink cloud, listed by prank.pull_my_finger in both audioCueIds and effectSteps.",
+      "tags": ["prank", "gag", "pull_my_finger"]
+    },
+    {
+      "id": "cue.steam_burst",
+      "displayName": "Steam Burst",
+      "debugLabel": "STEAM_BURST",
+      "bus": "sfx",
+      "assetId": "cue.steam_burst",
+      "description": "The hiss of the pipe letting go. Named by no shipped record: prank.pull_my_finger's effect stage runs vfx.stink_cloud and cue.cartoon_fart, and prank.fire_alarm's runs the visual twin of this beat, vfx.steam_burst, whose namespace @rbr2/render owns. This is that step's audio half, waiting for a record to name a cue id in an effectSteps array.",
+      "tags": ["prank", "pipe", "pull_my_finger"]
+    },
+    {
+      "id": "cue.confetti_pop",
+      "displayName": "Confetti Pop",
+      "debugLabel": "CONFETTI_POP",
+      "bus": "sfx",
+      "assetId": "cue.confetti_pop",
+      "description": "The cannon going off. Canon's confetti gag has no prank record in the pack yet — the shipped prank files are fire_alarm and pull_my_finger only — so no effect stage lists this cue and nothing plays it.",
+      "tags": ["prank", "confetti_bomb"]
+    },
+    {
+      "id": "cue.fire_alarm_pull",
+      "displayName": "Alarm Pull Station Yank",
+      "debugLabel": "FIRE_ALARM_PULL",
+      "bus": "sfx",
+      "assetId": "cue.fire_alarm_pull",
+      "description": "The lever going down — the first sound of prank.fire_alarm's audioCueIds (`fire_alarm.json:20`), before cue.alarm_ring takes over. Named only by the prank: the pull station's own prop record declares no sound, and no prop or zone record in the pack carries a cue id.",
+      "tags": ["prank", "fire_alarm", "alarm"]
+    },
+    {
+      "id": "cue.alarm_ring",
+      "displayName": "Alarm Bell Ringing",
+      "debugLabel": "ALARM_RING",
+      "bus": "sfx",
+      "assetId": "cue.alarm_ring",
+      "description": "The bell the pull station starts ringing, listed by prank.fire_alarm. The one-shot; cue.fire_bell_loop is what keeps ringing after it.",
+      "tags": ["prank", "fire_alarm", "alarm"]
+    },
+    {
+      "id": "cue.fire_bell_loop",
+      "displayName": "Fire Bell Loop",
+      "debugLabel": "FIRE_BELL_LOOP",
+      "bus": "ambience",
+      "loop": true,
+      "assetId": "cue.fire_bell_loop",
+      "description": "The alarm left ringing: the sustained version of cue.alarm_ring, on the ambience strip because a hallway hears it as the room rather than as an impact.",
+      "tags": ["prank", "fire_alarm", "alarm", "loop"]
+    },
+    {
+      "id": "cue.fire_alarm_horn",
+      "displayName": "Fire Alarm Horn",
+      "debugLabel": "FIRE_ALARM_HORN",
+      "bus": "redbulls",
+      "assetId": "cue.fire_alarm_horn",
+      "description": "The sustained horn a real alarm makes. Named by no shipped record — prank.fire_alarm's audioCueIds is cue.fire_alarm_pull then cue.fire_bell_loop, and no prop or zone record carries a cue id — so nothing asks for it today, and the redbulls strip it is authored to is a choice no runtime has exercised.",
+      "tags": ["prank", "fire_alarm", "alarm", "zone"]
+    }
+  ]
+}

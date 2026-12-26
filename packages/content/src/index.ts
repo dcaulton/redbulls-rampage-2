@@ -51,6 +51,11 @@ import northEntranceZones from "../json/zones/north_entrance.json";
 // zone/prop/character pack above — `tools/content-validate` walks `json/pranks/` in ascending file name.
 import fireAlarmPrank from "../json/pranks/fire_alarm.json";
 import pullMyFingerPrank from "../json/pranks/pull_my_finger.json";
+// BARK-001 (D-753): the audio content records the prank pack already names. One file per kind here, in
+// the same one-file-at-a-time shape as the imports above — `tools/content-validate` walks each directory
+// in ascending file name, and each of these documents wraps several records under its kind's plural key.
+import prankReactions from "../json/barks/prank_reactions.json";
+import prankEffects from "../json/cues/prank_effects.json";
 
 export const CONTENT_PACKAGE = "@rbr2/content";
 
@@ -147,13 +152,6 @@ export const CONTENT_RECORD_KINDS: readonly ContentRecordKind[] = Object.freeze(
     schema: "char.schema.json",
   }),
   Object.freeze({
-    kind: "bark",
-    dir: `${CONTENT_JSON_DIR}/barks`,
-    recordKey: "barks",
-    prefix: "bark",
-    schema: null,
-  }),
-  Object.freeze({
     kind: "cutscene",
     dir: `${CONTENT_JSON_DIR}/cutscenes`,
     recordKey: "cutscenes",
@@ -162,6 +160,26 @@ export const CONTENT_RECORD_KINDS: readonly ContentRecordKind[] = Object.freeze(
     // packages/cutscene/src/timeline.ts and this schema is its JSON-Schema mirror, so the pack's
     // shape pass can check a timeline before anything at runtime tries to parse it.
     schema: "cutscene.schema.json",
+  }),
+  Object.freeze({
+    kind: "bark",
+    dir: `${CONTENT_JSON_DIR}/barks`,
+    recordKey: "barks",
+    prefix: "bark",
+    // BARK-001 (D-753): barks became data rather than a list of ids a prank record references into
+    // nothing. A bark is authored copy plus the character who says it; its id is also the audio id
+    // `IAudio.playBark` is asked for, which is what makes the record and the recording the same address.
+    schema: "bark.schema.json",
+  }),
+  Object.freeze({
+    kind: "cue",
+    dir: `${CONTENT_JSON_DIR}/cues`,
+    recordKey: "cues",
+    prefix: "cue",
+    // BARK-001 (D-753): the `cue.*` ids the prank pack's `audioCueIds` / `effectSteps` have named since
+    // PRNK-001. Declared here as well as on disk because `CONTENT_DIRS` is what the package test compares
+    // the pack's directories against — an undeclared directory fails that test.
+    schema: "cue.schema.json",
   }),
 ]);
 
@@ -270,3 +288,34 @@ export const SHIPPED_PRANKS: readonly Record<string, unknown>[] = Object.freeze(
   ...packRecords(fireAlarmPrank, "pranks"),
   ...packRecords(pullMyFingerPrank, "pranks"),
 ]);
+
+/**
+ * The shipped bark records, as the pack holds them (BARK-001, D-753). See {@link SHIPPED_ZONES} for the
+ * raw-records, frozen, ascending-file-name rules.
+ *
+ * Raw records, not a parsed bark type, for the same reason as every accessor above: there is no bark
+ * grammar to parse into. `@rbr2/audio`'s `IAudio.playBark(barkId, speaker, options?)` is the port these
+ * fields feed — `id` is the `barkId`, `speaker` the `CharacterId`, and `text` authored copy the port has no
+ * parameter for yet — and the dispatcher that reads them lives in the web app, because 07 keeps this package
+ * behaviour-free.
+ *
+ * Why this export exists at all is D-753: until a bark was a record, a prank's `npcReactionIds` named
+ * something no page could look up, and the one place allowed to turn a content id into an audio call had
+ * nothing to look up. `bark.schema.json` is what the shape pass checks these against here.
+ */
+export const SHIPPED_BARKS: readonly Record<string, unknown>[] = Object.freeze(
+  packRecords(prankReactions, "barks"),
+);
+
+/**
+ * The shipped cue records, as the pack holds them (BARK-001, D-753). See {@link SHIPPED_ZONES} for the
+ * raw-records, frozen, ascending-file-name rules.
+ *
+ * These are the ids the prank pack has referenced since PRNK-001 (`audioCueIds`, and the `cue.*` entries
+ * inside `effectSteps` that PRNK-002's VFX mapper deliberately skipped as "audio, out of scope"). The
+ * record's `bus` is the mixer strip `IAudio.playCue` routes through; the audio pack's own default is
+ * `sfx`, and a cue with no record is that same default plus one logged line.
+ */
+export const SHIPPED_CUES: readonly Record<string, unknown>[] = Object.freeze(
+  packRecords(prankEffects, "cues"),
+);

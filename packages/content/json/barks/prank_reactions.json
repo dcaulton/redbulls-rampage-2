@@ -1,0 +1,55 @@
+{
+  "$comment": "BARK-001 (D-753): authored NPC reaction lines — the records the prank pack's `reactSteps` / `npcReactionIds` reference. `bark.student_laugh` and `bark.student_panic` are the two ids shipped prank records already name (PRNK-001's Notes 4 lists them among the dangling references); the other three are D-753's own named examples, declared so the react stage has somewhere to go without the dispatcher inventing an id. A bark's id is also its audio id: `IAudio.playBark(barkId, speaker)` is asked for the `id` and the `speaker` below, and no audio bytes are committed yet (CR-4-3), so every one of these currently plays D-752's logged silence. `bark` is a registered kind as of D-753, so a `bark.*` reference resolves against these records instead of only warning. `speaker` is a CharacterId so pass 4 refuses a line no shipped character can say.",
+  "barks": [
+    {
+      "id": "bark.student_laugh",
+      "displayName": "Student Laugh",
+      "debugLabel": "STUDENT_LAUGH",
+      "speaker": "char.generic_student",
+      "text": "Ha! Did you see his face?",
+      "assetId": "bark.student_laugh",
+      "description": "The hallway's standing response to a prank landing — the id prank.pull_my_finger carries in reactSteps and npcReactionIds.",
+      "tags": ["student", "laugh", "react"]
+    },
+    {
+      "id": "bark.student_panic",
+      "displayName": "Student Panic",
+      "debugLabel": "STUDENT_PANIC",
+      "speaker": "char.generic_student",
+      "text": "Fire alarm! Everybody out!",
+      "assetId": "bark.student_panic",
+      "description": "The crowd response prank.fire_alarm names in both reactSteps and npcReactionIds — the id PRNK-001's Notes 4 lists as dangling. The chase that follows is the authority machine's, not this line's (D-601).",
+      "tags": ["student", "panic", "fire_alarm", "react"]
+    },
+    {
+      "id": "bark.hall_monitor_stop",
+      "displayName": "Hall Monitor Stop Right There",
+      "debugLabel": "HALL_MONITOR_STOP",
+      "speaker": "char.generic_hall_monitor",
+      "text": "Hey! Stop right there!",
+      "assetId": "bark.hall_monitor_stop",
+      "description": "The monitor's catchphrase. D-601 leaves the chase itself to the authority machine — this is the line the react stage can play alongside it, not the pursuit.",
+      "tags": ["authority", "monitor", "react"]
+    },
+    {
+      "id": "bark.principal_in_my_office",
+      "displayName": "Principal In My Office",
+      "debugLabel": "PRINCIPAL_IN_MY_OFFICE",
+      "speaker": "char.generic_principal",
+      "text": "Student! My office. Now!",
+      "assetId": "bark.principal_in_my_office",
+      "description": "The authority line a caught prank earns; the detention consequence itself stays in the authority machine (D-601).",
+      "tags": ["authority", "principal", "react"]
+    },
+    {
+      "id": "bark.alarm_pull_confetti",
+      "displayName": "Alarm Pull Confetti",
+      "debugLabel": "ALARM_PULL_CONFETTI",
+      "speaker": "char.generic_student",
+      "text": "Somebody pulled the alarm! It's confetti!",
+      "assetId": "bark.alarm_pull_confetti",
+      "description": "The crowd calling out the gag while the pull station is still ringing. The bell itself is cue.alarm_ring and cue.fire_bell_loop.",
+      "tags": ["student", "alarm", "react"]
+    }
+  ]
+}

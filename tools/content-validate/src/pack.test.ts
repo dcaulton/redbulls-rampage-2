@@ -430,7 +430,11 @@ describe("validateContentRoot — character placement (PLY-005)", () => {
     // its two waypoints (D-747 puts the route in the record). None of the three declares an id, so the
     // declared-record tally — the number the manifest and every id assertion in this file read — is unchanged;
     // what moved is the walker's footfall count, which CONTENT-001 note 7 already says not to read as records.
-    expect(report.recordCount).toBe(458);
+    //
+    // BARK-001 moves it by fourteen: twelve records (five barks, seven cues) plus the two wrapped documents
+    // holding them, which the walker meets as objects too — the same reason `props.json`'s document counts.
+    // None of the fourteen is a placement, so the canary above still reads clean at the new number.
+    expect(report.recordCount).toBe(472);
     expect(
       errorsOf(report)
         .filter((issue) => issue.message.includes("placement."))
@@ -795,14 +799,19 @@ const isNearWhite = ([r, g, b]: Rgb): boolean => Math.min(r, g, b) >= 0.85;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the thirteen shipped files", () => {
+  it("is found and covers exactly the fifteen shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
+      // BARK-001's two documents join at the front: one file for the bark kind, one for the cue kind,
+      // each a wrapped pack document (`{ "barks": [...] }` / `{ "cues": [...] }`) rather than one file
+      // per record, which is how every multi-record kind in this pack is stored.
+      "barks/prank_reactions.json",
       // CHAR-004's two generic files join the list (07:275-276 names both), which is also why the count
       // in the title moved: it is the whole pack's file count, not one packet's.
       "characters/generic_authorities.json",
       "characters/generic_students.json",
       "characters/roger.json",
+      "cues/prank_effects.json",
       "cutscenes/class_bored.json",
       // CUT-002's timeline joins in file order: the pack's second cutscene file, and the first one with
       // a trigger wired (`busted.started` -> apps/web/src/cutscene-trigger.ts).
@@ -823,41 +832,38 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     expect(report.manifestFound).toBe(true);
     // CONTENT-001's dangling edge into zone.hallway_north_1 resolved when the hallway record landed
     // (the criterion the flag bought time for). What is left is forward references to records other
-    // packets owe: one item record (CORE-005) and the audio/vfx/bark ids PRNK-001's two pranks name
+    // packets owe: one item record (CORE-005) and the two vfx ids PRNK-001's two pranks name
     // (docs/packets/PRNK-001.md Notes 4 lists who owes each). 07 and 05 make a namespaced reference
     // into unshipped content a warning rather than an error, so mid-build the pack still validates.
-    expect(warningsIn(report)).toHaveLength(13);
+    //
+    // BARK-001 retired the other ten of the thirteen this test used to count: every `bark.*` and
+    // `cue.*` id the two prank records name is now a record of its own, so the debt list is what
+    // AUDIO-100 never owned and D-753 never let the prank packets absorb — the vfx ids (D-744, RNDR)
+    // and the item record (CORE-005).
+    expect(warningsIn(report)).toHaveLength(3);
     // The one warning that is not a prank's debt: the locker cache's `contents` edge into CORE-005's
     // item record. Matched by content, not position — `validatePack` pushes issues pass by pass and
     // never sorts them, so inside the cross-reference pass the order is plain file order, which puts
-    // `pranks/` before `props/`. 13 total minus the 12 below is this one.
+    // `pranks/` before `props/`. 3 total minus the 2 below is this one.
     expect(warningsIn(report).filter((message) => message.includes("item.bottle_rocket"))).toHaveLength(1);
 
     const prankWarnings = report.issues.filter((issue) => issue.file.startsWith("pranks/"));
-    expect(prankWarnings).toHaveLength(12);
+    expect(prankWarnings).toHaveLength(2);
     expect([...new Set(prankWarnings.map((issue) => issue.id))].sort()).toEqual([
       "prank.fire_alarm",
       "prank.pull_my_finger",
     ]);
-    // Eight distinct ids. `bark.student_panic` is named by two fields and `cue.fire_bell_loop` by two
-    // fields, so twelve warnings cover eight ids — the pair below pins the dedupe rule, which is
-    // per (record, field, target): one warning per field that names an id, never one per mention.
+    // Two warnings, two distinct ids, one per prank: the vfx half of each record's `effectSteps`.
     expect([...new Set(prankWarnings.map((issue) => referencePair(issue.message)[1]))].sort()).toEqual([
-      "bark.student_laugh",
-      "bark.student_panic",
-      "cue.alarm_ring",
-      "cue.cartoon_fart",
-      "cue.fire_alarm_pull",
-      "cue.fire_bell_loop",
       "vfx.steam_burst",
       "vfx.stink_cloud",
     ]);
+    // The half of the debt list BARK-001 paid off: the audio ids stay out of the ledger now, which is
+    // the assertion that catches a bark/cue record being renamed or deleted out from under a prank —
+    // the reference would go dangling again, and this line would be the first to say so.
     expect(
-      prankWarnings
-        .filter((issue) => referencePair(issue.message)[1] === "bark.student_panic")
-        .map((issue) => referencePair(issue.message)[0])
-        .sort(),
-    ).toEqual(["npcReactionIds", "reactSteps"]);
+      prankWarnings.map((issue) => referencePair(issue.message)[1]).filter((target) => /^(bark|cue)\./.test(target)),
+    ).toEqual([]);
 
     // The other half of the same pass: every reference that does resolve stays quiet, which is what
     // makes the twelve above a debt list rather than noise. `prop.fire_alarm.basic` is declared by
@@ -870,7 +876,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
 
   it("shape-checks every record kind the pack ships", () => {
     expect(report.schemaFiles).toEqual([
+      "bark.schema.json",
       "char.schema.json",
+      "cue.schema.json",
       "cutscene.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
@@ -880,11 +888,18 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     ]);
     // `char.` is covered as of CHAR-001: the schema is named for the prefix, which is what the CLI
     // matches, not for the `character` kind stem. `cutscene.` joins that list in CUT-001, whose
-    // cutscene.schema.json mirrors packages/cutscene/src/timeline.ts.
+    // cutscene.schema.json mirrors packages/cutscene/src/timeline.ts. `bark.` and `cue.` join in
+    // BARK-001, for the same reason — the files are named for the prefixes D-753 settles, not for a
+    // plural kind stem, and the two prefixes are also the only ones whose schema has to be allowed to
+    // go missing (packages/content/src/index.ts:453): AUDIO-100 shipped the audio bus without them.
     expect(report.uncoveredPrefixes).toEqual([]);
     expect(report.kindCounts).toEqual({
+      // BARK-001 (D-753): the two kinds the prank pack's react/effect ids finally have somewhere to
+      // point at. Records, not files — each kind is one wrapped document here, as with `cutscene.`.
+      "bark.": 5,
       // 1 → 5 in CHAR-004: `char.` counts records, not files, so the two new files add four.
       "char.": 5,
+      "cue.": 7,
       // 1 → 2 in CUT-002: `cutscene.pause_catch` is the pack's second timeline. Records, not files —
       // each cutscene file here happens to hold exactly one.
       "cutscene.": 2,
@@ -1516,6 +1531,12 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       // A zone file is a `{ zones: [ … ] }` wrapper, so array indices are normalised out of the comparison: which
       // entry in the file carries the block is Content's business, which key carries the id is this assertion's.
       ["zones/hallway_north_1.json", ["zones[].patrol.authorityCharacterId"]],
+      // BARK-001 adds the second authorised edge, and it is the same kind of claim: a bark has to name whoever
+      // says it (D-753 "a speaker"), and the only speaker 02:30-34's roster offers for a crowd reaction is
+      // `char.generic_student`, whose Role column is literally "Ambient crowd, reactions". `speaker` is the only
+      // key allowed to carry it — a bark that named a generic in, say, a `zoneId` would be an unauthorised edge.
+      // Cues need no entry: a cue names a mixer bus, never a character.
+      ["barks/prank_reactions.json", ["barks[].speaker"]],
     ]);
     const referrers: string[] = [];
     for (const file of report.files.filter((file) => !file.startsWith("characters/"))) {
@@ -1677,12 +1698,15 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // The directory half of @rbr2/content's layout contract. The declared table itself is asserted
     // in packages/content/src/index.test.ts; the CLI may not import @rbr2/content (Notes 1: the
     // eslint boundary admits only @rbr2/shared), so the shipped shape is pinned here as literals.
-    // CONTENT_DIRS declares these six plus the three kinds whose data no packet has authored yet
-    // (stunts, challenges, barks). `cutscenes/` is CUT-001's: json/cutscenes/class_bored.json is the
-    // pack's first timeline, shape-checked by cutscene.schema.json.
+    // CONTENT_DIRS declares these eight plus the two kinds whose data no packet has authored yet
+    // (stunts, challenges). `cutscenes/` is CUT-001's: json/cutscenes/class_bored.json is the
+    // pack's first timeline, shape-checked by cutscene.schema.json. `barks/` and `cues/` are
+    // BARK-001's (D-753) — the last two CONTENT_DIRS entries to receive data, both of them audio ids.
     const dirs = new Set(report.files.map((file) => dirname(file)).filter((dir) => dir !== "."));
     expect([...dirs].sort()).toEqual([
+      "barks",
       "characters",
+      "cues",
       "cutscenes",
       "pranks",
       "props",

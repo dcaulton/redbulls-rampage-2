@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "rbr2://content/schema/bark",
+  "title": "bark",
+  "description": "D-753: one authored line an NPC delivers in reaction to a prank, addressed by the BarkId that a prank's `reactSteps` and `npcReactionIds` list. `speaker` is a CharacterId so the pack can check somebody exists to say it; the record's own id is the audio id `IAudio.playBark` is asked for, and a missing recording is D-752's logged silence, not an error. BARK-001.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "displayName", "debugLabel", "speaker", "text"],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^bark\\.[a-z0-9][a-z0-9_]*$",
+      "description": "BarkId — the id a prank's react stage names, and the id the audio pack addresses the recording by."
+    },
+    "displayName": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Human-readable name for tooling and the content dump."
+    },
+    "debugLabel": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$",
+      "description": "SCREAMING_SNAKE label the debug overlay prints. Same rule as every content kind (D-720)."
+    },
+    "speaker": {
+      "type": "string",
+      "pattern": "^char\\.[a-z0-9][a-z0-9_]*$",
+      "description": "Who delivers the line, as a CharacterId — pass 4 of `content:validate` refuses a bark no shipped character can say. D-753's \"a speaker (an NPC entity id)\". `char.roger` is legal: the player gets a reaction line too."
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The authored copy, as the subtitle layer would print it. D-753's \"authored copy\" — the recording is the same words under the same id."
+    },
+    "assetId": {
+      "type": "string",
+      "pattern": "^bark\\.[a-z0-9][a-z0-9_]*$",
+      "description": "Optional audio-pack id, for a line whose recording lives under a different id than the record's; the dispatcher falls back to the record id. `@rbr2/audio` derives `/assets/audio/<id>.ogg` from it, and no bytes are committed yet (CR-4-3) — every reference is expected to degrade to logged silence."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "description": "What the line is and when it plays."
+    },
+    "tags": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_]*$"
+      },
+      "description": "Free-form grouping for curation — who says it and in what mood."
+    }
+  }
+}
