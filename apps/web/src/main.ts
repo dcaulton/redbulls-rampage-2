@@ -1,4 +1,12 @@
-import { SHIPPED_CUTSCENES, SHIPPED_ZONES, SHIPPED_PROPS, SHIPPED_CHARACTERS, SHIPPED_PRANKS } from "@rbr2/content";
+import {
+  SHIPPED_BARKS,
+  SHIPPED_CUES,
+  SHIPPED_CUTSCENES,
+  SHIPPED_ZONES,
+  SHIPPED_PROPS,
+  SHIPPED_CHARACTERS,
+  SHIPPED_PRANKS,
+} from "@rbr2/content";
 import { createDomSurface } from "@rbr2/ui";
 import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
@@ -154,6 +162,11 @@ async function main(): Promise<void> {
       // PRNK-002 (D-745): the pack's prank records, handed over as raw records like the four above; `boot()` parses
       // each with `parsePrankDefinition` and registers what survives.
       contentPranks: SHIPPED_PRANKS,
+      // BARK-001 (D-753): the sounds those prank records name. They are not parsed — a bark or cue record is already
+      // an address (`assetId ?? id`) plus mix intent (`bus`), so `boot()` hands them straight to the prank audio
+      // dispatcher, which reads them by id when the executor publishes an effect or reaction beat.
+      contentBarks: SHIPPED_BARKS,
+      contentCues: SHIPPED_CUES,
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
       rendererNoticeRoot: dom.rendererNotice,

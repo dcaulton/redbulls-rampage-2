@@ -29,10 +29,10 @@
  * numbers, so a record edited tomorrow moves these expectations with it instead of restating today's pack.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { SHIPPED_CUTSCENES, SHIPPED_PRANKS } from "@rbr2/content";
+import { SHIPPED_BARKS, SHIPPED_CUES, SHIPPED_CUTSCENES, SHIPPED_PRANKS } from "@rbr2/content";
 import { INTERACT_FACING_MIN_DOT, INTERACT_REACH_M } from "@rbr2/game-core";
-import { MockRenderer } from "@rbr2/testing";
-import type { GameEventMap, PrankId, RigidBodyDesc } from "@rbr2/shared";
+import { MockAudio, MockRenderer } from "@rbr2/testing";
+import type { GameEventMap, IAudio, PrankId, RigidBodyDesc } from "@rbr2/shared";
 import { boot, PLAYER_ENTITY_ID, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
 
@@ -106,6 +106,14 @@ interface RigOptions {
   readonly pranks?: readonly Record<string, unknown>[];
   /** Install `cutscene.class_bored` so `handle.cutscene.request()` has something to play. */
   readonly cutscenes?: boolean;
+  /**
+   * The audio port to boot with. Absent means `boot()` builds `@rbr2/audio`'s real inert-at-construction
+   * `AudioAdapter` (AUD-001), which is what every other test in this file gets; BARK-001's test hands a
+   * {@link MockAudio} so the play calls the dispatcher makes are countable.
+   */
+  readonly audio?: IAudio;
+  /** Hand in `SHIPPED_BARKS` / `SHIPPED_CUES` — the records BARK-001's dispatcher indexes. Default off. */
+  readonly audioContent?: boolean;
 }
 
 interface Rig {
@@ -185,6 +193,28 @@ function alarmProp(
   };
 }
 
+/** The prop id BARK-001's audio test places, standing in for whatever prop carries `prank.pull_my_finger`'s hook. */
+const FINGER_PROP_ID = "prop.test_finger";
+
+/**
+ * The hook-bearer for `prank.pull_my_finger`, which the shipped pack has no prop for (`pull_my_finger.json:10`
+ * carries an empty `requiredProps`, so the executor's range gate lets any placement through). `requiredVerb` is
+ * that record's `triggerVerb` — `offer_finger`, 04:81 — because the prompt system forwards the prop's verb into
+ * the start request and the executor compares it; the alarm pair's mismatch is the last test in this file.
+ */
+function fingerProp(): Record<string, unknown> {
+  return {
+    id: FINGER_PROP_ID,
+    debugLabel: "TEST FINGER",
+    displayName: "Freddy's Finger",
+    position: { x: 0, y: 0, z: IN_FRONT },
+    bounds: { min: { x: -0.2, y: 0, z: IN_FRONT - 0.1 }, max: { x: 0.2, y: 1.4, z: IN_FRONT + 0.1 } },
+    interactable: true,
+    requiredVerb: "offer_finger",
+    hooks: { on_interact: "prank.pull_my_finger" },
+  };
+}
+
 /**
  * A key event carrying the fields the adapter's readers duck-type — the shape
  * `test/player-movement.test.ts` and `test/input-mock-parity.test.ts` stamp onto a plain `Event`, because node
@@ -209,7 +239,13 @@ function keyEvent(target: EventTarget, type: "keydown" | "keyup", code: string):
  * "at most one publish per tick" claim below be counted rather than estimated.
  */
 async function bootPranks(options: RigOptions = {}): Promise<Rig> {
-  const { props = [alarmProp(ALARM_PROP_ID, IN_FRONT)], pranks = SHIPPED_PRANKS, cutscenes = false } = options;
+  const {
+    props = [alarmProp(ALARM_PROP_ID, IN_FRONT)],
+    pranks = SHIPPED_PRANKS,
+    cutscenes = false,
+    audio,
+    audioContent = false,
+  } = options;
   const overlay = { textContent: "" };
   const renderer = new MockRenderer("webgl2", "medium");
   const keys = new EventTarget();
@@ -225,6 +261,11 @@ async function bootPranks(options: RigOptions = {}): Promise<Rig> {
     contentProps: props,
     contentCharacters: [],
     contentPranks: pranks,
+    // BARK-001: the two record sets `subscribePrankAudio` indexes. Left out of every other rig here because the
+    // dispatcher only changes what the bus turns into `IAudio` calls, and no other test in this file boots an
+    // `IAudio` it can read.
+    ...(audioContent ? { contentBarks: SHIPPED_BARKS, contentCues: SHIPPED_CUES } : {}),
+    ...(audio === undefined ? {} : { audio }),
     // `handle.cutscene.request()` needs something installed to play; `test/player-movement.test.ts:158`'s shape.
     ...(cutscenes ? { cutsceneDefinitions: SHIPPED_CUTSCENES } : {}),
   };
@@ -647,5 +688,43 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     expect(press.request?.propId).toBe(ALARM_PROP_ID);
     expect(rig.events("prank.triggered")).toEqual([]);
     expect(rig.renderer.calls.vfx).toEqual([]);
+  });
+
+  it("makes the effect beat audible — every cue the record names, once, on its authored strip", async () => {
+    // BARK-001's exit gate (`docs/ws4/01_sequence.md` §4 order 9): a successful `prank.pull_my_finger` produces
+    // exactly one `playCue` for `cue.cartoon_fart` through a `MockAudio` spy. The counting is the assertion — that
+    // record lists the id twice, once in `effectSteps` and once in `audioCueIds`, and one effect beat is one fart
+    // (`prankEffectCueIds` dedupes; a naive concat would ring it twice).
+    const audio = new MockAudio();
+    const rig = await bootPranks({ props: [fingerProp()], audio, audioContent: true });
+    rig.run(SETTLE_FRAMES);
+    expect(rig.handle.interaction.snapshot().targetId).toBe(FINGER_PROP_ID);
+
+    rig.tapInteract();
+    rig.run(8);
+    expect(rig.events("prank.effect").map((event) => event.prankId)).toEqual(["prank.pull_my_finger"]);
+    expect(audio.cues.map((cue) => cue.cueId)).toEqual(["cue.cartoon_fart"]);
+    // The strip is the record's own `bus` field (`packages/content/json/cues/prank_effects.json`: `"sfx"`), not a
+    // strip this file or the dispatcher chose; `@rbr2/audio` would default to the same one, which is why the missing
+    // record still makes sound.
+    expect(audio.cues[0]?.options?.bus).toBe("sfx");
+    expect(audio.stats.cuesPlayed).toBe(1);
+
+    // The bark half, with the caveat the packet's F-2 records: `prank.reacted` is published only for a prank that
+    // named a target (`packages/game-core/src/pranks/executor.ts:265`), and the prompt path's start request carries
+    // `propId`/`verb`/`position` and never a `targetId` (`packages/game-core/src/interaction/interaction-prompt-system.ts:141-151`).
+    // So on today's `main` nothing in a real traversal reacts, and the dispatcher's second subscription stays quiet
+    // until a packet hands the executor a `targetId`. What it does with such an event is asserted by publishing the
+    // payload the executor itself would publish: the bark id rides in `reaction`, the throat in `npcId`, and the
+    // shell invents neither — `char.generic_student` is the reacting NPC, so it is the one who speaks, not the
+    // `speaker` `bark.student_laugh` was authored with.
+    expect(audio.barks).toEqual([]);
+    rig.handle.bus.emit("prank.reacted", {
+      prankId: "prank.pull_my_finger",
+      npcId: "char.generic_student",
+      reaction: "bark.student_laugh",
+    });
+    expect(audio.barks).toEqual([{ barkId: "bark.student_laugh", speaker: "char.generic_student" }]);
+    expect(audio.stats.barksPlayed).toBe(1);
   });
 });

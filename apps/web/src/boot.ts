@@ -116,6 +116,7 @@ import {
   playerFacingFromYaw,
   promptCandidatesFromPropRecords,
 } from "./prank-wiring";
+import { subscribePrankAudio } from "./prank-audio-wiring";
 
 /**
  * Boot sequence.
@@ -447,6 +448,15 @@ export interface BootOptions extends BootDependencies {
    * {@link GameHandle.prankRegistry} so a test can see what survived.
    */
   readonly contentPranks?: readonly Record<string, unknown>[];
+  /**
+   * BARK-001 (D-753): raw bark/cue records from the content pack — `main.ts` supplies `SHIPPED_BARKS` /
+   * `SHIPPED_CUES`, a test hands a small fake pack. They are *not* parsed: a bark or cue record is already an
+   * address (`assetId ?? id`) plus mix intent (`bus`), and `content:validate` pass 4 is what refuses a malformed
+   * one (D-724). Boot hands them to `subscribePrankAudio`, which reads them by id when the executor publishes a
+   * `prank.effect` / `prank.reacted` beat, and reports — never throws — for an id it cannot resolve.
+   */
+  readonly contentBarks?: readonly Record<string, unknown>[];
+  readonly contentCues?: readonly Record<string, unknown>[];
 }
 
 /**
@@ -1291,6 +1301,22 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     }
   });
 
+  // BARK-001 (D-753): the same two beats, for the ear rather than the eye. The executor publishes no per-cue event,
+  // so `prank.effect` is the only beat a prank's sounds have, and `prank.reacted` already carries the bark id as
+  // `reaction`. `subscribePrankAudio` holds both subscriptions, the two record indexes and every skip rule (an id
+  // with no record, a `vfx.*` step, a reaction that is a label rather than a line), so the id list stays in one
+  // module the way `prankEffectVfxCues` keeps the VFX list in one module. Like the sink above it is a bus
+  // subscription that outlives nothing but this mount, and it never throws out of a listener: a prank that cannot
+  // make a sound is one line on the boot log, which is D-752's logged silence seen from the shell's side.
+  const unsubscribePrankAudio = subscribePrankAudio({
+    bus,
+    audio,
+    definitions: prankExecutor,
+    barks: deps.contentBarks ?? [],
+    cues: deps.contentCues ?? [],
+    report: (message) => reportDegradation(message, message),
+  });
+
   /**
    * CRWD-001: the crowd — D-749's arrival schedule and the route follower, fed entirely by content, driving
    * render-only entities.
@@ -1890,6 +1916,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // `main.ts` re-`boot()`s on reload, and a second canvas listener would fire a second `requestPointerLock`
       // per click on a canvas whose game has already been thrown away.
       pointerLock.dispose();
+      // BARK-001: the audio dispatcher's two subscriptions come up here rather than down with
+      // `unsubscribePrankEffect` below, because what they send to is `audio`, disposed two lines later — UI-001's
+      // ordering rule is listeners before the adapter they call, and a `prank.effect` still in flight after
+      // `audio.dispose()` would ask a closed graph for a voice.
+      unsubscribePrankAudio();
       // AUD-001: the gesture listeners go with the other page listeners for the same hot-reload reason — a click
       // still attached after `main.ts` re-boots would call `unlock()` on a graph that has already been torn down.
       // Then the adapter itself: `dispose()` closes the `AudioContext`, and a context left open across reloads is a
