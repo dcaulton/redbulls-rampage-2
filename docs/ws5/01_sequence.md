@@ -265,14 +265,16 @@ per contact.
 
 - **Objective:** delete what merged WS4 packets left behind, with no behaviour change:
   `createPrankScoreBridge` and its `PrankScoreBridge` interface in `apps/web/src/prank-wiring.ts`
-  (superseded by `SCI-001`, unreferenced, with four tests for it), the `PACKETS.md` cells that still
-  claim "PR not opened" for merged packets, and the phantom `forbid-dev-fixtures` gate —
+  (superseded by `SCI-001`, unreferenced, with four tests for it), the seven `PACKETS.md` rows
+  (`SCI-001` through `BARK-001`) that still claim `IN REVIEW` and "PR not opened" although PRs
+  #55–#61 are merged in `main`, and the phantom `forbid-dev-fixtures` gate —
   `tools/dev-fixtures/src/index.ts:5` promises `tools/ci/forbid-dev-fixtures.mjs` and no such file
   exists, so the comment is either honoured or struck. Re-run every gate so the diff is proven inert.
 - **Owned paths:** `apps/web/src/prank-wiring.ts` and `apps/web/src/prank-wiring.test.ts` (the helper,
   its interface and its four unit tests), `PACKETS.md`, `tools/dev-fixtures/src/index.ts` (the comment
   line), `tools/ci/**` only if the packet chooses to write the script rather than strike the promise,
-  and the finding records in `docs/packets/{SCI-001,ANIM-001,CRWD-001,AUTH-001,AUD-001,BARK-001}.md`
+  and the finding records in
+  `docs/packets/{SCI-001,CRWD-001,ANIM-001,AUTH-001,ENVD-001,AUD-001,BARK-001}.md`
   (a Findings line struck through with a link to this packet).
 - **Satisfies:** no ALIVE line — it is an off-wave packet, booked here because it must not ride in
   another packet's diff (08:223).

@@ -191,8 +191,9 @@ what makes ALIVE-6 a gate.
 
 `CLEAN-001` deletes, with a normal template, the debt every merged WS4 packet's Findings left behind:
 `createPrankScoreBridge` and its `PrankScoreBridge` interface in `apps/web/src/prank-wiring.ts`
-(superseded by `SCI-001`, unreferenced, with four tests), the `PACKETS.md` cells that still say
-"PR not opened" for merged packets, and the phantom `forbid-dev-fixtures` gate — the comment at
+(superseded by `SCI-001`, unreferenced, with four tests), the seven `PACKETS.md` rows that still say
+`IN REVIEW` and "PR not opened" although PRs #55–#61 are merged in `main` (`SCI-001` through
+`BARK-001`), and the phantom `forbid-dev-fixtures` gate — the comment at
 `tools/dev-fixtures/src/index.ts:5` promises `tools/ci/forbid-dev-fixtures.mjs`, which does not exist.
 No packet may absorb a cleanup in its own diff (08:223) — "while I was here" is how a review loses the
 thread.
