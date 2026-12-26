@@ -33,21 +33,25 @@
  * `vault` is always `false` and no `vault`/`climb` action is read: D-720 caps Wave 3 at PAL-1…PAL-5, and
  * those actions staying wired-but-unread is a scope guard, not an oversight. `PLY-006` widened this file to
  * read **`run` and `crouch`** — the two actions `CR-5-1` added to the contract for exactly this purpose —
- * and nothing else: `MovementIntent` still carries the five fields it has always carried (`physics.ts:43-50`),
- * because a stance field on the intent is `CR-5-2`, which `D-758` defers.
+ * and nothing else. `PLY-007` later added the intent's sixth field, {@link MovementIntent.crouch}, so the
+ * stance decided here is legible to the shell without that shell re-reading a keyboard; no physics adapter
+ * reads it, because the crouched capsule is `CR-5-2`, which `D-758` defers.
  * `input.beginTick()` is never called from here — that call belongs to the boot stage `INP-001` wired, and a
  * second call per tick would retire every edge query in the adapter. Jump deliberately does not rely on the
  * adapter's edge alone; see the `pressed()` note in the tick body for why it cannot.
  *
  * ## What the two gaits change, and what they do not
  *
- * One number. Once per tick the system asks `IInput` whether `run` or `crouch` is held and picks one of the
- * three authored speeds in `PLAYER_MOVE_TUNING` ({@link gaitSpeedFor}); that is the whole of it. The wish
- * direction, the camera basis, the facing damp, the jump edge and the air-control fraction are untouched —
- * a crouch is not a slower turn, and it is certainly not a shorter capsule. The facing stays the continuous
- * shortest-arc angle `PLY-004` wrote (`wrapRadians(target - facingYaw)` folded into `[-π, π)`), which is why
- * `PLY-006` adds a seam case at ±π to its suite rather than a new facing model: the packet's claim is that
- * the angle is continuous *while the gaits exist too*, at every speed the table can name.
+ * Two fields, and never a position. Once per tick the system asks `IInput` whether `run` or `crouch` is
+ * held, picks one of the authored speeds in `PLAYER_MOVE_TUNING` ({@link gaitSpeedFor}) — **`0` for a
+ * crouch**, because `PLY-007` reads a crouch as a stance rather than a pace — and stamps the stance itself
+ * on `MovementIntent.crouch` so the shell can put it on the render entity for the rig to bend to. The
+ * camera basis, the facing damp, the jump edge and the air-control fraction are untouched; the wish vector
+ * deliberately survives a crouch, since zeroing the *speed* is what halts the body and the vector stays
+ * live to steer the facing, so a crouching Roger can turn on the spot. A crouch is not a slower turn, and
+ * it is certainly not a shorter capsule (`CR-5-2`). The facing stays the continuous shortest-arc angle
+ * `PLY-004` wrote (`wrapRadians(target - facingYaw)` folded into `[-π, π)`), which is why `PLY-006` adds a
+ * seam case at ±π to its suite rather than a new facing model.
  *
  * @see docs/packets/PLY-004.md — deliverables 2 and 3, and Notes 4/5/7 for the decisions pinned here.
  * @see docs/ws5/01_sequence.md §"order 2 — `PLY-006`" — the objective and exit gate for the two held gaits.
@@ -196,9 +200,9 @@ export function wishDirectionFor(move: Vector3 | undefined, yawRadians: number):
  * **Crouch outranks run**, and that is a decision rather than an accident. Both keys down is a state a
  * player genuinely lands in, and one `MovementIntent.desiredSpeedMps` cannot honour both requests at once.
  * Posture wins because it is the constraining request: reaching for both means "as low as I can go", and a
- * crouch that quietly turned into a sprint is the worse of the two surprises. Nothing else follows from
- * the tie — the capsule keeps its authored size and the intent keeps its five fields (D-758, CR-5-2
- * deferred), so this is a speed choice and nothing more.
+ * crouch that quietly turned into a sprint is the worse of the two surprises. Since `PLY-007` that answer
+ * is `crouchSpeedMps`, which is **0**: the stance stops him. The bend that goes with it is not this number
+ * but the intent's own `crouch` field, and the capsule keeps its authored size (D-758, CR-5-2 deferred).
  *
  * Every branch passes through {@link num}, so a tuning table carrying `NaN` or `undefined` yields `0`
  * rather than poisoning the intent: `RapierPhysics.applyMovementIntent` **overwrites** horizontal velocity
@@ -273,17 +277,24 @@ export function createPlayerMovementSystem(
 
       emitted = {
         wishDirection: wish,
-        // One of three authored speeds, and never zero — including at rest, where the wish vector is the
-        // throttle: the adapter multiplies `wishDirection` by this figure (`rapier-physics.ts:625-629`), so
-        // a zero wish at any pace already means "stop". Making the speed conditional on the wish would be a
-        // second, undocumented way to brake, and it would zero a crouch the moment the player stopped
-        // moving, which is the failure `PLY-006`'s exit gate names out loud.
+        // One of the authored speeds, and **zero while a crouch is held** — that is the stance's motion half.
+        // The adapter multiplies `wishDirection` by this figure (`rapier-physics.ts:625-629`), so a zero
+        // speed is a stopped body. A crouch zeroes the speed and not the wish vector on purpose: the vector
+        // still arrives, so the facing damp below keeps tracking the keys and a crouching Roger can turn on
+        // the spot instead of being frozen mid-stride. (`PLY-006` authored 1.6 here and asserted the opposite
+        // of this sentence; `PLY-007` supersedes it — see the field note in `tuning.ts`.)
         desiredSpeedMps: gaitSpeedFor(gaits, tuning),
         jump,
         // D-720 caps Wave 3 at PAL-1…PAL-5, and `vault` is not one of them. It is wired in the action set
         // and unread by design (Note 7) — this is the only place that has to say so in code.
         vault: false,
         airControl: grounded ? 1 : tuning.airControl,
+        // The stance, decided once and here. No physics adapter reads it — a crouched capsule is `CR-5-2`,
+        // deferred by D-758, so the body keeps its standing volume. What it is for is the other half:
+        // `boot.ts` reads `lastIntent()?.crouch` and re-describes the player's `RenderEntity.stance`, which
+        // is the only road a key press has to a rig — the renderer is never handed a keyboard, so a pose
+        // that waited on `input.held("crouch")` downstream could never be asked for.
+        crouch: gaits.crouch,
       };
       intentPort.applyMovementIntent(entityId, emitted);
 

@@ -29,7 +29,7 @@ import {
   type BufferGeometry,
   type Object3D,
 } from "three";
-import type { RenderEntity, RenderPrimitive, Transform } from "@rbr2/shared";
+import type { CharacterStance, RenderEntity, RenderPrimitive, Transform } from "@rbr2/shared";
 
 import { CHARACTER_ASSET_ID_PREFIX } from "./gltf-character";
 import type { ResourceLedger } from "./resources";
@@ -262,6 +262,17 @@ export function keysOf(entity: RenderEntity): DescriptorKeys {
 }
 
 /**
+ * The posture a descriptor asked for, or `"stand"` (`PLY-007`).
+ *
+ * Only the exact word `"crouch"` bends anything: an absent, `null`, or misspelt stance is the stance every
+ * descriptor written before this field has, so a renderer never has to know the difference between "not
+ * told" and "told wrong".
+ */
+export function stanceOf(entity: RenderEntity): CharacterStance {
+  return entity.stance === "crouch" ? "crouch" : "stand";
+}
+
+/**
  * Applies a descriptor to an existing mesh, rebuilding nothing that did not change.
  *
  * `createOrUpdateEntity` may run for every entity every tick; reassigning
@@ -304,6 +315,14 @@ export interface EntityVisual {
   assetId: string | null;
   /** True when `object` is a character instance rather than a shared-cache mesh. */
   gltf: boolean;
+  /**
+   * The posture the latest descriptor asked for, `"stand"` when it named none (`PLY-007`).
+   *
+   * Kept on the visual because the gait needs it once per frame and the `Object3D` carries no game state.
+   * `ThreeRenderer.createOrUpdateEntity` refreshes it on every re-describe; `applyEntityVisual` cannot, since
+   * it returns early for a character instance — and a rigged player is exactly one of those.
+   */
+  stance: CharacterStance;
 }
 
 /**
@@ -320,6 +339,7 @@ export function createEntityVisual(entity: RenderEntity, resources: VisualResour
     keys: keysOf(entity),
     assetId: characterAssetIdOf(entity.primitive),
     gltf: false,
+    stance: stanceOf(entity),
   };
 }
 

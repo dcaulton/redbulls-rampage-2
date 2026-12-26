@@ -1525,3 +1525,57 @@ F-3), the HUD-reducer half of INT-001's F-2 (F-5), and the screenshot, which is 
 
 **What this changes for `main`.** The overlay's `score:` slot is filled. `score.awarded` goes from "somebody else's event" to exactly one emitter and one accumulator in the product tree — 4 emission sites in `packages/game-core`, 1 subscriber — and the placeholder `GameHandle.score = null` becomes the accumulator itself, so tests and the dev rig read the number the player sees instead of a tally a stand-in invented. The fixed loop is untouched at **6** systems: the score system is an event respondent, per the "not on the fixed loop" clause (`01_sequence.md:89`), and no interval or per-frame work was added. `packages/shared/**`, the renderer, the assets and the content schema are untouched, so there is no new event id for the Architecture-owned schema to absorb and nothing for RNDR/UI/AUDIO to react to. `score.summary` remains publishable-by-anyone and published-by-no-one, which is the one place the spec's "and the breakdown behind it" does not close; that is an `EventPayloadMap` decision, and it is filed up rather than decided here. Two things are left deliberately stale for their owners: `createPrankScoreBridge`, now dead code in a file that is not this row's (N-1), and the `reason` string a score row will eventually have to prettify (N-2). Wave 4A's scoreboard: row 1 **INT-001** merged (`b979d18`, PR #53), row 2 **PRNK-002** merged (`bad38c6`, PR #54) with its screenshot the one clause still owed, row 3 **SCI-001** off the critical path and in review — and because SCI-001 and PRNK-002 were the only two rows left that touched boot wiring at all, this was the last window in which a Wave 4A pickup could still have been taken clean off `main`.
 
+## PLY-007 — crouch stops him and bends him: `crouchSpeedMps` 1.6 → 0, and the stance travels by name instead of being guessed from a speed (branch `task/PLY-007-crouch-stance-motionless-hold-and-bent-knees`, cut from **PLY-006's branch at `8140b9f`** because it rewrites lines that commit authored; code at **`89a5132`** plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and this body are the hand-over, AGENTS §1)
+
+**This packet exists because PLY-006 obeyed its plan line.** `docs/ws5/01_sequence.md` told it that holding crouch
+"halves the wish but never zeroes it", and so `crouchSpeedMps` shipped at 1.6 between two whole-number paces while
+every joint in `apps/character-designer/src/preview.ts`'s `crouch` still sat unread after ANIM-001 had wired the rig
+up. The reading this packet works to is the one the human asked for: `Crouch` is a posture — it stops him, it bends
+him, it does not stop him turning. Both halves had to be done in a specific way. It is a **speed of 0 and not a
+zeroed wish vector**, because `physics-rapier` writes horizontal velocity as `wishDirection × desiredSpeedMps`: the
+speed halts the capsule outright, and leaving the wish alive is what keeps the facing damp following the keys, which
+is the whole of "turn in place". And the posture is **carried, never inferred** — a crouched body and an idle body
+are both speed 0, so `MotionEstimator` cannot tell them apart, hence `MovementIntent.crouch` → `boot.ts`'s read of
+`lastIntent()?.crouch` (never `input.held`: the renderer has no keyboard, and two places deciding means they can
+disagree) → `RenderEntity.stance` → `stepGait(…, stance)`, with only the easing in `GaitState.stanceBlend`. `S-2` is
+the case that fails if anyone folds posture back into speed.
+
+**Two findings worth carrying.** First, the assertion `S-5` exists for: `CharacterLocomotion.apply(root, transform)`
+with no stance must reproduce the pre-PLY-007 pose **component for component**, including the breath of the idle
+stride — a stance parameter that quietly biased the default would have moved every character in the game while
+looking like a two-line change. Second, a real bug the first full typecheck caught: `S-5`'s quaternion compare
+indexed a tuple under `noUncheckedIndexedAccess`, and once that was fixed with an `every` over the tuple and a
+`?? Number.NaN`, `pnpm typecheck:root` ran for the first time and surfaced a second error at
+`test/player-movement.test.ts:503` — `intent.crouch` is `boolean | undefined` precisely because the field is
+optional by design, and the test fixture assigned it into a `boolean`. Both now say "not told means standing". A
+third, quieter one: the new integration case first failed at 0.785 rad of turned facing, because its fixture held
+`KeyW` while asking for a turn — a 45° wish steers the damp honestly. Releasing `W` is the fix; the physics was
+right, and it is recorded so nobody "restores" the two-key hold.
+
+**Deviations, declared not tidied.** `packages/shared/**` is Architecture-owned (08:84) and gained
+`MovementIntent.crouch?`, `RenderEntity.stance?`, `CHARACTER_STANCES`/`CharacterStance`/`isCharacterStance` — both
+fields optional so every descriptor and intent written before this packet compiles and behaves identically; this is
+the presentation half of the `CR-5-2` shape **D-758** defers, and no adapter reads it, no capsule changes. `test/**`
+is Quality's lane. Three of PLY-006's unit cases were re-pointed ("halves the wish…", "changes the one number it
+names…", the selector case) rather than deleted, and PLY-006's exit gate ("a crouch which happens to zero the wish
+can never be reached") is superseded on purpose. `isCharacterStance` has no caller yet — it follows `renderer.ts`'s
+own `isCharacterSlotName`, and `stanceOf` compares the literal because its input is already typed; CLEAN-001's
+dead-surface rule says adopt it or drop it, and that goes up rather than down.
+
+**Gate measurements on the final tree.** Focused first: `animation.test.ts` **21 passed** (six new `S-1`…`S-6`),
+`player/movement.test.ts` **36 passed**, `test/player-movement.test.ts` **13 passed**. Then `pnpm lint` exit 0 ·
+`pnpm typecheck` exit 0 (16 projects + `tsconfig.tests.json`) · unit **87 files / 1,952 tests** · `pnpm
+test:integration` **20 files / 136 tests** · `content:validate` 0 errors with the same 3 pre-existing warnings and
+`assets:validate` 0 errors, both unchanged · `pnpm build` exit 0, 131 modules in 2.38 s, `index` 995.50 kB /
+`three.webgpu` 744.41 kB / `rapier` 4,336.73 kB. **Not run**: `pnpm test:e2e` (no Chrome or Playwright browsers on
+this box — CI must show it green, and no e2e case asserts a stance at all today) and `pnpm docker:build` (no docker
+CLI; `deploy/**` and build config untouched). The screenshot/clip 08:178 wants for a visible change is a human's.
+
+**What this changes for `main`.** `KeyC` stops meaning "walk quietly" and starts meaning "get down and stay put":
+`PLAYER_MOVE_TUNING` has two paces instead of three, `MovementIntent` has six fields instead of five, and
+`RenderEntity` can name a posture the rig knows how to draw. ANIM-001's walk and idle is provably unmoved, the
+collision capsule is untouched, and `CR-5-2`/**D-758** stays deferred exactly as written — the pelvis does not
+descend, so this is "down low", not "low enough to fit somewhere new". ANIM-002 should reuse
+`LOCOMOTION_TUNING.crouchPose` rather than author a second crouch, and the designer's own copy of those angles is
+the duplicate this port knowingly left behind.
+

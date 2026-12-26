@@ -28,6 +28,12 @@
  * is read as a **held level** (so boot's retired edges cannot starve a run, which is the failure mode the
  * jump cases above already document) and that the **±π seam** is still continuous now that three speeds
  * exist — asserted on the seam itself, at `+π−ε → −π+ε`, rather than two steps off it.
+ *
+ * `PLY-007` corrects the second of those two gaits. `crouch` is not a pace: the owner's answer to "what is
+ * crouch for?" is "to stop", so `crouchSpeedMps` is **zero** and what the key carries from here is a
+ * *stance* — the `crouch` flag on the intent, which is the only route a pose is allowed to take to the
+ * renderer. Cases whose names still say "half the walk, at rest included" describe what `PLY-006` shipped
+ * and are marked where they now disagree with it.
  */
 
 import type { ActionValue, EntityId, IInput, InputAction, MovementIntent, Vector3 } from "@rbr2/shared";
@@ -408,26 +414,56 @@ describe("the two held gaits (PLY-006)", () => {
     }
   });
 
-  it("halves the wish for a crouch and never zeroes it, at rest included", () => {
-    expect(PLAYER_MOVE_TUNING.crouchSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps / 2);
+  it("holds the crouch: zero pace for the stance, wish vector untouched", () => {
+    // PLY-006 shipped this case as "halves the wish for a crouch and never zeroes it", on the reading that
+    // crouch was a slow walk. It is not: the owner's answer to "what is crouch for?" is "to stop", and a
+    // 1.6 m/s crouch kept travelling, which is the bug this packet exists to fix.
+    expect(PLAYER_MOVE_TUNING.crouchSpeedMps).toBe(0);
 
     const rig = makeRig();
     rig.input.setMove(...KEY_MOVE.W);
     rig.advance(1);
+    const walked = rig.port.last;
+    expect(walked.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
+
     rig.input.press("crouch");
     rig.advance(1);
-    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
-    // A crouch is a pace, not a different place to walk to: the wish vector is untouched by the posture.
-    expectGroundVector(rig.port.last.wishDirection, 0, -1);
+    const crouched = rig.port.last;
+    expect(crouched.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+    // A stance is not a different place to walk to, so it stays out of the direction: only the speed is the
+    // posture's to decide. Zeroing the wish as well would freeze facing and break the turn-on-the-spot the
+    // same packet asks for.
+    expectGroundVector(crouched.wishDirection, walked.wishDirection.x, walked.wishDirection.z);
 
-    // The "never zeroes it" half, standing still. The zero wish is the only brake in this contract
-    // (`rapier-physics.ts:625-629` overwrites velocity from wish x speed), so a zero *speed* here would be
-    // a second, undocumented way to stop - and the one the tuning table's own gate rules out.
+    // Standing still with the key down is now unambiguously stopped. The zero wish was always the brake
+    // here (`rapier-physics.ts` overwrites velocity from wish × speed); the speed agrees with it instead of
+    // quietly overriding it, which is what made the old half-walk so easy to ship.
     rig.input.setMove(0, 0);
     rig.advance(1);
     expectGroundVector(rig.port.last.wishDirection, 0, 0);
-    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
-    expect(rig.port.last.desiredSpeedMps).toBeGreaterThan(0);
+    expect(rig.port.last.desiredSpeedMps).toBe(0);
+  });
+
+  it("carries the stance on the intent, because that is the only road to a pose", () => {
+    // `packages/render-three` never reads a keyboard and never samples a velocity to guess one, so the
+    // bent-knees pose has to be asked for by name. This is the whole cross-package contract for PLY-007.
+    const rig = makeRig();
+    rig.advance(1);
+    expect(rig.port.last.crouch).toBe(false);
+
+    rig.input.setMove(...KEY_MOVE.W);
+    rig.input.press("crouch");
+    rig.advance(3);
+    for (const intent of rig.port.intents.slice(1)) {
+      expect(intent.crouch).toBe(true);
+      expect(intent.desiredSpeedMps).toBe(0);
+    }
+
+    // Released, the flag drops on the next tick, so the renderer's blend has a falling edge to ease back on.
+    rig.input.release("crouch");
+    rig.advance(1);
+    expect(rig.port.last.crouch).toBe(false);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
   });
 
   it("emits exactly one intent per tick when crouched and still", () => {
@@ -441,6 +477,7 @@ describe("the two held gaits (PLY-006)", () => {
     for (const intent of rig.port.intents) {
       expectGroundVector(intent.wishDirection, 0, 0);
       expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+      expect(intent.crouch).toBe(true);
       expect(intent.jump).toBe(false);
       expect(intent.vault).toBe(false);
     }
@@ -458,6 +495,9 @@ describe("the two held gaits (PLY-006)", () => {
     rig.advance(2);
     for (const intent of rig.port.intents.slice(2)) {
       expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+      // And the stance itself, not just the number: a renderer that had to infer crouching from a speed of
+      // 0 would also read it off an idle tick.
+      expect(intent.crouch).toBe(true);
     }
 
     // Released, the run is still held and still means the run speed: the tie is a tie, not a mode switch.
@@ -485,10 +525,11 @@ describe("the two held gaits (PLY-006)", () => {
     expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
   });
 
-  it("changes the one number it names, and adds nothing to the intent", () => {
-    // CR-5-2 is deferred by D-758, so a crouched Roger is a posture and a speed and nothing else: the
-    // capsule is unchanged (this system never touches it), the intent's shape is unchanged, and `vault`
-    // stays what PLY-004 left it - `false`, unread, whatever the player is holding.
+  it("adds one stance flag to the intent, and nothing else", () => {
+    // CR-5-2 is still deferred by D-758, so a crouched Roger is a pose and a speed and nothing else: the
+    // capsule is unchanged (this system never touches it) and `vault` stays what PLY-004 left it — `false`,
+    // unread, whatever the player is holding. PLY-007 moves this case's expectation exactly once: the intent
+    // grew a sixth field, because a pose with no route to the renderer is a pose nobody sees.
     const rig = makeRig({ isGrounded: () => false });
     rig.input.setMove(...KEY_MOVE.W);
     rig.advance(1);
@@ -501,11 +542,14 @@ describe("the two held gaits (PLY-006)", () => {
 
     expect(Object.keys(crouched).sort()).toEqual([
       "airControl",
+      "crouch",
       "desiredSpeedMps",
       "jump",
       "vault",
       "wishDirection",
     ]);
+    expect(crouched.crouch).toBe(true);
+    expect(walked.crouch).toBe(false);
     expect(crouched.vault).toBe(false);
     expect(crouched.airControl).toBe(walked.airControl);
     expect(crouched.desiredSpeedMps).not.toBe(walked.desiredSpeedMps);
@@ -549,10 +593,20 @@ describe("the two held gaits (PLY-006)", () => {
     expect(gaitSpeedFor({ run: false, crouch: true })).toBe(T.crouchSpeedMps);
     expect(gaitSpeedFor({ run: true, crouch: true })).toBe(T.crouchSpeedMps);
 
+    // PLY-007: the selector survives the crouch because the crouch is now the same answer as standing
+    // still. Written as a number rather than `0` so the table stays the single source, and next to it so
+    // the reader can see the stance is the bottom of the ladder, not a rung on it.
+    expect(T.crouchSpeedMps).toBe(0);
+    expect(gaitSpeedFor({ run: false, crouch: true })).toBe(0);
+
     // An override is honoured per gait, and the shared table is not dragged along with it.
     expect(gaitSpeedFor({ run: true, crouch: false }, { ...T, runSpeedMps: 9.5 })).toBe(9.5);
     expect(T.runSpeedMps).not.toBe(9.5);
     expect(gaitSpeedFor({ run: true, crouch: false }, { ...T, runSpeedMps: Number.NaN })).toBe(0);
+    // A caller can still hand the selector a table that puts a pace back on the crouch — the selector's job
+    // is to read the table, not to police it. That is why the gate above is on the shipped constant: zero is
+    // the stance's speed in `PLAYER_MOVE_TUNING`, and any override that says otherwise is a deliberate one.
+    expect(gaitSpeedFor({ run: true, crouch: true }, { ...T, crouchSpeedMps: 4.2 })).toBe(4.2);
   });
 });
 

@@ -170,6 +170,24 @@ export function clampMorphInfluence(value: number): number {
   return value;
 }
 
+/**
+ * The two body postures a rigged character can hold (`PLY-007`).
+ *
+ * A stance is presentation: the joint angles it selects are Render's
+ * (`render-three/src/animation/gait.ts`), and the collision capsule is deliberately untouched — a crouched
+ * capsule is `CR-5-2`, deferred by D-758. Two members only, and `stand` is the default rather than a third
+ * state: "in between the two" is the pose blend's business (its time constant lives in `LOCOMOTION_TUNING`),
+ * not something this union should name.
+ */
+export const CHARACTER_STANCES = ["stand", "crouch"] as const;
+
+export type CharacterStance = (typeof CHARACTER_STANCES)[number];
+
+/** True for the two stance names; every other string — near-misses included — is false. */
+export function isCharacterStance(value: string): value is CharacterStance {
+  return (CHARACTER_STANCES as readonly string[]).includes(value);
+}
+
 export interface RenderEntity {
   readonly entityId: EntityId;
   readonly primitive: RenderPrimitive;
@@ -189,6 +207,17 @@ export interface RenderEntity {
    * behaves identically. Ignored for non-`mesh` primitives.
    */
   readonly visualState?: CharacterVisualState;
+  /**
+   * Body posture for a rigged character; omitted means `"stand"` (`PLY-007`).
+   *
+   * Presentation-only and optional forever, exactly like {@link RenderEntity.visualState}: a descriptor
+   * that says nothing draws the standing rig it always drew, and every caller that builds a bare
+   * descriptor keeps compiling. This is the channel by which a held `crouch` key reaches the joints — the
+   * decision is made once by the movement system (`MovementIntent.crouch`) and re-described here, rather
+   * than the renderer reading a keyboard it has never been given. Ignored for objects with no rig: a
+   * placeholder box has no knees to bend.
+   */
+  readonly stance?: CharacterStance;
 }
 
 export interface VfxCue {

@@ -26,7 +26,7 @@
  */
 
 import type { Object3D } from "three";
-import type { Transform } from "@rbr2/shared";
+import type { CharacterStance, Transform } from "@rbr2/shared";
 
 import {
   createGaitState,
@@ -116,8 +116,18 @@ export class CharacterLocomotion {
    *
    * Returns `false` when `root` is not a `biped_v1` chain - the common case for everything in the scene
    * that is not a rigged character, and cheap after the first frame because the answer is remembered.
+   *
+   * `stance` is the `PLY-007` posture for this character this frame - `"crouch"` bends it to
+   * `tuning.crouchPose`, and omitted means standing. It arrives as an argument rather than being read off
+   * the node because the node carries no game state: `placeTransform` holds the entity id, looks the stance
+   * up on the entity visual (where `RenderEntity.stance` was recorded), and hands it down. Anything that
+   * calls `apply` without one draws the same pose it drew before this parameter existed.
    */
-  apply(root: Object3D, worldTransform: Transform | undefined): boolean {
+  apply(
+    root: Object3D,
+    worldTransform: Transform | undefined,
+    stance: CharacterStance = "stand",
+  ): boolean {
     if (this.nonRigs.has(root)) {
       this.frameUnrigged += 1;
       return false;
@@ -144,7 +154,7 @@ export class CharacterLocomotion {
     // permits - leaves the frame delta at zero, so the pose holds instead of inventing motion.
     const dt = this.frameDtSeconds;
     const motion = entry.estimator.observe(worldTransform.position, worldTransform.rotation, dt);
-    entry.rig.applyPose(stepGait(entry.gait, motion, dt, this.tuning));
+    entry.rig.applyPose(stepGait(entry.gait, motion, dt, this.tuning, stance));
     this.frameAnimated += 1;
     return true;
   }

@@ -16,6 +16,13 @@
  * Frame timing is explicit: `CharacterLocomotion.startFrame(nowMs)` takes the clock, so no test depends on
  * how fast the machine running it happens to be. The exception is V-9, where the adapter owns the call and
  * `performance.now` is scripted from the test instead.
+ *
+ * S-1…S-6 are `PLY-007`'s stance gates. They exist because a crouch is **not derivable from the pose
+ * stream**: a crouched body and an idle one hand the estimator the same zero speed and zero travel, so the
+ * posture has to arrive as an argument (`RenderEntity.stance` → `stanceOf` → `CharacterLocomotion.apply`'s
+ * `stance` → `stepGait`'s `stance`). Those tests pin the authored pose, the easing, the fact that a saturated
+ * stance replaces the stride, and — the regression this packet is about — that a zero-speed crouch and a
+ * zero-speed idle are visibly *different* poses.
  */
 
 import { readFileSync } from "node:fs";
@@ -36,6 +43,7 @@ import {
   stepGait,
   type GaitPose,
   type JointAngles,
+  type MotionEstimate,
 } from "./gait";
 import { CharacterJointRig } from "./joints";
 import { CharacterLocomotion } from "./locomotion";
@@ -791,3 +799,284 @@ describe("the renderer hook (V-9)", () => {
 
 
 
+
+// ── S-1 … S-6: the stance, the one pose fact the pose stream cannot carry (PLY-007) ─────────────────
+
+/**
+ * The joints whose rest axis points up (`joints.ts`'s sign table); every other joint hangs down −Y, so its
+ * written `euler.x` is the negation of the semantic pitch {@link pitchOf} recovers.
+ */
+const UP_JOINTS: readonly BipedJoint[] = ["hips", "torso", "head"];
+
+/** Every joint the gait writes, read back off a fixture through the same sign table the V-gates use. */
+function semanticPitches(tree: BipedTree): Record<BipedJoint, number> {
+  const read = {} as Record<BipedJoint, number>;
+  for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+    read[joint] = pitchOf(jointOf(tree, joint), UP_JOINTS.includes(joint));
+  }
+  return read;
+}
+
+/**
+ * A hand-built motion estimate with exact numbers.
+ *
+ * The stance gates are about `crouchBlendTauSeconds`. Running them through {@link LocomotionEstimator} would
+ * make each frame's blend depend on the estimator's own speed ramp as well, and "one frame into the stance"
+ * would stop being an arithmetic fact about a single tuned constant.
+ */
+function motionAt(speed: number, travelled = speed * FRAME_SECONDS): MotionEstimate {
+  return {
+    speedMetresPerSecond: speed,
+    accelerationMetresPerSecondSquared: 0,
+    turnRateRadiansPerSecond: 0,
+    travelHeadingRadians: 0,
+    bodyHeadingRadians: 0,
+    travelledMetres: travelled,
+  };
+}
+
+/** The authored stance, spelled once. */
+const CROUCH = LOCOMOTION_TUNING.crouchPose;
+/** A body standing still — zero speed *and* zero travel since the last frame, which is the whole point. */
+const STILL = motionAt(0, 0);
+
+describe("the crouch stance (PLY-007: crouch is a bent, motionless hold)", () => {
+  it("S-1 — the shipped stance is a bent, symmetrical pose naming all eleven joints", () => {
+    expect(Object.keys(CROUCH).sort()).toEqual([...BIPED_V1_REQUIRED_JOINTS].sort());
+    // Legs folded, identically on both sides: a held stance is symmetrical, unlike a stride.
+    expect(CROUCH.legUpperL.pitch).toBeGreaterThan(0.7);
+    expect(CROUCH.legUpperL.pitch).toBe(CROUCH.legUpperR.pitch);
+    expect(CROUCH.legLowerL.pitch).toBeLessThan(-1.0);
+    expect(CROUCH.legLowerL.pitch).toBe(CROUCH.legLowerR.pitch);
+    // The hinge reads from the top too: torso over the legs, head back up to see where it is going, forearms
+    // tucked in past the standing elbow bend.
+    expect(CROUCH.torso.pitch).toBeGreaterThan(LOCOMOTION_TUNING.torsoLeanMaxRad);
+    expect(CROUCH.head.pitch).toBeLessThan(0);
+    expect(CROUCH.armLowerL.pitch).toBeGreaterThan(LOCOMOTION_TUNING.elbowFlexRad);
+    expect(CROUCH.armLowerL.pitch).toBe(CROUCH.armLowerR.pitch);
+    // Every angle is finite and folds no joint further than a half-turn — a rig can hold all of these.
+    for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+      for (const axis of ["pitch", "yaw", "roll"] as const) {
+        const angle = CROUCH[joint][axis];
+        expect(Number.isFinite(angle), `${joint}.${axis}`).toBe(true);
+        expect(Math.abs(angle), `${joint}.${axis}`).toBeLessThan(Math.PI / 2);
+      }
+    }
+    // Taking a stance is a decision, a footstep is not: the stance eases slower than the gait cross-fade.
+    expect(LOCOMOTION_TUNING.crouchBlendTauSeconds).toBeGreaterThan(
+      LOCOMOTION_TUNING.gaitBlendTauSeconds,
+    );
+  });
+
+  it("S-2 — at zero speed a crouched body is bent and motionless where a standing one is upright and breathing", () => {
+    const crouchState = createGaitState();
+    const standState = createGaitState();
+    let crouch = restPose();
+    let stand = restPose();
+    let previousCrouchThigh = 0;
+    let crouchThighDrift = 0;
+    let crouchTorsoMin = Number.POSITIVE_INFINITY;
+    let crouchTorsoMax = Number.NEGATIVE_INFINITY;
+    let standTorsoMin = Number.POSITIVE_INFINITY;
+    let standTorsoMax = Number.NEGATIVE_INFINITY;
+
+    for (let frame = 0; frame < 300; frame += 1) {
+      crouch = stepGait(crouchState, STILL, FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+      stand = stepGait(standState, STILL, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+      // Measured only after two seconds: before that the body is still easing down into the stance, and that
+      // travel is the blend doing its job, not a stride creeping back in.
+      if (frame >= 120) {
+        crouchThighDrift = Math.max(
+          crouchThighDrift,
+          Math.abs(crouch.legUpperL.pitch - previousCrouchThigh),
+        );
+        crouchTorsoMin = Math.min(crouchTorsoMin, crouch.torso.pitch);
+        crouchTorsoMax = Math.max(crouchTorsoMax, crouch.torso.pitch);
+        standTorsoMin = Math.min(standTorsoMin, stand.torso.pitch);
+        standTorsoMax = Math.max(standTorsoMax, stand.torso.pitch);
+      }
+      previousCrouchThigh = crouch.legUpperL.pitch;
+    }
+
+    // THE CORRECTION THIS PACKET EXISTS FOR: two bodies handed the same zero speed and zero travel, in two
+    // clearly different poses. Before `PLY-007` a crouch was a half-speed walk, so the crouched column here
+    // was a slower stride — and a stance with a stride in it is not a stance.
+    expect(crouchState.stanceBlend).toBeGreaterThan(0.999);
+    expect(crouch.legUpperL.pitch).toBeCloseTo(CROUCH.legUpperL.pitch, 9);
+    expect(crouch.legLowerR.pitch).toBeCloseTo(CROUCH.legLowerR.pitch, 9);
+    expect(crouch.torso.pitch).toBeCloseTo(CROUCH.torso.pitch, 9);
+    // And it is a *hold*: with nothing to travel on, the stance stops moving. The ease is exponential, so it
+    // never lands exactly on the authored angles — what it has to do is go still for all intents and purposes,
+    // and after two seconds of settling it moves by well under a thousandth of a degree per frame.
+    expect(crouchThighDrift).toBeLessThan(1e-5);
+    expect(crouchTorsoMax - crouchTorsoMin).toBeLessThan(1e-5);
+
+    // The standing body at the same zero speed: legs back on rest, torso inside one breath, and the breath
+    // actually running — which is how a viewer tells "idle" from "holding a stance".
+    expect(standState.stanceBlend).toBe(0);
+    expect(standState.blend).toBe(0);
+    expect(stand.legUpperL.pitch).toBeCloseTo(0, 12);
+    expect(Math.abs(stand.torso.pitch)).toBeLessThanOrEqual(
+      LOCOMOTION_TUNING.idleBreathPitchRad + 1e-9,
+    );
+    expect(standTorsoMax - standTorsoMin).toBeGreaterThan(1.8 * LOCOMOTION_TUNING.idleBreathPitchRad);
+    expect(crouchTorsoMin).toBeGreaterThan(standTorsoMax);
+  });
+
+  it("S-3 — the stance eases in and out on its own time constant and never overshoots", () => {
+    const state = createGaitState();
+    const tau = LOCOMOTION_TUNING.crouchBlendTauSeconds;
+
+    const firstFrame = stepGait(state, STILL, FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+    const oneFrame = CROUCH.legUpperL.pitch * (1 - Math.exp(-FRAME_SECONDS / tau));
+    expect(firstFrame.legUpperL.pitch).toBeCloseTo(oneFrame, 12);
+    // A keypress must not snap the body down: one frame is a fraction of the bend, not the bend.
+    expect(firstFrame.legUpperL.pitch).toBeLessThan(CROUCH.legUpperL.pitch / 2);
+
+    let previous = firstFrame.legUpperL.pitch;
+    for (let frame = 1; frame < 300; frame += 1) {
+      const pose = stepGait(state, STILL, FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+      const thigh = pose.legUpperL.pitch;
+      expect(thigh, `frame ${frame} bent further than the frame before`).toBeGreaterThanOrEqual(
+        previous,
+      );
+      expect(thigh, `frame ${frame} overshot the authored stance`).toBeLessThanOrEqual(
+        CROUCH.legUpperL.pitch + 1e-12,
+      );
+      previous = thigh;
+    }
+    expect(previous).toBeCloseTo(CROUCH.legUpperL.pitch, 9);
+
+    // Release: the same ease home, arriving at the idle pose — legs at rest, breath back on the torso.
+    let release = previous;
+    let breathMax = 0;
+    for (let frame = 0; frame < 300; frame += 1) {
+      const pose = stepGait(state, STILL, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+      expect(pose.legUpperL.pitch).toBeLessThanOrEqual(release + 1e-12);
+      release = pose.legUpperL.pitch;
+      breathMax = Math.max(breathMax, Math.abs(pose.torso.pitch));
+    }
+    expect(release).toBeCloseTo(0, 9);
+    expect(state.stanceBlend).toBeLessThan(1e-9);
+    expect(breathMax).toBeGreaterThan(0.9 * LOCOMOTION_TUNING.idleBreathPitchRad);
+  });
+
+  it("S-4 — a saturated stance replaces the stride, so a bent body slid along stays bent", () => {
+    const state = createGaitState();
+    for (let frame = 0; frame < 400; frame += 1) {
+      stepGait(state, STILL, FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+    }
+
+    // A knockback, a moving platform, a ledge slide: the pose stream says "walking" while the stance says
+    // otherwise. The stance is what the body looks like; the estimator may not overrule it.
+    const pose = stepGait(state, motionAt(WALK_SPEED), FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+    for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+      expect(pose[joint].pitch, joint).toBeCloseTo(CROUCH[joint].pitch, 6);
+    }
+    // The distance is still counted: the stance changes what the body looks like, not what the gait knows.
+    expect(state.walkPhase).toBeGreaterThan(0);
+
+    // The same motion, standing, really does swing — proof the assertion above is the stance overriding a
+    // stride rather than a fixture whose legs never move at all.
+    const walking = createGaitState();
+    let swing = 0;
+    for (let frame = 0; frame < 240; frame += 1) {
+      const striding = stepGait(
+        walking,
+        motionAt(WALK_SPEED),
+        FRAME_SECONDS,
+        LOCOMOTION_TUNING,
+        "stand",
+      );
+      swing = Math.max(swing, Math.abs(striding.legUpperL.pitch));
+    }
+    expect(swing).toBeGreaterThan(0.1);
+  });
+
+
+  it("S-5 — an omitted stance is exactly the pre-PLY-007 pose, at the gait and through the driver", () => {
+    const told = createGaitState();
+    const defaulted = createGaitState();
+    for (let frame = 0; frame < 120; frame += 1) {
+      const walked = motionAt(WALK_SPEED);
+      const explicit = stepGait(told, walked, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+      const implicit = stepGait(defaulted, walked, FRAME_SECONDS);
+      for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+        for (const axis of ["pitch", "yaw", "roll"] as const) {
+          expect(implicit[joint][axis], `${joint}.${axis} frame ${frame}`).toBe(
+            explicit[joint][axis],
+          );
+        }
+      }
+    }
+    expect(defaulted.stanceBlend).toBe(0);
+    expect(told.stanceBlend).toBe(0);
+
+    // The same fact one level up, where the renderer actually calls in: asking for `"stand"` explicitly and
+    // saying nothing must write the same eleven quaternions, so every pre-PLY-007 caller is unchanged.
+    const silent = bipedTree();
+    const silentDriver = new CharacterLocomotion();
+    const explicitTree = bipedTree();
+    const explicitDriver = new CharacterLocomotion();
+    let swing = 0;
+    for (let frame = 0; frame <= 90; frame += 1) {
+      const transform = worldAt(frame * 0.02, 0);
+      silentDriver.startFrame(frame * FRAME_MS);
+      explicitDriver.startFrame(frame * FRAME_MS);
+      expect(silentDriver.apply(silent.root, transform)).toBe(true);
+      expect(explicitDriver.apply(explicitTree.root, transform, "stand")).toBe(true);
+      swing = Math.max(swing, Math.abs(pitchOf(jointOf(silent, "legUpperL"), false)));
+    }
+    for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+      // Compared component by component rather than with `angleTo`: two identical unit quaternions can still
+      // report a small arc, because the arc is read out of `acos` of their dot product.
+      const written = quaternionParts(jointOf(silent, joint).quaternion);
+      const expected = quaternionParts(jointOf(explicitTree, joint).quaternion);
+      const identical = written.every(
+        (component, part) => Math.abs(component - (expected[part] ?? Number.NaN)) < 1e-12,
+      );
+      expect(identical, `${joint} written differently by the two calls`).toBe(true);
+    }
+    // And it is still a walk: V-1's band is untouched by the new parameter.
+    const [bandFloor] = LOCOMOTION_TUNING.legSwingBand;
+    expect(swing).toBeGreaterThanOrEqual(bandFloor);
+  });
+
+  it("S-6 — through the driver the chain bends, facing stays with the caller, and nothing goes NaN", () => {
+    const tree = bipedTree();
+    const driver = new CharacterLocomotion();
+    for (let frame = 0; frame < 120; frame += 1) {
+      driver.startFrame(frame * FRAME_MS);
+      expect(driver.apply(tree.root, worldAt(2, 3), "crouch")).toBe(true);
+    }
+    const bent = semanticPitches(tree);
+    expect(bent.legUpperL).toBeCloseTo(CROUCH.legUpperL.pitch, 4);
+    expect(bent.legLowerL).toBeCloseTo(CROUCH.legLowerL.pitch, 4);
+    expect(bent.torso).toBeCloseTo(CROUCH.torso.pitch, 4);
+
+    // Turning on the spot, still crouched: PLY-007 stops the legs, never the facing. The driver writes joints
+    // and never the root, so the yaw the game decided is what gets drawn however deep the stance is.
+    const rootRest = tree.root.quaternion.clone();
+    for (let frame = 0; frame < 30; frame += 1) {
+      driver.startFrame((120 + frame) * FRAME_MS);
+      expect(
+        driver.apply(tree.root, worldAt(2, 3, (Math.PI / 2) * (frame / 29)), "crouch"),
+      ).toBe(true);
+    }
+    // Bit for bit the quaternion the caller set: the driver never writes the root, at any stance depth.
+    expect(quaternionParts(tree.root.quaternion)).toEqual(quaternionParts(rootRest));
+    const still = semanticPitches(tree);
+    expect(still.legUpperL).toBeCloseTo(CROUCH.legUpperL.pitch, 4);
+    // A turn in place is not travel, so no turn-lean leaks into the stance: the torso keeps the authored hinge.
+    expect(Math.abs(jointOf(tree, "torso").rotation.z)).toBeLessThan(1e-6);
+
+    for (const [name, node] of Object.entries(tree.nodes)) {
+      const components = quaternionParts(node.quaternion);
+      for (const component of components) {
+        expect(Number.isFinite(component), `${name} quaternion`).toBe(true);
+      }
+      expect(Math.abs(Math.hypot(...components) - 1), `${name} unit length`).toBeLessThan(1e-9);
+    }
+    expect(driver.stats().animated).toBe(1);
+  });
+});
