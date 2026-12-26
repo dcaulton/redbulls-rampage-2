@@ -5,6 +5,10 @@
  * and one estimator + gait state + joint rig per character instance, and nothing else. `gait.ts` knows
  * nothing about scene objects, `joints.ts` knows nothing about motion; this file is the wiring between them.
  *
+ * `ANIM-002` added one number to that wiring and no behaviour: `stats().bands` reports which row of the gait
+ * band table each animated character was drawn from this frame. The band itself is `gait.ts`'s decision
+ * (`gaitBandOf`, its own hysteresis memory), and this file only reads the answer back off the instance state.
+ *
  * WHY THE CLOCK IS WALL-CLOCK AND THE PHASE IS NOT.
  *
  * `ThreeRenderer.update()` runs from the render loop (`apps/web/src/boot.ts:1679-1685`), not from the fixed
@@ -28,14 +32,9 @@
 import type { Object3D } from "three";
 import type { CharacterStance, Transform } from "@rbr2/shared";
 
-import {
-  createGaitState,
-  LocomotionEstimator,
-  stepGait,
-  type GaitState,
-} from "./gait";
+import { createGaitState, LocomotionEstimator, stepGait, type GaitState } from "./gait";
 import { CharacterJointRig } from "./joints";
-import { LOCOMOTION_TUNING, type LocomotionTuning } from "./tuning";
+import { LOCOMOTION_TUNING, type GaitBand, type LocomotionTuning } from "./tuning";
 
 /** What one frame of {@link CharacterLocomotion} did, for a debug readout or a test assertion. */
 export interface LocomotionFrameStats {
@@ -47,6 +46,14 @@ export interface LocomotionFrameStats {
   readonly unrigged: number;
   /** Seconds this frame advanced the gaits, after the tuning clamp. */
   readonly dtSeconds: number;
+  /**
+   * How many of this frame's animated characters were drawn from each row of the gait band table
+   * (`ANIM-002` D-3) — the readout that turns "is anyone actually running, and does the run band stay put at
+   * the boundary" into a debug-hud question instead of a code-reading exercise. Counted once per character per
+   * frame, on the band the gait resolved to for that frame, so a body mid-cross-fade between two rows still
+   * counts exactly once.
+   */
+  readonly bands: Readonly<Record<GaitBand, number>>;
 }
 
 /** Per-instance state: what has been seen, what the gait currently holds, and where to write it. */
@@ -76,6 +83,8 @@ export class CharacterLocomotion {
   private frameCount = 0;
   private frameAnimated = 0;
   private frameUnrigged = 0;
+  /** This frame's per-band tally of animated characters; see {@link LocomotionFrameStats.bands}. */
+  private frameBands: Record<GaitBand, number> = bandTally();
 
   constructor(tuning: LocomotionTuning = LOCOMOTION_TUNING) {
     this.tuning = tuning;
@@ -103,6 +112,7 @@ export class CharacterLocomotion {
     this.frameCount += 1;
     this.frameAnimated = 0;
     this.frameUnrigged = 0;
+    this.frameBands = bandTally();
   }
 
   /**
@@ -156,6 +166,10 @@ export class CharacterLocomotion {
     const motion = entry.estimator.observe(worldTransform.position, worldTransform.rotation, dt);
     entry.rig.applyPose(stepGait(entry.gait, motion, dt, this.tuning, stance));
     this.frameAnimated += 1;
+    // ANIM-002 D-3: which row of the band table the pose just written came from. Read off the instance's own
+    // gait state after `stepGait` ran, so the hysteresis is already resolved and a body between two rows is
+    // counted once, in the band it is actually being drawn from.
+    this.frameBands[entry.gait.band] += 1;
     return true;
   }
 
@@ -166,6 +180,7 @@ export class CharacterLocomotion {
       animated: this.frameAnimated,
       unrigged: this.frameUnrigged,
       dtSeconds: this.frameDtSeconds,
+      bands: { ...this.frameBands },
     };
   }
 
@@ -179,6 +194,7 @@ export class CharacterLocomotion {
     this.frameCount = 0;
     this.frameAnimated = 0;
     this.frameUnrigged = 0;
+    this.frameBands = bandTally();
   }
 
   /** Resolve-or-reuse. `null` means `root` is not a rig, which the caller caches as a non-rig. */
@@ -196,6 +212,17 @@ export class CharacterLocomotion {
     this.instances.set(root, created);
     return created;
   }
+}
+
+/**
+ * A zeroed per-band tally (`ANIM-002` D-3).
+ *
+ * Written out rather than built from a list of bands so TypeScript's exhaustiveness check bites when
+ * `GaitBand` gains a member: a new band that is not counted here is a compile error, not a stats readout that
+ * quietly never reports it.
+ */
+function bandTally(): Record<GaitBand, number> {
+  return { idle: 0, walk: 0, run: 0, crouch: 0 };
 }
 
 /** `performance.now()` where it exists, and a coarse fallback where it does not, so node tests need no shim. */

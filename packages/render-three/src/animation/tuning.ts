@@ -70,6 +70,57 @@ export const BIPED_V1_REQUIRED_JOINTS: readonly BipedJoint[] = Object.freeze(
   Object.keys(BIPED_V1_JOINT_NODES) as BipedJoint[],
 );
 
+/** Which of the tuned speed bands a body is animated in — the row of the table its silhouette comes from. */
+export type GaitBand = "idle" | "walk" | "run" | "crouch";
+
+/**
+ * One band's silhouette, as ALIVE-7 lists it: stride, cadence (stride length is what sets cadence in a
+ * distance-driven integrator — AD-1 divides travelled metres by the stride to advance phase, so cadence is
+ * `speed / strideLengthMetres` and is *measured*, never divided by speed), swing amplitude, and the two
+ * pitches that stand in for hip height and forward lean.
+ *
+ * `hipPitchRad` pitches the pelvis forward over the stride. It is the honest version of ALIVE-7's "hip height
+ * per band": `hips` is one of the eleven joint *angles*, `joints.ts` can only write `rest · Δ` rotations, and
+ * WS4 AD-10 bans the vertical pelvis offset a real dropped pelvis would need — see ANIM-002's F-1.
+ *
+ * `amplitudeRange` and `cadenceRange` are the "documented ranges" the exit gate (`docs/ws5/01_sequence.md:104`)
+ * measures the band against, and `cadenceSampleSpeedMetresPerSecond` is the speed each cadence range is quoted
+ * at. They live next to the numbers they describe rather than in the test file, so a re-tune moves both halves
+ * of the assertion together (CR-4-7).
+ */
+export interface GaitBandTuning {
+  /** metres for one full cycle — both legs, one stride each; see AD-1. */
+  readonly strideLengthMetres: number;
+  /** peak hip pitch in radians, same sign rule as `torsoLeanRad`: positive pitches the pelvis forward. */
+  readonly hipPitchRad: number;
+  /** peak hip pitch on the thigh (`leg_upper_*.pitch`) in radians, on top of the band's own `hipPitchRad`. */
+  readonly legSwingAmplitudeRad: number;
+  /** peak knee flex — always a flexion, so always positive, per `JointAngles.knee`. */
+  readonly kneeFlexAmplitudeRad: number;
+  /** how much of the leg swing the opposite arm copies; AD-3 is 1.0 for a bipedal walk. */
+  readonly armSwingRatio: number;
+  /** the pitch the torso holds at cruise in this band, on top of the `forwardLeanGain` term. */
+  readonly forwardLeanRad: number;
+  /**
+   * The range the **measured peak** hip pitch must fall inside at `cadenceSampleSpeedMetresPerSecond` — what
+   * gate A-1 actually reads off a swinging leg. It is narrower than `legSwingAmplitudeRad` wherever that sample
+   * speed sits below `fullSwingSpeedMetresPerSecond`, because ANIM-001's speed ramp still applies inside a
+   * band: a crouched body shoved along at 0.5 m/s swings at a third of the row's amplitude, and a range that
+   * pretended otherwise would be a range around a number nobody can observe.
+   *
+   * The `crouch` row's range is measured on the stride that row contributes, with {@link
+   * LocomotionTuning.crouchPose} dialled to rest. `PLY-007`'s gate S-4 requires a saturated stance to replace
+   * the stride outright, so at full `stanceBlend` no leg swing of any size is readable off the written pose; a
+   * crouch range quoted against the shipped posture would be quoting a number nothing can measure. The
+   * saturated pose itself stays S-4's to assert.
+   */
+  readonly amplitudeRange: readonly [min: number, max: number];
+  /** the range cycles per second must fall inside at `cadenceSampleSpeedMetresPerSecond`; see A-2. */
+  readonly cadenceRange: readonly [min: number, max: number];
+  /** the speed the cadence range is quoted at, so the range is checkable without guessing one. */
+  readonly cadenceSampleSpeedMetresPerSecond: number;
+}
+
 export interface LocomotionTuning {
   // — timing —
   /** Metres of travel per full gait cycle (both legs once). Sets step *rate*: the phase is distance-driven (AD-1). */
@@ -160,6 +211,38 @@ export interface LocomotionTuning {
    * decision, a footstep is not.
    */
   readonly crouchBlendTauSeconds: number;
+
+  // --- Gait bands (ANIM-002, D-759 / ALIVE-7) ---------------------------------
+  //
+  // The two thresholds bracket the authored gaits rather than sitting on one of them: `PLAYER_MOVE_TUNING`
+  // walks at 3.2 m/s and runs at 5.6 (`packages/game-core/src/player/tuning.ts`), so the window goes *between*
+  // those two numbers — enter at 4.4 (1.375× the authored walk, 0.79× the authored run) and exit at 3.6, still
+  // 1.125× the walk and three times the hallway crowd's 1.2 (`PLAYER_CROWD_TUNING`). A boundary below the
+  // authored walk would animate Roger's walk from the run row, which is the opposite of ALIVE-7's "a body at
+  // walk speed gets band `walk`" — that is why the shipped pair is 4.4/3.6 rather than the 2.4/2.0 `BD-2` first
+  // wrote down, and why gate A-0 pins both numbers against the authored speeds. The exit stays below the enter
+  // for the same reason `idleBlendWalkSpeed` is above `idleBlendIdleSpeed`: a body moving between the two keeps
+  // the band it has instead of flipping every frame and pumping its stride at the frame rate. See ANIM-002 BD-2.
+
+  /** m/s at or above which a standing body switches into the run band. */
+  readonly runBandEnterSpeedMetresPerSecond: number;
+  /** m/s at or below which a running body switches back to the walk band; below the enter threshold. */
+  readonly runBandExitSpeedMetresPerSecond: number;
+  /** ease time constant for the walk↔run cross-fade, seconds; same reason as `idleBlendTauSeconds`. */
+  readonly bandBlendTauSeconds: number;
+  /** one row per band; the `walk` row is ANIM-001's flat table, and gate A-0 keeps it equal to it. */
+  readonly bands: Readonly<Record<GaitBand, GaitBandTuning>>;
+
+  // --- The second idle breath (ANIM-002 BD-7, D-759) --------------------------
+  //
+  // D-759 asks for "a second, slower breath so a stopped crowd is not frozen in one sine". The breath ANIM-001
+  // shipped is one sine on the torso, so the second rate goes on the pelvis — the one upright bone neither
+  // V-3 nor PLY-007's S-gates measures — and stays gated by `1 - blend` exactly as the head drift is.
+
+  /** the slower of the two idle breath rates, Hz; on the pelvis, and under half `idleBreathHz`. */
+  readonly idleSecondBreathHz: number;
+  /** peak pelvis pitch from the second breath, radians. */
+  readonly idleSecondBreathPitchRad: number;
 }
 
 /**
@@ -227,5 +310,74 @@ export const LOCOMOTION_TUNING: LocomotionTuning = Object.freeze({
     legLowerR: Object.freeze({ pitch: -1.3, yaw: 0, roll: 0 }),
   }),
   crouchBlendTauSeconds: 0.18,
+
+  // ANIM-002 / D-759 / ALIVE-7. The `walk` row is deliberately a copy of the flat table above — same stride,
+  // same swing, same knee, same arm ratio — so a body at crowd speed is posed exactly as ANIM-001 posed it and
+  // gate A-0 is what keeps the two copies from drifting apart (finding F-2 wants one of them deleted). Stride
+  // lengths are the whole silhouette difference, since cadence follows from `speed / stride` (AD-1): the run
+  // covers 1.43× the ground per cycle, which at Roger's authored speeds is 2.29 cycles/s walking (3.2 ÷ 1.4)
+  // against 2.8 cycles/s running (5.6 ÷ 2.0) — a longer stride, not a frantic one.
+  // `hipPitchRad` is the pelvis leaning into the stride — see the interface note and F-1 on why it is a pitch
+  // and not a dropped pelvis. All placeholder animation numbers, and all CR-4-7's to re-author.
+  runBandEnterSpeedMetresPerSecond: 4.4,
+  runBandExitSpeedMetresPerSecond: 3.6,
+  bandBlendTauSeconds: 0.18,
+  bands: Object.freeze({
+    // Standing: no stride at all, so the stride length is only a placeholder and the breaths carry the pose.
+    idle: Object.freeze({
+      strideLengthMetres: 1.4,
+      hipPitchRad: 0,
+      legSwingAmplitudeRad: 0,
+      kneeFlexAmplitudeRad: 0,
+      armSwingRatio: 0,
+      forwardLeanRad: 0,
+      amplitudeRange: Object.freeze([0, 0.02]) as readonly [number, number],
+      cadenceRange: Object.freeze([0, 0]) as readonly [number, number],
+      cadenceSampleSpeedMetresPerSecond: 0,
+    }),
+    walk: Object.freeze({
+      strideLengthMetres: 1.4,
+      hipPitchRad: 0,
+      legSwingAmplitudeRad: 0.5,
+      kneeFlexAmplitudeRad: 0.65,
+      armSwingRatio: 0.6,
+      forwardLeanRad: 0,
+      amplitudeRange: Object.freeze([0.35, 0.5]) as readonly [number, number],
+      cadenceRange: Object.freeze([0.6, 1.2]) as readonly [number, number],
+      cadenceSampleSpeedMetresPerSecond: 1.2,
+    }),
+    run: Object.freeze({
+      strideLengthMetres: 2.0,
+      hipPitchRad: 0.12,
+      legSwingAmplitudeRad: 0.72,
+      kneeFlexAmplitudeRad: 0.85,
+      armSwingRatio: 0.6,
+      forwardLeanRad: 0.1,
+      amplitudeRange: Object.freeze([0.6, 0.75]) as readonly [number, number],
+      cadenceRange: Object.freeze([2.2, 3.4]) as readonly [number, number],
+      cadenceSampleSpeedMetresPerSecond: 5.6,
+    }),
+    // A shorter stride and a smaller swing than the walk — that half of ALIVE-7's crouch clause. The bend
+    // itself is PLY-007's authored `crouchPose` above and is not re-authored here (BD-5); what this row tunes
+    // is the stride showing through on the frames `towardsCrouch` has not saturated, which is also the only
+    // way this band is ever reached in-game — see F-3 on `crouchSpeedMps: 0`. `amplitudeRange` is accordingly
+    // the swing this row puts into the stride, read with the posture dialled to rest (see that field's note and
+    // gate A-1); the cadence range is the shipped pose's, since the phase is distance-driven and the stance
+    // cannot hide it.
+    crouch: Object.freeze({
+      strideLengthMetres: 0.9,
+      hipPitchRad: 0.22,
+      legSwingAmplitudeRad: 0.34,
+      kneeFlexAmplitudeRad: 0.45,
+      armSwingRatio: 0.4,
+      forwardLeanRad: 0,
+      amplitudeRange: Object.freeze([0.06, 0.15]) as readonly [number, number],
+      cadenceRange: Object.freeze([0.3, 1.2]) as readonly [number, number],
+      cadenceSampleSpeedMetresPerSecond: 0.5,
+    }),
+  }),
+
+  idleSecondBreathHz: 0.1,
+  idleSecondBreathPitchRad: 0.03,
 });
 
