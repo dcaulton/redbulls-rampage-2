@@ -102,13 +102,15 @@ record, binder and frames beside the canvas* — carries `diagnostics.ts` / `dia
 `preview.ts` / `preview.test.ts`, `main.ts` and `index.html`; `f9a65b4` — *test(e2e): run the designer
 smoke gate against its own dev server* — carries `playwright.config.ts`, `e2e/designer-smoke.spec.ts` and
 `e2e/README.md`; this record is the third commit. Every command below ran on that tree, not on a draft;
-`git diff --name-only main...HEAD` names exactly those files plus these two documents.
+`git diff --name-only main...HEAD` names exactly those files plus these two documents, eleven in all.
+Re-run once more on the committed tree: `lint=0`, `typecheck=0`, `test=0` (86 files / 1,924), designer
+`tsc=0`, designer `build=0` (193 modules), `git status` clean.
 
 **Unit — `pnpm test`.** 86 files / 1924 tests, exit 0. This app carries 6 files / 82 cases: `preview` 29
 (12 new), `diagnostics` 15 (all new), `state` 13, `dev-route` 12, `io` 9, `silhouette` 4.
 
-**Designer build.** `tsc --noEmit -p tsconfig.json` exit 0; `vite build` 193 modules in 2.30 s:
-`dist/index.html` 8.15 kB, `index-*.js` 997.88 kB, `three.webgpu` 744.41 kB, `gltf-loader` 47.05 kB.
+**Designer build.** `tsc --noEmit -p tsconfig.json` exit 0; `vite build` 193 modules, exit 0 (`index.html`
+8.15 kB, `index-*.js` 997.88 kB, `three.webgpu` 744.41 kB, `gltf-loader` 47.05 kB; 2.3–2.8 s across runs).
 
 **Lint / typecheck.** `eslint .` exit 0 across root, `packages/**` and `apps/**`; root `tsc -b` exit 0.
 
@@ -132,8 +134,9 @@ headless browser was not available to photograph the canvas, so the "a frame rep
 - [x] Docs updated — this packet, the `PACKETS.md` row, `e2e/README.md`
 - [ ] Smoke screenshot/video attached — **not ticked**: the only screenshot would come from
   `designer-smoke.spec.ts`'s own run, which did not happen
-- [x] No-touch paths untouched — six files in the diff, none in `packages/**`, `apps/web/**`,
-  `docs/context/**`
+- [x] No-touch paths untouched — eleven files in the diff: the app's six, `e2e/README.md`,
+  `e2e/designer-smoke.spec.ts`, `playwright.config.ts` and these two documents; none in
+  `packages/**`, `apps/web/**`, `docs/context/**`
 - [x] No new canon invented
 
 ## Findings (read these before touching the designer)
