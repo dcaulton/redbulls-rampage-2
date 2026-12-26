@@ -86,7 +86,10 @@ pnpm typecheck                          # all workspace projects + tsconfig.test
 pnpm test                               # vitest run → 86 files / 1924 tests, exit 0
 pnpm --filter @rbr2/character-designer typecheck   # tsc --noEmit → exit 0
 pnpm --filter @rbr2/character-designer build       # vite build → 193 modules, exit 0
-pnpm build                              # not run: apps/web is out of scope on this branch
+pnpm test:integration                   # vitest integration config → 20 files / 132 tests, exit 0
+pnpm content:validate                   # 15 files / 472 records, 0 errors, 3 warnings → exit 0
+pnpm assets:validate                    # 1 manifest / 2 entries, 0 errors, 0 warnings → exit 0
+pnpm build                              # assets:sync + apps/web → 131 modules, exit 0 (4.83 s)
 pnpm test:e2e                           # NOT run: no Chrome on this machine, empty ms-playwright cache
 ```
 
@@ -105,6 +108,17 @@ smoke gate against its own dev server* — carries `playwright.config.ts`, `e2e/
 `git diff --name-only main...HEAD` names exactly those files plus these two documents, eleven in all.
 Re-run once more on the committed tree: `lint=0`, `typecheck=0`, `test=0` (86 files / 1,924), designer
 `tsc=0`, designer `build=0` (193 modules), `git status` clean.
+
+**The rest of the template's gate set, on that same committed tree** (`/tmp/gates5.log`).
+`pnpm test:integration` — 20 files / 132 tests, exit 0 (the designer writes no app code, so this is the
+regression read: the game's integration suites are unchanged and still green). `pnpm content:validate`
+— 15 files / 472 records, 0 errors, 3 warnings, exit 0; the three warnings are the pre-existing dangling
+`vfx.steam_burst` / `vfx.stink_cloud` / `item.bottle_rocket` references in the pack, untouched by this
+packet. `pnpm assets:validate` — 1 manifest / 2 entries, 0 errors, 0 warnings, exit 0. `pnpm build` —
+`assets:sync` (5 files, 68,831 bytes) then `apps/web`'s `tsc --noEmit && vite build`, 131 modules, exit 0
+in 4.83 s. Neither content nor assets changed here; those two gates were run because the template asks
+for them, and they are green rather than skipped. `pnpm build` builds the *shell*, not the designer:
+07:25's rule that the dev-only app is never in that build is unchanged.
 
 **Unit — `pnpm test`.** 86 files / 1924 tests, exit 0. This app carries 6 files / 82 cases: `preview` 29
 (12 new), `diagnostics` 15 (all new), `state` 13, `dev-route` 12, `io` 9, `silhouette` 4.
@@ -128,6 +142,10 @@ headless browser was not available to photograph the canvas, so the "a frame rep
 - [x] Typecheck passes — `pnpm typecheck` exit 0; the designer's own `tsc --noEmit` exit 0
 - [x] Unit tests added and passing — 27 new (12 `preview.test.ts`, 15 `diagnostics.test.ts`), suite green
 - [x] Designer build passes — 193 modules, exit 0
+- [x] Integration suite passes — `pnpm test:integration` 20 files / 132 tests, exit 0
+- [x] Content / asset validation — `pnpm content:validate` (0 errors, 3 pre-existing warnings) and
+  `pnpm assets:validate` (0 errors) both exit 0, though neither pack changed
+- [x] Root build passes — `pnpm build` (`assets:sync` + `apps/web`) 131 modules, exit 0
 - [ ] Browser gate run — **not ticked**: the spec exists and is wired, but `pnpm test:e2e` could not run
   here for lack of Chrome; it must be run on CI or a dev box before merge
 - [x] Debug labels added — `window.__designer` plus `data-spin`, `data-reset`, `data-step`, `data-pose`
