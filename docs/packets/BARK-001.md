@@ -395,7 +395,8 @@ BARK-001 paid off. What is left is not audio's: `vfx.steam_burst` and `vfx.stink
 
 ## Deviations, and what was deliberately not touched
 
-`git diff --name-only origin/main...HEAD` lists fourteen files. Six of them are named owned paths in
+`git diff --name-only origin/main...HEAD` lists sixteen files, two of which are this packet's own records
+(`PACKETS.md`, `docs/packets/BARK-001.md`). Of the fourteen that do the work, six are named owned paths in
 `docs/ws4/01_sequence.md:212-219` — the two record files, the two schemas, `packages/content/src/index.ts`
 ("exports + registration") and `apps/web/src/boot.ts` ("wire it") — and a seventh,
 `tools/content-validate/src/pack.test.ts`, is the same list's "the validator's fixture for the two records". The
