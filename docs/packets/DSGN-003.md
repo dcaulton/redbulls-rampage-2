@@ -20,6 +20,7 @@ fixed only once the panel names the cause (D-766).
 - `apps/character-designer/src/preview.test.ts` — only where `previewCamera`'s yaw contract is asserted
   there (pure math, no WebGL)
 - `apps/character-designer/package.json` — only if the dev port needs pinning
+- `package.json` (root) — one script, `dev:designer`, the name a human types to start the dev server
 - `playwright.config.ts` — a second `webServer` on the designer's own port and a spec-level `baseURL`
 - `e2e/designer-smoke.spec.ts` (new), `e2e/README.md` (its counts)
 - `docs/packets/DSGN-003.md`, `PACKETS.md`
@@ -66,6 +67,8 @@ fixed only once the panel names the cause (D-766).
   `Auto-spin` toggle; any explicit move (drag, step, reset) pauses the idle spin.
 - Walk / run / crouch pose chips that hold an authored still on the rig and release on a second click.
 - `pnpm --filter @rbr2/character-designer build` unchanged in kind: typecheck + Vite build, 0 exit.
+- `pnpm dev:designer` at the root — the designer's dev server under a name, instead of a `--filter … exec
+  vite …` invocation a human has to remember.
 - `e2e/designer-smoke.spec.ts` — three cases on a designer `webServer`, reading the panel's own numbers.
 
 ## Acceptance tests
@@ -90,13 +93,20 @@ pnpm test:integration                   # vitest integration config → 20 files
 pnpm content:validate                   # 15 files / 472 records, 0 errors, 3 warnings → exit 0
 pnpm assets:validate                    # 1 manifest / 2 entries, 0 errors, 0 warnings → exit 0
 pnpm build                              # assets:sync + apps/web → 131 modules, exit 0 (4.83 s)
+pnpm dev:designer                       # root script: `vite` for this app on its own port (5174 free)
 pnpm test:e2e                           # NOT run: no Chrome on this machine, empty ms-playwright cache
 ```
 
-**Dev-route probe (run).** `pnpm --filter @rbr2/character-designer exec vite --port 4174 --host 127.0.0.1
---strictPort`, then `curl` the page, `/__rbr2__/char.schema.json`, `/__rbr2__/characters`, and a `POST`
-to `/__rbr2__/character-preview/build` with `char.schema.json`'s example renamed `char.preview_probe`:
-page 200, schema 200, three pack file names, and a 200 with a 45,312-byte glTF body. Nothing written to disk.
+**Dev-route probe (run), through `pnpm dev:designer`.** The root script is
+`pnpm --filter @rbr2/character-designer dev`, i.e. `vite` on the app's own `server.port`: 5174 when it is
+free, 5175 next, and so on, because the designer's config keeps `strictPort: false` — the gate's 4174 flags
+are the only thing that pins a port, and the script deliberately does not copy them. Started that way and
+`curl`ed at the URL Vite printed: page 200, `/__rbr2__/char.schema.json` 200, `/__rbr2__/characters` 200
+naming `generic_authorities.json` / `generic_students.json` / `roger.json`;
+`GET /__rbr2__/character-preview/build` answered 405 with its own `accepts POST only` line, and a `POST`
+carrying `roger.json`'s own `prefab` (filed as `char.preview_probe`) answered **200** with a 32,456-byte
+glTF body, 20 nodes, 484 triangles and 7 materials. Nothing was written to disk, and the server was
+killed afterwards — the next probe on a dead port gets `000`, so the reading above came from this process.
 
 ## Verification record (what was actually run, and what was seen)
 
@@ -173,6 +183,12 @@ headless browser was not available to photograph the canvas, so the "a frame rep
 5. **The idle spin starts on.** A page nobody has touched turns, so its first readout is whatever the
    last frame painted. The first explicit move pauses it — which is what makes a compared angle
    comparable.
+6. **`turntable.spinning` is frame-published too, and CI proved it.** The first CI run of this spec went
+   red one line after `data-spin`'s click: `publishDesigner()` runs in `onFrame`, so that read described
+   the frame painted *before* the click and answered `false` on a page whose next frame published `true`.
+   Every reading is polled now — `spinning`, and the angle it resumed from — and the case also asserts
+   the angle *moves*, because a button that only relabelled itself would pass a flag check and leave the
+   readout dead still.
 
 ## Deviations (paths the diff touched that the owned list did not name)
 1. **`apps/character-designer/index.html`** — the CSS rules for `.preview-controls`, the
@@ -183,7 +199,8 @@ headless browser was not available to photograph the canvas, so the "a frame rep
    2. `playwright.config.ts` is owned, so the change is in-scope; the row's wording is what was wrong.
 3. **`apps/character-designer/package.json` was not touched.** The port is pinned by the `webServer`
    command's `--port 4174 --strictPort` flags rather than a new `preview` script, which would have been a
-   second place to keep the number correct.
+   second place to keep the number correct. The convenience script went into the root manifest instead,
+   beside the root `dev` it mirrors, and it adds no flag to anything.
 4. **`preview.ts` grew a pose table although ANIM-002 owns gait.** The three `POSES` are authored stills
    (`walk`, `run`, `crouch`) built from `GaitPose` joint angles, not a second amplitude/phase model; they
    exist so a silhouette can be held while a hip width or an attachment is judged. A gait *curve* in the

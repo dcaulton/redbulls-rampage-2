@@ -16,7 +16,8 @@ panel (D-766), the turntable's readout and steps, and the walk/run/crouch pose h
 `baseURL` is not the game's.
 
 ```bash
-pnpm build && pnpm test:e2e                        # → 24 passed (~3 min; 21 won the build, 3 the designer)
+pnpm build && pnpm test:e2e                        # → 24 passed (~2 min; 21 won the build, 3 the designer)
+pnpm dev:designer                                  # the designer's own dev server, by hand (5174)
 pnpm exec playwright test --grep "cutscene"        # one test
 pnpm exec playwright test --grep "character"       # the RNDR-005 spec
 pnpm exec playwright test e2e/visual-smoke.spec.ts # RNDR-006's ten gates on their own
@@ -32,6 +33,11 @@ tested; and `vite dev` for the designer on port 4174 (or `RBR2_E2E_DESIGNER_PORT
 because the designer is never built (07:25). The dev server is not laziness: the build route the page
 paints through lives in `configureServer`, and `vite preview` has no `ssrLoadModule` to serve it — under
 preview the panel says `binder failed` on a perfectly healthy app. When in doubt, build the game again.
+
+To open the designer by hand, `pnpm dev:designer` (root script; it is
+`pnpm --filter @rbr2/character-designer dev`) starts the same server on the app's own port, 5174 — 5175
+if that one is taken. The gate keeps 4174, so a dev server left running beside it never steals the port
+the spec is pointed at.
 
 ## The twenty-four assertions
 
@@ -85,13 +91,15 @@ flag all come from the preview's `stats()` after a paint.
 | Test | What it proves |
 | --- | --- |
 | the designer paints a frame and every stage reports what it actually saw | a canvas with non-zero client size, `__designer.diagnostics.frames > 0` (ALIVE-6's proxy), and `schema` / `record` / `binder` all `ok` on Roger — the panel's `ok`, not the test's assumption (D-766) |
-| the turntable resets to 0° and its ±15° steps land on exact, wrapped degrees | 0 → 15 → 30 → 15 → 0 through `+15°`, `−15°`, `Reset`, then a step from a forced 345° wraps to 0°, with the `<output>` readout and `yawDegrees` polled until they agree — a click snapshots before `onFrame` repaints otherwise |
+| the turntable resets to 0° and its ±15° steps land on exact, wrapped degrees | 0 → 15 → 30 → 15 → 0 through `+15°`, `−15°`, `Reset`, then a step from a forced 345° wraps to 0°, with the `<output>` readout and `yawDegrees` polled until they agree — a click snapshots before `onFrame` repaints otherwise. The last leg resumes the idle spin and asserts both halves the same way: `spinning` is polled until `true`, and the angle must leave the 345° it resumed from, because a button that only relabelled itself would pass a flag check and leave the readout dead still |
 | a held pose survives frames, and clicking its chip again releases it | `data-pose="walk"` sets `pose.id === "walk"` and `pose.applied === true` on the rig, keeps both across a later frame, and a second click returns `id` to `null`; a chip whose id differs from `applied` would be a pose the panel claimed and nothing wrote |
 
 **Read before "fixing" a red designer run:** the readout, the pressed states and `__designer` are written
 in `onFrame` by `previewControls.sync()` and `publishDesigner()`, not by the click handler. A finished
-`page.click()` is therefore not a finished assertion — poll the pair, and remember the idle auto-spin
-turns the page on its own until the first `step`, `reset` or drag pauses it.
+`page.click()` is therefore not a finished assertion — poll every reading, `turntable.spinning` included:
+the first CI run of this spec went red on exactly that, reading `spinning` as `false` on a page whose
+next frame published `true` (finding 6 in [the packet](../docs/packets/DSGN-003.md)). And remember the
+idle auto-spin turns the page on its own until the first `step`, `reset` or drag pauses it.
 
 ## Three things that make this gate fragile — read before "fixing" a red run
 

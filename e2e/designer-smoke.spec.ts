@@ -155,9 +155,14 @@ test("the turntable resets to 0° and its ±15° steps land on exact, wrapped de
 
   await page.locator(".preview-controls button[data-reset]").click();
   await expect.poll(async () => (await readHandle(page))?.turntable.yawDegrees, { timeout: 15_000 }).toBe(0);
-  expect((await readHandle(page))?.turntable.spinning).toBe(false);
   // The readout repaints inside the frame loop, not inside the click handler, so it is polled too.
   await expect.poll(async () => shownDegrees(page), { timeout: 15_000 }).toBe(0);
+  // `spinning` is published in the same `onFrame` pass as the angle, so a read taken the instant the
+  // click returns is still describing the frame painted *before* it. CI caught exactly that: the read
+  // was `false` on a page that had resumed spinning one frame later.
+  await expect
+    .poll(async () => (await readHandle(page))?.turntable.spinning, { timeout: 15_000 })
+    .toBe(false);
 
   const forward = page.locator('.preview-controls button[data-step="1"]');
   await forward.click();
@@ -177,10 +182,17 @@ test("the turntable resets to 0° and its ±15° steps land on exact, wrapped de
   await expect.poll(async () => shownDegrees(page), { timeout: 15_000 }).toBe(345);
   expect((await readHandle(page))?.turntable.yawDegrees).toBeCloseTo(345, 6);
 
-  // The button that restarts the idle spin still works, and it is the only thing that does start it:
-  // a click on it turns spinning on without moving the angle that was just chosen.
+  // The button that restarts the idle spin still works, and it is the only thing that does start it.
+  // Both halves are polled for the reason finding 3 gives: `spinning` is `onFrame`'s reading, and the
+  // angle it resumed from has to start moving rather than staying at the last chosen 345° — a button
+  // that only relabelled itself would pass a flag assertion and leave the readout dead still.
   await page.locator(".preview-controls button[data-spin]").click();
-  expect((await readHandle(page))?.turntable.spinning).toBe(true);
+  await expect
+    .poll(async () => (await readHandle(page))?.turntable.spinning, { timeout: 15_000 })
+    .toBe(true);
+  await expect
+    .poll(async () => (await readHandle(page))?.turntable.yawDegrees, { timeout: 15_000 })
+    .not.toBe(345);
 });
 
 test("a held pose survives frames, and clicking its chip again releases it", async ({ page }) => {

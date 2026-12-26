@@ -36,7 +36,7 @@ const CHANNEL = process.env.RBR2_E2E_CHANNEL ?? "chrome";
  * 4174 is `apps/character-designer/vite.config.ts`'s `preview.port`, which this gate does **not** use —
  * see the second `webServer` entry for why the designer is driven from `vite dev`. Its dev server's own
  * default is 5174, so the gate is the only thing that wants 4174 and a developer running
- * `pnpm --filter @rbr2/character-designer dev` beside it is never fighting for the port.
+ * `pnpm dev:designer` beside it is never fighting for the port.
  */
 const DESIGNER_PORT = Number(process.env.RBR2_E2E_DESIGNER_PORT ?? 4174);
 /** What `e2e/designer-smoke.spec.ts` pins as its own `baseURL`, since `use.baseURL` above is the game's. */
