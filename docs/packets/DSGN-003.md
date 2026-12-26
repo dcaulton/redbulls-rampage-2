@@ -150,8 +150,10 @@ line after clicking `data-spin` and got `false`, because `publishDesigner()` wri
 not started. `8dcc02a` polls `spinning` and the angle it resumed from; CI **51962193495** on `8dcc02a`
 completed **`success`**, with "Browser smoke (Playwright, WebGL2 on the runner's Chrome)" green and every
 other step green beside it (asset sync and check, lint, typecheck, unit, integration, content, assets,
-build, the container skip, and both artifact uploads). That run is the browser gate this packet claims;
-this laptop is why the claim is CI's.
+build, the container skip, and both artifact uploads). The paperwork commits after it are docs-only and
+re-ran the same gate on the same tree: **51964526887** on `89e96f4` is green in those same twenty steps,
+browser smoke among them, so the claim holds at the branch tip as well. That run is the browser gate this
+packet claims; this laptop is why the claim is CI's.
 
 **Manual smoke — partially run.** The dev page answers 200 through `pnpm dev:designer`, and the three
 content routes and the build route answer as recorded above; there is no browser here to photograph the
@@ -167,8 +169,9 @@ behind it, not a screenshot.
 - [x] Content / asset validation — `pnpm content:validate` (0 errors, 3 pre-existing warnings) and
   `pnpm assets:validate` (0 errors) both exit 0, though neither pack changed
 - [x] Root build passes — `pnpm build` (`assets:sync` + `apps/web`) 131 modules, exit 0
-- [x] Browser gate run — 25/25 green on CI **51962193495** (`8dcc02a`), after CI **51956849494** on
-  `b01b609` went red 24/1 on the spin flag — Finding 6; not runnable here for lack of Chrome
+- [x] Browser gate run — 25/25 green on CI **51962193495** (`8dcc02a`) and again on **51964526887**
+  (`89e96f4`), after CI **51956849494** on `b01b609` went red 24/1 on the spin flag — Finding 6; not
+  runnable here for lack of Chrome
 - [x] Debug labels added — `window.__designer` plus `data-spin`, `data-reset`, `data-step`, `data-pose`
 - [x] Docs updated — this packet, the `PACKETS.md` row, `e2e/README.md`
 - [ ] Smoke screenshot/video attached — **not ticked**: CI uploads the gate's artifacts (the run above
