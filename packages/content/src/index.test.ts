@@ -26,6 +26,8 @@ import {
   SHIPPED_ZONES,
   SHIPPED_PROPS,
   SHIPPED_CHARACTERS,
+  SHIPPED_BARKS,
+  SHIPPED_CUES,
 } from "./index";
 
 const kindsWithSchema = CONTENT_RECORD_KINDS.filter((entry) => entry.schema !== null);
@@ -82,7 +84,7 @@ describe("CONTENT_RECORD_KINDS — content-ID grammar", () => {
 });
 
 describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
-  it("ships a schema for exactly the six record kinds the pack carries today", () => {
+  it("ships a schema for exactly the eight record kinds the pack carries today", () => {
     expect(kindsWithSchema.map((entry) => entry.kind)).toEqual([
       "zone",
       "prop",
@@ -92,6 +94,12 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
       // CUT-001 authored cutscene.schema.json as the JSON-Schema mirror of
       // packages/cutscene/src/timeline.ts, the only timeline parser.
       "cutscene",
+      // BARK-001 (D-753): the two audio-id kinds. Before this packet `bark.` was declared but had no
+      // data and no schema, and `cue.` was the one prefix the CLI reported as uncovered — the pack
+      // named cue sounds in `audioCueIds` that nothing shape-checked. Both are data now, so both need
+      // a schema, or a malformed bark record would read as a pass rather than a failure.
+      "bark",
+      "cue",
     ]);
     // Schema files are named after the content-ID prefix, not after the kind stem:
     // `tools/content-validate/src/schemas.ts` resolves a record through `schemaKindForPrefix`, so a
@@ -102,7 +110,10 @@ describe("CONTENT_SCHEMA_FILES — schema coverage", () => {
   });
 
   it("leaves every unauthored kind explicitly schema-less instead of covered", () => {
-    expect(kindsWithoutSchema.map((entry) => entry.kind)).toEqual(["stunt", "challenge", "bark"]);
+    // `bark` leaves this list in BARK-001: the kind has data and a schema now. What is left is the two
+    // kinds still waiting on STUN-001 and CHAL-001 — declared directories, no records, and a deliberate
+    // `null` so a missing schema cannot read as "checked and fine".
+    expect(kindsWithoutSchema.map((entry) => entry.kind)).toEqual(["stunt", "challenge"]);
   });
 
   it("declares the manifest schema once plus one file per covered kind", () => {
@@ -147,9 +158,16 @@ const SHIPPED_ACCESSORS = [
   // The kind stem is `character`; its content-id prefix is `char` — the one kind where the two
   // words differ (index.ts's naming rule), which is why the prefix is read from the declaration.
   { name: "SHIPPED_CHARACTERS", kind: "character", records: SHIPPED_CHARACTERS },
+  // BARK-001 (D-753): the two audio kinds. They join the table rather than getting their own test
+  // because the dispatcher reads them the same way the world reads zones — a raw record list handed
+  // to one consumer, which must be frozen, non-empty, and prefixed.
+  { name: "SHIPPED_BARKS", kind: "bark", records: SHIPPED_BARKS },
+  { name: "SHIPPED_CUES", kind: "cue", records: SHIPPED_CUES },
 ] as const;
 
-describe("SHIPPED_ZONES / SHIPPED_PROPS / SHIPPED_CHARACTERS — the runtime's view of the pack", () => {
+describe(
+  "SHIPPED_ZONES / SHIPPED_PROPS / SHIPPED_CHARACTERS / SHIPPED_BARKS / SHIPPED_CUES — the runtime's view of the pack",
+  () => {
   it("every accessor is frozen and non-empty", () => {
     for (const entry of SHIPPED_ACCESSORS) {
       expect(Object.isFrozen(entry.records), entry.name).toBe(true);
@@ -192,6 +210,38 @@ describe("SHIPPED_ZONES / SHIPPED_PROPS / SHIPPED_CHARACTERS — the runtime's v
         expect(seen.has(id), `${entry.name}: duplicate id ${id}`).toBe(false);
         seen.add(id);
       }
+    }
+  });
+
+  it("gives the audio kinds the fields the dispatcher asks for", () => {
+    // apps/web/src/prank-audio-wiring.ts reads exactly these: a cue's id and bus, a bark's id, copy and
+    // speaker. `@rbr2/content` stays data-only — it never plays a sound — so the promise that the
+    // records carry what the one consumer needs has to be pinned with the records. bark.schema.json
+    // and cue.schema.json enforce it for the CLI; this reads it off the exported arrays instead of off
+    // the files, because this package may not use `node:fs`.
+    for (const bark of SHIPPED_BARKS) {
+      const id = String(bark.id);
+      // Authored copy is the difference between a bark record and a bare audio id (D-753) — without it
+      // the record is a filename with a namespace on it, which is what this packet replaced.
+      expect(typeof bark.text, `${id} carries authored copy`).toBe("string");
+      expect(String(bark.text).length, `${id}'s copy is not empty`).toBeGreaterThan(0);
+      // The speaker is a CharacterId, so pass 4 of the validator refuses a line no shipped character
+      // can say. The generic tier is the intended speaker: 02:30-34's `char.generic_student` role is
+      // literally "Ambient crowd, reactions".
+      expect(String(bark.speaker), `${id} is spoken by a character record`).toMatch(/^char\./);
+      // D-753's point in one assertion: the record's id *is* the audio id `IAudio.playBark` is asked
+      // for, so the record and the recording share one address.
+      expect(String(bark.assetId), `${id} names its own audio asset`).toBe(id);
+    }
+    for (const cue of SHIPPED_CUES) {
+      const id = String(cue.id);
+      // The seven strips `@rbr2/audio` owns (packages/shared/src/audio.ts). A cue naming anything else
+      // routes nowhere, so the vocabulary is pinned here rather than leaning on the adapter's default.
+      expect(
+        ["master", "music", "sfx", "bark", "redbulls", "ui", "ambience"],
+        `${id} plays on a bus the mixer has`,
+      ).toContain(String(cue.bus));
+      expect(String(cue.assetId), `${id} names its own audio asset`).toBe(id);
     }
   });
 });

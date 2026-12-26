@@ -47,7 +47,11 @@ describe("loadContentSchemas — shipped schemas", () => {
   it("loads every schema file in packages/content/schemas", () => {
     expect(shipped.loaded).toBe(true);
     expect(shipped.files).toEqual([
+      // BARK-001 (D-753) adds the two audio-id kinds: bark.schema.json and cue.schema.json, each named
+      // for its content-ID prefix like every other schema file here.
+      "bark.schema.json",
       "char.schema.json",
+      "cue.schema.json",
       "cutscene.schema.json",
       "flag.schema.json",
       "manifest.schema.json",
@@ -60,7 +64,9 @@ describe("loadContentSchemas — shipped schemas", () => {
 
   it("registers one validator per kind, named by the file stem", () => {
     expect([...shipped.byKind.keys()].sort()).toEqual([
+      "bark",
       "char",
+      "cue",
       "cutscene",
       "flag",
       "manifest",
@@ -95,10 +101,21 @@ describe("loadContentSchemas — shipped schemas", () => {
   });
 
   it("returns null for an id outside the content grammar and for an unregistered kind", () => {
-    // `cue.` is valid content grammar (05) but has no schema file yet, so the caller has to be
-    // able to tell "no schema" from "schema says fine" — see uncoveredPrefixes in the report.
-    expect(schemaForContentId(shipped, "cue.lobby_ambience")).toBeNull();
+    // `stunt.` is valid content grammar (05) and has no schema file yet, so the caller has to be able to
+    // tell "no schema" from "schema says fine" — see uncoveredPrefixes in the report. BARK-001 takes
+    // `cue.` and `bark.` off this list: both now have a schema file, and `cue.lobby_ambience` resolving
+    // is covered by the test above.
+    expect(schemaForContentId(shipped, "stunt.rail_grind")).toBeNull();
     expect(schemaForContentId(shipped, "bleachers")).toBeNull();
+  });
+
+  it("resolves the two audio kinds BARK-001 adds", () => {
+    // D-753 addresses both of these by id from a prank record, so both are shape-checked data now that
+    // the react and effect stages can point at them.
+    expect(schemaForContentId(shipped, "bark.student_laugh")?.kind).toBe("bark");
+    expect(schemaForContentId(shipped, "bark.student_laugh")?.validate).toBe(shipped.byKind.get("bark"));
+    expect(schemaForContentId(shipped, "cue.cartoon_fart")?.kind).toBe("cue");
+    expect(schemaForContentId(shipped, "cue.cartoon_fart")?.validate).toBe(shipped.byKind.get("cue"));
   });
 
   it("anchors its default to the repo, not the working directory", () => {
@@ -898,6 +915,107 @@ describe("prank.schema.json — the prank kind (PRNK-001)", () => {
     expect(check(prankRecord({ id: "prank.PullMyFinger" })).ok).toBe(false);
     expect(check(prankRecord({ triggersWhen: "crowd_present" })).ok).toBe(false);
     expect(check(prankRecord({ cooldownSeconds: -1 })).ok).toBe(false);
+  });
+});
+
+describe("bark.schema.json / cue.schema.json — the audio kinds (BARK-001)", () => {
+  const shipped = loadContentSchemas(repoDefaultSchemaDir());
+
+  /** The smallest record `bark.schema.json` accepts — a line the ambient crowd can say. */
+  const barkRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "bark.student_laugh",
+    displayName: "Student Laugh",
+    debugLabel: "STUDENT_LAUGH",
+    speaker: "char.generic_student",
+    text: "Did he just— oh, that's terrible.",
+    ...over,
+  });
+
+  /** The smallest record `cue.schema.json` accepts: one impact sound on the strip gags live on. */
+  const cueRecord = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: "cue.cartoon_fart",
+    displayName: "Cartoon Fart",
+    debugLabel: "CARTOON_FART",
+    bus: "sfx",
+    ...over,
+  });
+
+  /** Both verdicts at once: the shape-check plus the field paths the report would print. */
+  function check(kind: "bark" | "cue", record: Record<string, unknown>): { ok: boolean; details: string[] } {
+    const id = kind === "bark" ? "bark.student_laugh" : "cue.cartoon_fart";
+    const validate = schemaForContentId(shipped, id)?.validate;
+    if (validate === undefined) throw new Error(`${kind}.schema.json is not registered for prefix ${kind}.`);
+    const ok = validate(record);
+    return { ok, details: formatSchemaErrors(validate.errors) };
+  }
+
+  it("shape-checks a bark and refuses an id that is not a BarkId", () => {
+    // BARK-001's premise is that the id does double duty — the react stage's reference and the
+    // recording's address — so the grammar is the load-bearing field. A bare slug and a capitalised id
+    // are the two ways a hand-authored file drifts off the D-813 grammar; `cue.` on a bark would make
+    // a prank's reactSteps resolve to the wrong kind of record entirely.
+    expect(check("bark", barkRecord()).ok).toBe(true);
+    expect(check("bark", barkRecord({ id: "student_laugh" })).ok).toBe(false);
+    expect(check("bark", barkRecord({ id: "bark.StudentLaugh" })).ok).toBe(false);
+    expect(check("bark", barkRecord({ id: "cue.student_laugh" })).ok).toBe(false);
+  });
+
+  it("demands a speaker and copy, and refuses a bark that is only an audio id", () => {
+    // The two required fields that make this kind a record rather than a filename (D-753). Without
+    // `speaker` there is nobody to address the line to; without `text` the pack holds a slot in an
+    // audio manifest, which is exactly the state this packet retires.
+    const noSpeaker = { ...barkRecord() } as Record<string, unknown>;
+    delete noSpeaker.speaker;
+    expect(check("bark", noSpeaker).ok).toBe(false);
+    const noText = { ...barkRecord() } as Record<string, unknown>;
+    delete noText.text;
+    expect(check("bark", noText).ok).toBe(false);
+    expect(check("bark", barkRecord({ text: "" })).ok).toBe(false);
+    // The speaker is a CharacterId rather than a name, because the point is that the validator can go
+    // and look for it — pass 4 refuses a line no shipped character can say. `char.roger` is legal: the
+    // player gets reaction lines too, and this schema is not where the pack decides who speaks.
+    expect(check("bark", barkRecord({ speaker: "Randy" })).ok).toBe(false);
+    expect(check("bark", barkRecord({ speaker: "npc.17" })).ok).toBe(false);
+    expect(check("bark", barkRecord({ speaker: "char.roger" })).ok).toBe(true);
+  });
+
+  it("keeps a cue's bus inside the strips @rbr2/audio builds", () => {
+    // packages/shared/src/audio.ts owns the seven names and the adapter refuses anything else at
+    // runtime, so a bus outside the enum would be a record that can never play. `sfx` is that package's
+    // default for a cue with no bus, and the schema still requires the field — the pack says which
+    // strip a sound belongs to instead of inheriting one by omission.
+    expect(check("cue", cueRecord()).ok).toBe(true);
+    for (const bus of ["master", "music", "bark", "redbulls", "ui", "ambience"]) {
+      expect(check("cue", cueRecord({ bus })).ok).toBe(true);
+    }
+    expect(check("cue", cueRecord({ bus: "prank" })).ok).toBe(false);
+    expect(check("cue", cueRecord({ bus: "SFX" })).ok).toBe(false);
+    const noBus = { ...cueRecord() } as Record<string, unknown>;
+    delete noBus.bus;
+    expect(check("cue", noBus).ok).toBe(false);
+  });
+
+  it("marks a held sound as a loop without inventing a second kind", () => {
+    // `cue.fire_bell_loop` is audio that does not stop by itself. IAudio.playCue has no loop control
+    // yet, so `loop` is authored intent for the audio packet that adds the switch — a boolean on the
+    // one kind, not a `cue.loop.*` namespace beside it.
+    expect(check("cue", cueRecord({ id: "cue.fire_bell_loop", loop: true })).ok).toBe(true);
+    expect(check("cue", cueRecord({ loop: false })).ok).toBe(true);
+    expect(check("cue", cueRecord({ loop: "yes" })).ok).toBe(false);
+  });
+
+  it("refuses an unknown field and a debug label outside the overlay's grammar", () => {
+    // `additionalProperties: false` is the rule every schema file here runs: a field nothing loads is a
+    // gate failure, not data a future packet might want. A volume on a content record is also the wrong
+    // layer — the mixer owns levels, and a per-record gain would be a second, undocumented mixer.
+    expect(check("bark", barkRecord({ volumeDb: -3 })).ok).toBe(false);
+    expect(check("cue", cueRecord({ volume: 0.5 })).ok).toBe(false);
+    expect(check("bark", barkRecord({ debugLabel: "student_laugh" })).ok).toBe(false);
+    expect(check("cue", cueRecord({ debugLabel: "cartoon fart" })).ok).toBe(false);
+    // `assetId` is the escape hatch for a recording filed under a different id, and it stays inside the
+    // kind's own grammar so the dispatcher's fallback (`assetId ?? id`) cannot aim at another kind.
+    expect(check("cue", cueRecord({ assetId: "cue.cartoon_fart_v2" })).ok).toBe(true);
+    expect(check("bark", barkRecord({ assetId: "cue.student_laugh" })).ok).toBe(false);
   });
 });
 
