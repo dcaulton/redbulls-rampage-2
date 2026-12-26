@@ -17,6 +17,11 @@
  *  - **angles are absolute, never accumulated.** `stepGait` derives a pose from state and never reads a
  *    node, and the walk phase — the only accumulator — is wrapped into `[0, 2π)` every frame.
  *
+ * `ANIM-002` added the third thing a gait needs on top of those two: *which gait*. A walk, a run and a crouch
+ * are one integrator read against four rows of `tuning.bands` (`GaitBand`), selected by the speed actually
+ * travelled and the stance actually told — `gaitBandOf` picks the row, `state.runBlend` and `state.stanceBlend`
+ * cross-fade between rows inside the phase integrator, and nothing about that swaps a cycle or imports a clip.
+ *
  * The sign conventions are the ones written down in `joints.ts` (pitch forward, yaw left, roll left), and
  * every constant comes from `tuning.ts`: the numbers in this file are `π`, `2π` and the geometry of one
  * cycle.
@@ -24,7 +29,12 @@
 
 import type { CharacterStance, Quaternion, Vector3 } from "@rbr2/shared";
 
-import { LOCOMOTION_TUNING, type BipedJoint, type LocomotionTuning } from "./tuning";
+import {
+  LOCOMOTION_TUNING,
+  type BipedJoint,
+  type GaitBand,
+  type LocomotionTuning,
+} from "./tuning";
 
 /** One full turn, in radians. */
 const TAU = Math.PI * 2;
@@ -136,6 +146,47 @@ export function gaitBlendOf(
   const span = tuning.idleBlendWalkSpeed - tuning.idleBlendIdleSpeed;
   if (span <= 0) return speedMetresPerSecond >= tuning.idleBlendWalkSpeed ? 1 : 0;
   return clamp01((speedMetresPerSecond - tuning.idleBlendIdleSpeed) / span);
+}
+
+/**
+ * Which band of the gait table a body is animated from (`ANIM-002`, ALIVE-7, D-759) — the row that supplies
+ * this frame's stride, swing and pitches. A running body is the same integrator with a longer stride, not a
+ * second animation set.
+ *
+ * Three rules, in this order, and the order is the point:
+ *  - **the stance outranks the speed.** A crouch is *told* and a speed is *guessed* from the pose stream, and
+ *    PLY-007's S-4 is exactly the case where the guess is wrong: a knockback slides a bent body along and the
+ *    estimator reports a walk. Posture wins over the estimate, every frame.
+ *  - **a stopped body is idle, whatever the band it is leaving.** The threshold is `idleBlendIdleSpeed`, the
+ *    same tuned number `gaitBlendOf` ramps on, so the two speed-keyed mechanisms can never disagree about when
+ *    a character has stopped moving.
+ *  - **the run boundary has a window, and the body's own history picks a row inside it.** Between
+ *    `runBandExitSpeedMetresPerSecond` and `runBandEnterSpeedMetresPerSecond` a body keeps the band it had;
+ *    without that, a speed that hovered there would flip the stride every frame and pump the whole silhouette
+ *    at the frame rate. `wasRunning` is the caller's previous band — per character, never a latch shared
+ *    between two of them.
+ */
+export function gaitBandOf(
+  speedMetresPerSecond: number,
+  stance: CharacterStance = "stand",
+  wasRunning = false,
+  tuning: LocomotionTuning = LOCOMOTION_TUNING,
+): GaitBand {
+  if (stance === "crouch") return "crouch";
+  if (!finite(speedMetresPerSecond) || speedMetresPerSecond < tuning.idleBlendIdleSpeed) return "idle";
+  if (speedMetresPerSecond >= tuning.runBandEnterSpeedMetresPerSecond) return "run";
+  if (wasRunning && speedMetresPerSecond > tuning.runBandExitSpeedMetresPerSecond) return "run";
+  return "walk";
+}
+
+/**
+ * One frame's step towards a target, clamped so a hand-edited tuning row cannot overshoot the row it is
+ * heading for. Distinct from `smoothTowards`: this is a plain mix of two tuning rows, and the ease is applied
+ * to the *mix coefficient* by the caller, not to the number coming out of it.
+ */
+function mixToward(from: number, to: number, amount: number): number {
+  if (!(amount > 0)) return from;
+  return from + (to - from) * (amount > 1 ? 1 : amount);
 }
 
 /** Time-based exponential smoothing: frame-rate independent, and it never overshoots its target. */
@@ -263,6 +314,11 @@ export interface GaitState {
   walkPhase: number;
   /** Idle cycle phase in `[0, 2PI)`; advances with time, so a stopped character keeps breathing. */
   idlePhase: number;
+  /**
+   * Second-breath cycle phase in `[0, 2PI)` (`ANIM-002` D-759); advances with time at `idleSecondBreathHz`.
+   * Its own accumulator, not a multiple of `idlePhase`, so the two idle rhythms never lock into step.
+   */
+  idleSecondPhase: number;
   /** Smoothed idle-to-walk blend, so a character does not snap into a stride on its first step. */
   blend: number;
   /**
@@ -273,11 +329,36 @@ export interface GaitState {
    * as an argument to {@link stepGait} and only its *easing* is stored here.
    */
   stanceBlend: number;
+  /**
+   * The band of the gait table this character is currently animated from (`ANIM-002`).
+   *
+   * Only here because the run boundary is a window rather than a line: the frame that has to decide whether
+   * 2.2 m/s is a fast walk or a slow run needs to know which side of that window the character was on last
+   * frame. It lives per instance for the same reason `walkPhase` does — two characters crossing the boundary
+   * in opposite directions must not see each other's answer.
+   */
+  band: GaitBand;
+  /**
+   * Smoothed walk-to-run blend in `[0, 1]`, eased on `bandBlendTauSeconds` towards `band === "run"`.
+   *
+   * The band is a decision and this is the cross-fade, so a switch of rows eases the silhouette across instead
+   * of changing the stride length under a cycle that is already running. `stanceBlend` has the same job for
+   * the crouch row; `blend` is ANIM-001's and mixes stride against idle, which is a different question.
+   */
+  runBlend: number;
 }
 
-/** A fresh state: both phases at zero, fully idle, standing. */
+/** A fresh state: both phases at zero, fully idle, standing, in the idle band at the walk stride. */
 export function createGaitState(): GaitState {
-  return { walkPhase: 0, idlePhase: 0, blend: 0, stanceBlend: 0 };
+  return {
+    walkPhase: 0,
+    idlePhase: 0,
+    idleSecondPhase: 0,
+    blend: 0,
+    stanceBlend: 0,
+    band: "idle",
+    runBlend: 0,
+  };
 }
 
 /**
@@ -285,10 +366,17 @@ export function createGaitState(): GaitState {
  *
  * The shape of the calculation, and why each piece is where it is:
  *
- *  - **Phase.** `walkPhase += 2PI * travelled / stride`. Distance-driven, so the step rate follows the
- *    speed and the amplitude does not have to (AD-1). `travelled` is a plain sum of planar distances, so
- *    a stationary character adds zero and the phase simply does not move - there is no division by speed
- *    anywhere in this function, which is the whole of the NaN-at-zero-speed clause.
+ *  - **Phase.** `walkPhase += 2PI * travelled / stride`, where `stride` is this frame's stride *row* — see the
+ *    band note below. Distance-driven, so the step rate follows the speed and the amplitude does not have to
+ *    (AD-1). `travelled` is a plain sum of planar distances, so a stationary character adds zero and the phase
+ *    simply does not move - there is no division by speed anywhere in this function, which is the whole of the
+ *    NaN-at-zero-speed clause.
+ *  - **Bands** (`ANIM-002` / D-759 / ALIVE-7) pick which row of the tuning table the stride, the swing and the
+ *    two pitches come from, by the speed actually travelled and the stance actually told. A run is the same
+ *    integrator with a longer stride and a bigger swing, not a second gait: `gaitBandOf` chooses a row,
+ *    `state.runBlend` cross-fades to it on `bandBlendTauSeconds`, and because the cross-fade happens *here*,
+ *    inside the phase integrator, a band change never drops or rewinds the cycle already in progress - every
+ *    stride in the table is positive, so the phase advance keeps the sign of the metres travelled.
  *  - **Swing.** Thighs are `sin(phase)` and `sin(phase + PI)` - opposite legs at opposite phases, which
  *    is ALIVE-4's "counter-swing" - scaled by the speed ramp. The knee is a rectified half-cycle of the
  *    same wave, so it bends only on the leg that is behind it and only backwards, which is all a rigid rig
@@ -303,7 +391,9 @@ export function createGaitState(): GaitState {
  *    rather than a head that has spun round.
  *  - **Idle** is breathing plus a slow head drift, always computed, then mixed by `blend`. Mixing rather
  *    than switching means the crossover has no discontinuity to hide, and the V-3 test asserts the walk
- *    terms vanish at speed 0 while the breath does not.
+ *    terms vanish at speed 0 while the breath does not. There are two breaths, not one sine: the torso at
+ *    `idleBreathHz` and, since `ANIM-002`'s D-759 clause that a stopped crowd must not be "frozen in one
+ *    sine", a slower pelvis at `idleSecondBreathHz`, gated by `1 - blend` exactly as the head drift is.
  */
 export function stepGait(
   state: GaitState,
@@ -314,7 +404,6 @@ export function stepGait(
 ): GaitPose {
   const step = dt > 0 && finite(dt) ? dt : 0;
 
-  state.walkPhase = wrapPhase(state.walkPhase + (TAU * motion.travelledMetres) / tuning.strideLengthMetres);
   state.idlePhase = wrapPhase(state.idlePhase + TAU * tuning.idleBreathHz * step);
   state.blend = smoothTowards(
     state.blend,
@@ -332,22 +421,90 @@ export function stepGait(
     tuning.crouchBlendTauSeconds,
     step,
   );
+  // ANIM-002 BD-2/BD-3: which row of the band table this body is animated from, and BD-4: how far across to
+  // it this frame's silhouette has eased. `state.band` is the hysteresis memory, and it is per character for
+  // the same reason the phase is — two bodies crossing the run boundary in opposite directions must not see
+  // each other's answer. The stance is inside `gaitBandOf`, not beside it, because posture outranks estimate.
+  state.band = gaitBandOf(motion.speedMetresPerSecond, stance, state.band === "run", tuning);
+  state.runBlend = smoothTowards(
+    state.runBlend,
+    state.band === "run" ? 1 : 0,
+    tuning.bandBlendTauSeconds,
+    step,
+  );
+
+  // The band resolves to a stride length *before* the phase is integrated, because in a distance-driven gait
+  // the stride is what a metre is worth (AD-1). Mixing it here rather than swapping it between rows is what
+  // lets a body change band mid-cycle without dropping or rewinding part of that cycle: what reaches the
+  // integrator is always one of the table's strides or a mix between two of them, so it is always positive, so
+  // the phase advance keeps the sign of the metres travelled however the band moved (gate A-5). The
+  // `stanceBlend` half gives the crouch row the same treatment PLY-007 already gives the posture, which is why
+  // a crouched body's stride eases in step with its bend.
+  const walkBand = tuning.bands.walk;
+  const runBand = tuning.bands.run;
+  const crouchBand = tuning.bands.crouch;
+  const strideLengthMetres = mixToward(
+    mixToward(walkBand.strideLengthMetres, runBand.strideLengthMetres, state.runBlend),
+    crouchBand.strideLengthMetres,
+    state.stanceBlend,
+  );
+  state.walkPhase = wrapPhase(state.walkPhase + (TAU * motion.travelledMetres) / strideLengthMetres);
 
   const swing = Math.min(1, motion.speedMetresPerSecond / tuning.fullSwingSpeedMetresPerSecond);
-  const legAmplitude = tuning.legSwingAmplitudeRad * swing;
-  const armAmplitude = tuning.legSwingAmplitudeRad * tuning.armSwingRatio * swing;
+  // The shape terms ride the same two blends one frame later. At the walk row every one of them is the number
+  // ANIM-001 shipped with — gate A-0 pins `bands.walk` to the flat table, gate A-8 checks the pose that comes
+  // out of the mix is identical to the pose that used to come out of the flat table.
+  const legSwingRad = mixToward(
+    mixToward(walkBand.legSwingAmplitudeRad, runBand.legSwingAmplitudeRad, state.runBlend),
+    crouchBand.legSwingAmplitudeRad,
+    state.stanceBlend,
+  );
+  const kneeFlexRad = mixToward(
+    mixToward(walkBand.kneeFlexAmplitudeRad, runBand.kneeFlexAmplitudeRad, state.runBlend),
+    crouchBand.kneeFlexAmplitudeRad,
+    state.stanceBlend,
+  );
+  const armRatio = mixToward(
+    mixToward(walkBand.armSwingRatio, runBand.armSwingRatio, state.runBlend),
+    crouchBand.armSwingRatio,
+    state.stanceBlend,
+  );
+  // ALIVE-7's "hip height per band" and "forward lean", both of which this rig can only express as pitches —
+  // see `GaitBandTuning.hipPitchRad` and ANIM-002's finding F-1. Both are gated by `walk` below, so a body
+  // that has stopped does not hold a run's lean over a breath.
+  const hipPitchRad = mixToward(
+    mixToward(walkBand.hipPitchRad, runBand.hipPitchRad, state.runBlend),
+    crouchBand.hipPitchRad,
+    state.stanceBlend,
+  );
+  const cruiseLeanRad = mixToward(
+    mixToward(walkBand.forwardLeanRad, runBand.forwardLeanRad, state.runBlend),
+    crouchBand.forwardLeanRad,
+    state.stanceBlend,
+  );
+  const legAmplitude = legSwingRad * swing;
+  const armAmplitude = legSwingRad * armRatio * swing;
   const walk = state.blend;
 
   const thighL = Math.sin(state.walkPhase) * legAmplitude;
   const thighR = Math.sin(state.walkPhase + Math.PI) * legAmplitude;
-  // Knee bends backwards, hardest when the leg is behind it - hence half a cycle of the *opposite* thigh.
-  const kneeL = Math.max(0, -Math.sin(state.walkPhase)) * tuning.kneeFlexAmplitudeRad * swing;
-  const kneeR = Math.max(0, -Math.sin(state.walkPhase + Math.PI)) * tuning.kneeFlexAmplitudeRad * swing;
+  // Knee bends backwards, hardest when the leg is behind it - hence half a cycle of the *opposite* thigh. The
+  // amplitude comes from the active band, not the flat table (ANIM-002 BD-1): a run snaps the knee up, a crouch
+  // keeps it already folded so the swing barely moves it. The clamp stays in the pose below, so no band can
+  // make a knee bend forwards.
+  const kneeL = Math.max(0, -Math.sin(state.walkPhase)) * kneeFlexRad * swing;
+  const kneeR = Math.max(0, -Math.sin(state.walkPhase + Math.PI)) * kneeFlexRad * swing;
 
   const armL = Math.sin(state.walkPhase + Math.PI) * armAmplitude;
   const armR = Math.sin(state.walkPhase) * armAmplitude;
 
   const breath = Math.sin(state.idlePhase) * tuning.idleBreathPitchRad;
+  // D-759: one sine is what makes a stopped crowd read as frozen rather than resting. The second breath runs on
+  // its own accumulator at `idleSecondBreathHz` — 2.5× slower than the torso's — and lands on the pelvis rather
+  // than the torso, which is also why ANIM-001's V-3 clause that the idle torso stays inside
+  // `idleBreathPitchRad` still passes.
+  state.idleSecondPhase = wrapPhase(state.idleSecondPhase + TAU * tuning.idleSecondBreathHz * step);
+  const secondBreath = Math.sin(state.idleSecondPhase) * tuning.idleSecondBreathPitchRad;
   const idleArm = Math.sin(state.idlePhase + tuning.idleArmPhaseOffsetRad) * tuning.idleArmSwayRad;
   const headDrift =
     Math.sin(state.idlePhase * (tuning.idleHeadDriftHz / tuning.idleBreathHz)) * tuning.idleHeadDriftRad;
@@ -374,9 +531,21 @@ export function stepGait(
   // The stride the speed and phase imply, before the stance is mixed over it — named so the mix below reads
   // as what it is: two poses and one number.
   const stride: GaitPose = {
-    hips: zero(),
+    hips: {
+      // ALIVE-7's "hip height per band", expressed as the pelvis pitch this rig actually has (finding F-1) —
+      // never a vertical offset, which WS4's AD-10 reserves for the stride itself. Both terms are gated by
+      // `walk`, in opposite directions: the band's tilt is a term for a body that is travelling, so a stopped
+      // runner does not keep its lean over a breath, and D-759's second breath is an idle term, so it lives
+      // under the same `1 - walk` gate as the head drift and the idle arm sway. Gate A-2's "a walking pelvis
+      // still reads zero" is that second half.
+      pitch: hipPitchRad * walk + secondBreath * (1 - walk),
+      yaw: 0,
+      roll: 0,
+    },
     torso: {
-      pitch: lean * walk + breath,
+      // `lean` is what this frame's acceleration says, `cruiseLeanRad` is what the band's speed says; both are
+      // zero at the walk row, so this is the exact expression ANIM-001 shipped until a body starts to run.
+      pitch: (lean + cruiseLeanRad) * walk + breath,
       yaw: 0,
       roll: turnLean * walk,
     },
