@@ -234,7 +234,9 @@ describe("action state from the keyboard", () => {
 
   it("reports the seven unbound actions as inactive rather than undefined", () => {
     const { target, input } = rig();
-    for (const code of ["KeyG", "KeyH", "Digit1", "KeyC"]) {
+    // `KeyQ` rather than the scaffold-era `KeyC`: CR-5-1 bound `KeyC` to `crouch`, so it is no longer
+    // evidence of anything. These four are the codes this build genuinely has no action for.
+    for (const code of ["KeyG", "KeyH", "Digit1", "KeyQ"]) {
       keyDown(target, code);
     }
     for (const action of ["climb", "throw", "aim", "ride", "hop", "skip", "debug"] as const) {
@@ -244,6 +246,43 @@ describe("action state from the keyboard", () => {
     expect(input.value("aim")).toBe(false);
     expect(input.value("move")).toEqual({ x: 0, y: 0, z: 0 });
     expect(input.stats.unboundKeyEvents).toBe(4);
+  });
+});
+
+describe("the two gaits CR-5-1 added reach the adapter as held levels", () => {
+  it("reports ShiftLeft as run and KeyC as crouch, each released on its own keyup", () => {
+    const { target, input } = rig();
+    keyDown(target, "ShiftLeft");
+    expect(input.held("run")).toBe(true);
+    // A gait is a level, not a wish: holding Shift must not make Roger want to walk anywhere.
+    expect(input.held("move")).toBe(false);
+    expect(input.value("move")).toEqual({ x: 0, y: 0, z: 0 });
+    input.beginTick();
+    keyUp(target, "ShiftLeft");
+    expect(input.held("run")).toBe(false);
+    expect(input.released("run")).toBe(true);
+
+    keyDown(target, "KeyC");
+    expect(input.held("crouch")).toBe(true);
+    expect(input.held("run")).toBe(false);
+  });
+
+  it("leaves Shift out of the system-chord guard, so Shift+W is a run and a walk", () => {
+    // The reason `SYSTEM_MODIFIERS` excludes `Shift` (see its comment): with `run` on the shift key, a
+    // suppressed chord would mean the player cannot run forwards at all.
+    const { target, input } = rig();
+    keyDown(target, "ShiftLeft");
+    keyDown(target, "KeyW", { shiftKey: true });
+    expect(input.held("run")).toBe(true);
+    expect(input.value("move")).toEqual({ x: 0, y: 0, z: -1 });
+    expect(input.stats.chordPassThroughs).toBe(0);
+  });
+
+  it("answers KeyV for vault, which is what keeps Shift the property of one action", () => {
+    const { target, input } = rig();
+    keyDown(target, "KeyV");
+    expect(input.held("vault")).toBe(true);
+    expect(input.held("run")).toBe(false);
   });
 });
 
