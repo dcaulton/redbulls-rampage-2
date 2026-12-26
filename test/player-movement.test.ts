@@ -34,6 +34,12 @@
  * The staged camera yaw is the load-bearing fixture. At yaw `0` the camera looks down `-Z`, which is *also*
  * the world's forward, so a world-relative bug passes a yaw-0 test; every direction case therefore pairs its
  * yaw-0 expectation with a `π/2` one.
+ *
+ * `PLY-006` adds a second describe to this file rather than a new one: the gait gate — "`Shift`+`W` reaches
+ * the authored run speed in the authored time; `C`+`W` the crouch speed" — is only worth asserting against
+ * Rapier, since the selector behind it is already covered in `packages/game-core`. Driving it here is what
+ * puts the *key codes* in the test: a binding table that loses `run`, or a gait that arrives as an edge
+ * instead of a level, is invisible to every unit suite in the repo.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CUTSCENES } from "@rbr2/content";
@@ -446,5 +452,133 @@ describe("PLY-004 integration: boot turns keys into camera-relative movement", (
     expect(rig.handle.loop).toBeNull();
     expect(rig.handle.playerMovement.lastIntent()).toBe(intent); // not one tick after dispose
     expect(rig.handle.physics.world.status().initialised).toBe(false);
+  });
+});
+
+/**
+ * `PLY-006`'s exit gate, end to end: the two gait keys, driven as key *codes*.
+ *
+ * `packages/game-core`'s own suite proves the selector; what it cannot see is the chain this file is for —
+ * `ShiftLeft`/`KeyC` resolved by `DEFAULT_BINDINGS`, published by the adapter as a held level, read by the
+ * movement system, carried by `MovementIntent`, and answered by Rapier with a capsule that covers more or
+ * less ground in the same second. A binding table that put `run` on a key nobody presses, or a gait that
+ * reached `pressed()` instead of `held()`, both look correct in the unit suite.
+ */
+describe("PLY-006 integration: the gait keys change the capsule's pace", () => {
+  /** One second at the fixed step — the window a pace is measured over. */
+  const SECOND = 60;
+
+  /**
+   * Walks `KeyW` for one second at yaw 0, with one optional gait key held the whole time, and reports what
+   * the intent asked for and what the capsule actually covered. `-Z` is the axis a yaw-0 `W` travels along,
+   * so one component is the whole story; `x` is returned as the drift check.
+   */
+  async function pace(gaitCode?: string): Promise<{
+    readonly rig: Rig;
+    readonly desiredSpeedMps: number;
+    readonly metres: number;
+    readonly driftX: number;
+    readonly reportedSpeed: number;
+  }> {
+    const rig = await bootMovement();
+    rig.settle();
+    const before = snap(rig);
+    if (gaitCode !== undefined) rig.press(gaitCode);
+    rig.press("KeyW");
+    rig.run(SECOND);
+    const after = snap(rig);
+    const intent = lastIntent(rig);
+    return {
+      rig,
+      desiredSpeedMps: intent.desiredSpeedMps,
+      metres: before.z - after.z,
+      driftX: Math.abs(after.x - before.x),
+      reportedSpeed: rig.speed(),
+    };
+  }
+
+  it("covers the walk's ground, the run's more, and the crouch's half, in the same second", async () => {
+    const walk = await pace();
+    const run = await pace("ShiftLeft");
+    const crouch = await pace("KeyC");
+
+    // The intent is the ask and the capsule is the answer; both are asserted, because a gait that reached
+    // the intent but not the physics would pass the first pair of lines and ship a broken feel.
+    expect(walk.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
+    expect(run.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+    expect(crouch.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+
+    for (const [label, sample, expected] of [
+      ["walk", walk, PLAYER_MOVE_TUNING.walkSpeedMps],
+      ["run", run, PLAYER_MOVE_TUNING.runSpeedMps],
+      ["crouch", crouch, PLAYER_MOVE_TUNING.crouchSpeedMps],
+    ] as const) {
+      // One second at `expected`, loose by 15 cm — the first tick of a hold lands the intent, and the
+      // capsule is `kinematicPositionBased`, so the commanded pace is what the transform shows.
+      expect(Math.abs(sample.metres - expected), `${label} metres in one second`).toBeLessThanOrEqual(0.15);
+      expect(sample.reportedSpeed, `${label} reported pace`).toBeLessThanOrEqual(expected + 0.05);
+      expect(sample.driftX, `${label} stays on the -Z line`).toBeLessThanOrEqual(0.05);
+    }
+
+    expect(run.metres).toBeGreaterThan(walk.metres);
+    expect(crouch.metres).toBeLessThan(walk.metres);
+    // The half the tuning table claims, measured off the capsule rather than read out of the table. The
+    // band is what two one-second samples can actually resolve, not a tolerance chosen to pass.
+    const ratio = crouch.metres / walk.metres;
+    expect(ratio).toBeGreaterThan(0.42);
+    expect(ratio).toBeLessThan(0.58);
+
+    for (const sample of [walk, run, crouch]) {
+      sample.rig.stop();
+      sample.rig.handle.dispose();
+    }
+  });
+
+  it("keeps the shift key the property of one action: Shift alone runs him nowhere", async () => {
+    // CR-5-1 moved `vault` onto its own key instead of doubling `ShiftLeft` up, and this is the end-to-end
+    // consequence. If one code fed two actions, `run` could not be read as a level — and here the same key
+    // would have to leave the capsule parked while still asking for the run speed. Both halves hold.
+    const rig = await bootMovement();
+    rig.settle();
+    const before = snap(rig);
+
+    rig.press("ShiftLeft");
+    rig.run(SECOND);
+
+    const intent = lastIntent(rig);
+    expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+    expect(Math.hypot(intent.wishDirection.x, intent.wishDirection.z)).toBe(0);
+    const after = snap(rig);
+    expect(after.z).toBe(before.z);
+    expect(after.x).toBe(before.x);
+
+    rig.stop();
+    rig.handle.dispose();
+  });
+
+  it("changes pace mid-hold without a press, a release or a lost tick", async () => {
+    // The shape a player actually produces: `W` down, then `Shift` added, then dropped. `beginTick()` has
+    // already retired every edge by the time the movement system reads (INP-001 Note 4), so if the gait
+    // were an edge the pace would stutter back to a walk one tick after it started.
+    const rig = await bootMovement();
+    rig.settle();
+    rig.press("KeyW");
+    rig.run(10);
+    expect(lastIntent(rig).desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
+
+    const paces: number[] = [];
+    rig.press("ShiftLeft");
+    for (let i = 0; i < 20; i += 1) {
+      rig.run(1);
+      paces.push(lastIntent(rig).desiredSpeedMps);
+    }
+    expect(paces.every((pace) => pace === PLAYER_MOVE_TUNING.runSpeedMps)).toBe(true);
+
+    rig.release("ShiftLeft");
+    rig.run(1);
+    expect(lastIntent(rig).desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
+
+    rig.stop();
+    rig.handle.dispose();
   });
 });

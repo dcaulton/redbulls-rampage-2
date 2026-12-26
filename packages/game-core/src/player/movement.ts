@@ -30,13 +30,27 @@
  *
  * ## What is deliberately absent
  *
- * `vault` is always `false` and no `vault`/`climb`/`sprint` action is read: D-720 caps Wave 3 at
- * PAL-1…PAL-5, and those actions staying wired-but-unread is a scope guard, not an oversight.
+ * `vault` is always `false` and no `vault`/`climb` action is read: D-720 caps Wave 3 at PAL-1…PAL-5, and
+ * those actions staying wired-but-unread is a scope guard, not an oversight. `PLY-006` widened this file to
+ * read **`run` and `crouch`** — the two actions `CR-5-1` added to the contract for exactly this purpose —
+ * and nothing else: `MovementIntent` still carries the five fields it has always carried (`physics.ts:43-50`),
+ * because a stance field on the intent is `CR-5-2`, which `D-758` defers.
  * `input.beginTick()` is never called from here — that call belongs to the boot stage `INP-001` wired, and a
  * second call per tick would retire every edge query in the adapter. Jump deliberately does not rely on the
  * adapter's edge alone; see the `pressed()` note in the tick body for why it cannot.
  *
+ * ## What the two gaits change, and what they do not
+ *
+ * One number. Once per tick the system asks `IInput` whether `run` or `crouch` is held and picks one of the
+ * three authored speeds in `PLAYER_MOVE_TUNING` ({@link gaitSpeedFor}); that is the whole of it. The wish
+ * direction, the camera basis, the facing damp, the jump edge and the air-control fraction are untouched —
+ * a crouch is not a slower turn, and it is certainly not a shorter capsule. The facing stays the continuous
+ * shortest-arc angle `PLY-004` wrote (`wrapRadians(target - facingYaw)` folded into `[-π, π)`), which is why
+ * `PLY-006` adds a seam case at ±π to its suite rather than a new facing model: the packet's claim is that
+ * the angle is continuous *while the gaits exist too*, at every speed the table can name.
+ *
  * @see docs/packets/PLY-004.md — deliverables 2 and 3, and Notes 4/5/7 for the decisions pinned here.
+ * @see docs/ws5/01_sequence.md §"order 2 — `PLY-006`" — the objective and exit gate for the two held gaits.
  */
 
 import type { EntityId, IInput, MovementIntent, Vector3 } from "@rbr2/shared";
@@ -172,6 +186,34 @@ export function wishDirectionFor(move: Vector3 | undefined, yawRadians: number):
   return { x, y: 0, z };
 }
 
+/**
+ * The speed one tick's held gaits ask for, and the tie-break that keeps the answer single-valued.
+ *
+ * `run` and `crouch` are held levels rather than edges (`packages/shared/src/input.ts`: a run is a hold),
+ * so this is asked every tick rather than on a press. Three answers, in the order the checks run: crouched
+ * → `crouchSpeedMps`, running → `runSpeedMps`, otherwise `walkSpeedMps`.
+ *
+ * **Crouch outranks run**, and that is a decision rather than an accident. Both keys down is a state a
+ * player genuinely lands in, and one `MovementIntent.desiredSpeedMps` cannot honour both requests at once.
+ * Posture wins because it is the constraining request: reaching for both means "as low as I can go", and a
+ * crouch that quietly turned into a sprint is the worse of the two surprises. Nothing else follows from
+ * the tie — the capsule keeps its authored size and the intent keeps its five fields (D-758, CR-5-2
+ * deferred), so this is a speed choice and nothing more.
+ *
+ * Every branch passes through {@link num}, so a tuning table carrying `NaN` or `undefined` yields `0`
+ * rather than poisoning the intent: `RapierPhysics.applyMovementIntent` **overwrites** horizontal velocity
+ * from this number (`rapier-physics.ts:625-629`), and a `NaN` there is a character that stops being
+ * anywhere.
+ */
+export function gaitSpeedFor(
+  held: { readonly run: boolean; readonly crouch: boolean },
+  tuning: Readonly<PlayerMoveTuning> = PLAYER_MOVE_TUNING,
+): number {
+  if (held.crouch) return num(tuning.crouchSpeedMps);
+  if (held.run) return num(tuning.runSpeedMps);
+  return num(tuning.walkSpeedMps);
+}
+
 /** Folds an angle into `[-π, π)` so a facing yaw can never accumulate turns into ever-larger radians. */
 export function wrapRadians(angle: number): number {
   const twoPi = Math.PI * 2;
@@ -224,12 +266,19 @@ export function createPlayerMovementSystem(
       // the floor would misstate the intent for every physics-double test in the repo.
       const grounded = options.isGrounded === undefined ? true : options.isGrounded();
 
+      // Read as levels, every tick, with no edge anywhere: a gait is something a player holds while they
+      // decide where to go, and a run that fired on `pressed()` would stop the moment boot retired the
+      // edge (`boot.ts` runs `beginTick()` ahead of every consumer — see the jump note above).
+      const gaits = { run: input.held("run"), crouch: input.held("crouch") };
+
       emitted = {
         wishDirection: wish,
-        // Constant, including at rest: the adapter multiplies `wishDirection` by this figure
-        // (`rapier-physics.ts:625-629`), so a zero wish at walking pace already means "stop". Making the
-        // speed conditional on the wish would be a second, undocumented way to brake.
-        desiredSpeedMps: tuning.walkSpeedMps,
+        // One of three authored speeds, and never zero — including at rest, where the wish vector is the
+        // throttle: the adapter multiplies `wishDirection` by this figure (`rapier-physics.ts:625-629`), so
+        // a zero wish at any pace already means "stop". Making the speed conditional on the wish would be a
+        // second, undocumented way to brake, and it would zero a crouch the moment the player stopped
+        // moving, which is the failure `PLY-006`'s exit gate names out loud.
+        desiredSpeedMps: gaitSpeedFor(gaits, tuning),
         jump,
         // D-720 caps Wave 3 at PAL-1…PAL-5, and `vault` is not one of them. It is wired in the action set
         // and unread by design (Note 7) — this is the only place that has to say so in code.

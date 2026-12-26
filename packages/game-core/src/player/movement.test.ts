@@ -22,12 +22,19 @@
  * `MockInput` is not used: `@rbr2/testing` is importable only from the root integration project
  * (`eslint.config.js`; `INP-001` had to relocate its own parity gate for the same reason), so game-core
  * keeps its own scripted double, built to the same edge semantics.
+ *
+ * `PLY-006` extends this file rather than opening a second one: the gaits it adds are one more number on
+ * the same intent, and splitting the suite would let the pair drift apart. Its two new pins are that a gait
+ * is read as a **held level** (so boot's retired edges cannot starve a run, which is the failure mode the
+ * jump cases above already document) and that the **±π seam** is still continuous now that three speeds
+ * exist — asserted on the seam itself, at `+π−ε → −π+ε`, rather than two steps off it.
  */
 
 import type { ActionValue, EntityId, IInput, InputAction, MovementIntent, Vector3 } from "@rbr2/shared";
 import { describe, expect, it } from "vitest";
 import {
   createPlayerMovementSystem,
+  gaitSpeedFor,
   movementBasisFor,
   wishDirectionFor,
   wrapRadians,
@@ -363,7 +370,9 @@ describe("speed, air control and the tuning table", () => {
     expect(rig.port.last.airControl).toBe(1);
   });
 
-  it("leaves the actions D-720 put out of Wave 3 out of the intent", () => {
+  it("leaves the vault and climb actions D-720 put out of Wave 3 out of the intent", () => {
+    // The two gaits PLY-006 added are covered by their own block below; the point here is narrower —
+    // pressing the actions this wave must not read cannot reach the intent either.
     const rig = makeRig();
 
     rig.input.press("vault");
@@ -377,6 +386,173 @@ describe("speed, air control and the tuning table", () => {
       expect(intent.vault).toBe(false);
       expect(intent.jump).toBe(false);
     }
+  });
+});
+
+describe("the two held gaits (PLY-006)", () => {
+  it("selects the authored run speed from the first tick the hold is visible, and keeps it", () => {
+    // "reaches the authored run speed in the authored time", as far as this system can answer: it emits a
+    // target speed and `physics-rapier` owns how the body arrives at it (D-725), so what is checkable here
+    // is that the intent asks for the run speed on every tick the hold is down — not how long the hallway
+    // takes to cross. That half is the manual gate.
+    const rig = makeRig();
+    rig.input.setMove(...KEY_MOVE.W);
+    rig.advance(1);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
+
+    rig.input.press("run");
+    rig.advance(4);
+
+    for (const intent of rig.port.intents.slice(1)) {
+      expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+    }
+  });
+
+  it("halves the wish for a crouch and never zeroes it, at rest included", () => {
+    expect(PLAYER_MOVE_TUNING.crouchSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps / 2);
+
+    const rig = makeRig();
+    rig.input.setMove(...KEY_MOVE.W);
+    rig.advance(1);
+    rig.input.press("crouch");
+    rig.advance(1);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+    // A crouch is a pace, not a different place to walk to: the wish vector is untouched by the posture.
+    expectGroundVector(rig.port.last.wishDirection, 0, -1);
+
+    // The "never zeroes it" half, standing still. The zero wish is the only brake in this contract
+    // (`rapier-physics.ts:625-629` overwrites velocity from wish x speed), so a zero *speed* here would be
+    // a second, undocumented way to stop - and the one the tuning table's own gate rules out.
+    rig.input.setMove(0, 0);
+    rig.advance(1);
+    expectGroundVector(rig.port.last.wishDirection, 0, 0);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+    expect(rig.port.last.desiredSpeedMps).toBeGreaterThan(0);
+  });
+
+  it("emits exactly one intent per tick when crouched and still", () => {
+    // The packet's "still exactly one MovementIntent per tick, crouched and still included". Silence is
+    // drift in this contract, so the crouched rest tick must arrive with the others.
+    const rig = makeRig();
+    rig.input.press("crouch");
+    rig.advance(5);
+
+    expect(rig.port.calls).toHaveLength(5);
+    for (const intent of rig.port.intents) {
+      expectGroundVector(intent.wishDirection, 0, 0);
+      expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+      expect(intent.jump).toBe(false);
+      expect(intent.vault).toBe(false);
+    }
+  });
+
+  it("lets the low posture win when both keys are down, and only that", () => {
+    const rig = makeRig();
+    rig.input.setMove(...KEY_MOVE.D);
+    rig.advance(1);
+    rig.input.press("run");
+    rig.advance(1);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+
+    rig.input.press("crouch");
+    rig.advance(2);
+    for (const intent of rig.port.intents.slice(2)) {
+      expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+    }
+
+    // Released, the run is still held and still means the run speed: the tie is a tie, not a mode switch.
+    rig.input.release("crouch");
+    rig.advance(1);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+  });
+
+  it("reads both gaits as levels, so boot's retired edges cannot starve a run", () => {
+    // The shape the shipped game actually has (`boot.ts` retires every edge before this system reads one —
+    // see the jump case below). Gaits were the temptation to write this off `pressed()`; on that double a
+    // run would last exactly one tick, which is a walk with a stutter.
+    const rig = makeRig({ input: new PressedBlindInput() });
+    rig.input.setMove(...KEY_MOVE.W);
+    rig.advance(1);
+
+    rig.input.press("run");
+    rig.advance(6);
+    for (const intent of rig.port.intents.slice(1)) {
+      expect(intent.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+    }
+
+    rig.input.release("run");
+    rig.advance(1);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
+  });
+
+  it("changes the one number it names, and adds nothing to the intent", () => {
+    // CR-5-2 is deferred by D-758, so a crouched Roger is a posture and a speed and nothing else: the
+    // capsule is unchanged (this system never touches it), the intent's shape is unchanged, and `vault`
+    // stays what PLY-004 left it - `false`, unread, whatever the player is holding.
+    const rig = makeRig({ isGrounded: () => false });
+    rig.input.setMove(...KEY_MOVE.W);
+    rig.advance(1);
+    const walked = rig.port.last;
+
+    rig.input.press("crouch");
+    rig.input.press("vault");
+    rig.advance(1);
+    const crouched = rig.port.last;
+
+    expect(Object.keys(crouched).sort()).toEqual([
+      "airControl",
+      "desiredSpeedMps",
+      "jump",
+      "vault",
+      "wishDirection",
+    ]);
+    expect(crouched.vault).toBe(false);
+    expect(crouched.airControl).toBe(walked.airControl);
+    expect(crouched.desiredSpeedMps).not.toBe(walked.desiredSpeedMps);
+    expectGroundVector(crouched.wishDirection, walked.wishDirection.x, walked.wishDirection.z);
+  });
+
+  it("never emits a non-finite speed, at rest or on a poisoned tuning table", () => {
+    const rig = makeRig();
+    rig.advance(3);
+    for (const intent of rig.port.intents) {
+      expect(Number.isFinite(intent.desiredSpeedMps)).toBe(true);
+    }
+
+    // Three poisoned numbers, one per gait, so every branch of the selector is walked. `num()` reads each
+    // as 0, which is the honest "no speed requested" - a `NaN` would reach `applyMovementIntent` and
+    // un-position the character rather than slowing it.
+    const poisoned = makeRig({
+      tuning: {
+        walkSpeedMps: Number.NaN,
+        runSpeedMps: Number.NaN,
+        crouchSpeedMps: Number.NaN,
+      },
+    });
+    poisoned.input.press("crouch");
+    poisoned.advance(1);
+    poisoned.input.press("run");
+    poisoned.advance(1);
+    poisoned.input.release("crouch");
+    poisoned.advance(1);
+
+    for (const intent of poisoned.port.intents) {
+      expect(Number.isFinite(intent.desiredSpeedMps)).toBe(true);
+      expect(intent.desiredSpeedMps).toBe(0);
+    }
+  });
+
+  it("answers the tie-break as a pure function, since the system is not its only reader", () => {
+    const T = PLAYER_MOVE_TUNING;
+    expect(gaitSpeedFor({ run: false, crouch: false })).toBe(T.walkSpeedMps);
+    expect(gaitSpeedFor({ run: true, crouch: false })).toBe(T.runSpeedMps);
+    expect(gaitSpeedFor({ run: false, crouch: true })).toBe(T.crouchSpeedMps);
+    expect(gaitSpeedFor({ run: true, crouch: true })).toBe(T.crouchSpeedMps);
+
+    // An override is honoured per gait, and the shared table is not dragged along with it.
+    expect(gaitSpeedFor({ run: true, crouch: false }, { ...T, runSpeedMps: 9.5 })).toBe(9.5);
+    expect(T.runSpeedMps).not.toBe(9.5);
+    expect(gaitSpeedFor({ run: true, crouch: false }, { ...T, runSpeedMps: Number.NaN })).toBe(0);
   });
 });
 
@@ -509,6 +685,57 @@ describe("facing yaw", () => {
     // The short arc is 0.283 rad ≈ 15 ticks at 0.02 rad/tick; the long way would be over 300.
     expect(samples.length).toBeLessThan(30);
     expect(rig.system.getFacingYaw()).toBeCloseTo(-3, 9);
+  });
+
+  it("crosses the ±π seam at the seam, and never laps the world to get there", () => {
+    // The damp works on a wrapped *delta* (`wrapRadians(target - facingYaw)`), so a turn from just inside
+    // +π to just inside -π is a short step over the seam rather than a six-radian lap. `PLY-004`'s case
+    // above turns between ±3, which is near the seam but not on it; this one pins the seam itself at
+    // π − 0.04, which is where `PLY-006` matters: the gait made the tick's step a choice between three
+    // speeds, and an arc-blind damp is exactly the bug that hides behind "it turned eventually".
+    const rate = 1.2;
+    const maxStep = rate * STEP;
+    const start = Math.PI - 0.04;
+    const target = -Math.PI + 0.05;
+
+    // The short arc, stated as arithmetic before the loop runs: an implementation that took the long way
+    // would still converge, and this is the line that would notice.
+    expect(wrapRadians(target - start)).toBeCloseTo(0.09, 9);
+
+    // Seeded through the camera rather than set directly: `W`'s wish angle at camera yaw θ is θ + π
+    // (see `cameraWishAt`), so these yaws are the two wish directions this case is about.
+    const rig = makeRig({ yaw: start - Math.PI, tuning: { turnRatePerSecond: rate } });
+    rig.input.setMove(...KEY_MOVE.W);
+    // Held for the whole crossing: the seam case is worth more run than walked, since the speed is the half
+    // `PLY-006` changed and a damp that only behaves at a walk is the bug this file would otherwise miss.
+    rig.input.press("run");
+    rig.advance(400);
+    expect(rig.system.getFacingYaw()).toBeCloseTo(start, 9);
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
+
+    rig.setYaw(target + Math.PI);
+    const samples: number[] = [];
+    for (let i = 0; i < 60; i += 1) {
+      rig.advance(1);
+      const facing = rig.system.getFacingYaw();
+      samples.push(facing);
+      if (Math.abs(facing - target) < 1e-9) break;
+    }
+
+    // Continuity, tick by tick, measured as the wrapped delta — never the raw difference, which would
+    // report the seam crossing itself as a six-radian jump and call the correct behaviour a bug.
+    let previous = start;
+    for (const sample of samples) {
+      expect(Math.abs(wrapRadians(sample - previous))).toBeLessThanOrEqual(maxStep + 1e-9);
+      // No sample visits the front of the world: every one stays within 0.05 rad of the ±π seam.
+      expect(Math.abs(sample)).toBeGreaterThanOrEqual(Math.PI - 0.05 - 1e-9);
+      previous = sample;
+    }
+    expect(samples.length).toBeLessThanOrEqual(Math.ceil(0.09 / maxStep) + 2);
+    expect(rig.system.getFacingYaw()).toBeCloseTo(target, 9);
+    // The gait is still the run on the far side of the seam: the two halves of the packet's objective are
+    // independent decisions, and this is the line that says one did not quietly cancel the other.
+    expect(rig.port.last.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
   });
 
   it("folds angles into [-π, π)", () => {
