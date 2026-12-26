@@ -23,6 +23,13 @@
  * `stance` → `stepGait`'s `stance`). Those tests pin the authored pose, the easing, the fact that a saturated
  * stance replaces the stride, and — the regression this packet is about — that a zero-speed crouch and a
  * zero-speed idle are visibly *different* poses.
+ *
+ * A-0…A-8 are `ANIM-002`'s gates: the speed bands a body's own speed selects, the hysteresis that stops a body
+ * near a threshold from flipping between two silhouettes every frame, the crouch row that makes a crouched
+ * body's stride shorter than a walking one, and the second idle breath. They assert the shipped table's
+ * *relations* — each band's measured amplitude and cadence inside the range the table itself quotes for it —
+ * so re-authoring a number moves the gate with it instead of breaking it. A-8 exists only to prove the band
+ * machinery left the pre-band walk numbers exactly where `ANIM-001` shipped them.
  */
 
 import { readFileSync } from "node:fs";
@@ -31,7 +38,7 @@ import { fileURLToPath } from "node:url";
 
 import { Euler, Group, Object3D, Quaternion, Vector3 } from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RenderEntity, RendererBackend, Transform } from "@rbr2/shared";
+import type { CharacterStance, RenderEntity, RendererBackend, Transform } from "@rbr2/shared";
 
 import type { BackendLoaderMap, BackendRenderStats, BackendRenderer } from "../backend-port";
 import { DEFAULT_CAMERA_STATE } from "../camera-rig";
@@ -39,6 +46,7 @@ import { ThreeRenderer } from "../render-three";
 import {
   LocomotionEstimator,
   createGaitState,
+  gaitBandOf,
   restPose,
   stepGait,
   type GaitPose,
@@ -52,6 +60,8 @@ import {
   BIPED_V1_REQUIRED_JOINTS,
   BIPED_V1_RIG_NAME,
   type BipedJoint,
+  type GaitBand,
+  type LocomotionTuning,
   LOCOMOTION_TUNING,
 } from "./tuning";
 
@@ -1078,5 +1088,605 @@ describe("the crouch stance (PLY-007: crouch is a bent, motionless hold)", () =>
       expect(Math.abs(Math.hypot(...components) - 1), `${name} unit length`).toBeLessThan(1e-9);
     }
     expect(driver.stats().animated).toBe(1);
+  });
+});
+
+// ── ANIM-002 gates: speed bands, run hysteresis, the crouch stride, the second breath ───────────────
+//
+// D-759 / ALIVE-7 (`docs/packets/ANIM-002.md`). Every amplitude and cadence asserted below is asserted against
+// the range the shipped table itself quotes for the band being measured, so CR-4-7 re-authoring a number moves
+// the gate with it instead of breaking it.
+
+/**
+ * The three speeds the band table is keyed against: `PLAYER_MOVE_TUNING` (`PLY-006`) authors Roger's walk and
+ * run at `packages/game-core/src/player/tuning.ts:88-91`, and `PLAYER_CROWD_TUNING` walks the hallway at
+ * `WALK_SPEED` (the fixture constant above, `CRWD-001` F-1). A-0 pins the shipped thresholds against all three,
+ * so a retune on either side that would put a band on the wrong gait fails a gate rather than shipping a
+ * walk-speed body animated out of the run row.
+ */
+const AUTHORED_WALK_SPEED = 3.2;
+const AUTHORED_RUN_SPEED = 5.6;
+/** The band rows; every range the A-gates read comes from here rather than from a literal in this file. */
+const BANDS = LOCOMOTION_TUNING.bands;
+const RUN_ENTER = LOCOMOTION_TUNING.runBandEnterSpeedMetresPerSecond;
+const RUN_EXIT = LOCOMOTION_TUNING.runBandExitSpeedMetresPerSecond;
+/**
+ * Dead centre of the hysteresis window, so the gates that park a body "between the thresholds" still mean that
+ * after CR-4-7 moves either of them.
+ */
+const WINDOW_SPEED = (RUN_ENTER + RUN_EXIT) / 2;
+
+/** The shipped table with the fields in `overrides` dialled and everything else as shipped. */
+function dial(overrides: Partial<LocomotionTuning>): LocomotionTuning {
+  return { ...LOCOMOTION_TUNING, ...overrides };
+}
+
+/**
+ * The shipped table with `band`'s row moved into the `walk` slot — the probe for anything `PLY-007`'s S-4 would
+ * otherwise smother.
+ *
+ * At a saturated stance `towardsCrouch` *replaces* the stride with the authored posture, which is exactly what
+ * S-4 asserts, and it means no band's leg swing is readable off a fully crouched pose: the thigh there reads
+ * PLY-007's `crouchPose.legUpperL`, which is that packet's number to assert and not this row's. Dialling a row
+ * into the walk slot runs the same integrator on the same numbers with the stance blend at zero, which is the
+ * only way to measure what the `crouch` row itself contributes. Where a gate needs the stance path instead —
+ * the phase in A-3, the pelvis sign in A-2, the driver's tally in A-7 — it dials nothing.
+ */
+function rowAsWalk(band: GaitBand): LocomotionTuning {
+  return dial({ bands: { ...BANDS, walk: BANDS[band] } });
+}
+
+/** Cycles a wrapping phase advanced between two samples: a wrap counts forward, and never backwards. */
+function forwardCycles(previousPhase: number, phase: number): number {
+  const delta = phase - previousPhase;
+  return (delta < 0 ? delta + TAU : delta) / TAU;
+}
+
+/** One band, measured through the gait that animates it. */
+interface BandSample {
+  /** Peak `|leg_upper_l.pitch|` over the sampled window, radians. */
+  readonly peakThighRad: number;
+  /** Cycles completed per second, counted off the integrated phase rather than timed off a sine. */
+  readonly cyclesPerSecond: number;
+  /** Metres travelled per cycle — what the stride reaching the integrator was actually worth. */
+  readonly metresPerCycle: number;
+  /** The pelvis pitch of the last sampled frame: constant at cruise, since turn and acceleration are zero. */
+  readonly hipsPitchRad: number;
+}
+
+/**
+ * Run a body at a steady `speed` long enough for every blend to arrive, then measure a long window of the pose
+ * the band table gives it. The window is 10 s by default because the slowest cadence in the table is half that;
+ * a band sampled over less than one cycle of itself has not been measured.
+ */
+function sampleBand(
+  speed: number,
+  tuning: LocomotionTuning = LOCOMOTION_TUNING,
+  stance: CharacterStance = "stand",
+  frames = 600,
+): BandSample {
+  const state = createGaitState();
+  const motion = motionAt(speed);
+  for (let frame = 0; frame < 240; frame += 1) stepGait(state, motion, FRAME_SECONDS, tuning, stance);
+  let peakThighRad = 0;
+  let cycles = 0;
+  let hipsPitchRad = 0;
+  let previousPhase = state.walkPhase;
+  for (let frame = 0; frame < frames; frame += 1) {
+    const pose = stepGait(state, motion, FRAME_SECONDS, tuning, stance);
+    peakThighRad = Math.max(peakThighRad, Math.abs(pose.legUpperL.pitch));
+    hipsPitchRad = pose.hips.pitch;
+    cycles += forwardCycles(previousPhase, state.walkPhase);
+    previousPhase = state.walkPhase;
+  }
+  const seconds = frames * FRAME_SECONDS;
+  return {
+    peakThighRad,
+    cyclesPerSecond: cycles / seconds,
+    metresPerCycle: (speed * seconds) / cycles,
+    hipsPitchRad,
+  };
+}
+
+/**
+ * Each band, the table its measurement needs, and — below — the speed that table quotes for itself. One list, so
+ * the amplitude half of A-1 and the cadence half of A-2 cannot drift apart from each other or from the table.
+ *
+ * The `crouch` row is the one entry that dials: its shape only reaches a pose on the frames `towardsCrouch` has
+ * not saturated, so its quoted range is read with the row in the walk slot (see {@link rowAsWalk}) and its
+ * stride is checked on the real stance path in A-3 instead.
+ */
+const BAND_SAMPLES: ReadonlyArray<readonly [band: GaitBand, tuning: LocomotionTuning]> = [
+  ["walk", LOCOMOTION_TUNING],
+  ["run", LOCOMOTION_TUNING],
+  ["crouch", rowAsWalk("crouch")],
+];
+
+describe("ANIM-002 gates — gait bands, run hysteresis, crouch stride, second breath (D-759)", () => {
+  it("A-0 — the walk row is ANIM-001's table, and the run thresholds bracket the authored gaits", () => {
+    // BD-1's guard. `bands.walk` is the second home of four numbers the flat table already carries, which is
+    // only safe while they are the same numbers; F-2 proposes deleting one copy, and until then this is the pin
+    // that keeps ANIM-001's V-1 / V-2 / V-4 measuring the walk they have always measured.
+    expect(BANDS.walk.strideLengthMetres).toBe(LOCOMOTION_TUNING.strideLengthMetres);
+    expect(BANDS.walk.legSwingAmplitudeRad).toBe(LOCOMOTION_TUNING.legSwingAmplitudeRad);
+    expect(BANDS.walk.kneeFlexAmplitudeRad).toBe(LOCOMOTION_TUNING.kneeFlexAmplitudeRad);
+    expect(BANDS.walk.armSwingRatio).toBe(LOCOMOTION_TUNING.armSwingRatio);
+
+    // BD-6: the two pitches the bands add have no flat-table counterpart, and both stay zero on the walk row.
+    // A cruise lean in the walk band would be a walk retune — V-4 asserts a walking torso at constant speed
+    // inside `idleBreathPitchRad` — so a lean is CR-4-7's to add and not this row's to slip in.
+    expect(BANDS.walk.hipPitchRad).toBe(0);
+    expect(BANDS.walk.forwardLeanRad).toBe(0);
+    expect(BANDS.crouch.forwardLeanRad).toBe(0); // `crouchPose.torso` already carries the authored hinge
+    expect(BANDS.idle.legSwingAmplitudeRad).toBe(0); // standing is the two breaths, not a walk slowed down
+
+    // The hysteresis pair, against the three speeds the game actually authors. This pairing is the clause the
+    // first candidate (BD-2's 2.4 / 2.0) failed: at those numbers Roger's authored walk was already past the
+    // run threshold, so V-1 through V-4 measured a walk no player ever sees. See the verification record.
+    expect(RUN_EXIT).toBeLessThan(RUN_ENTER);
+    expect(RUN_EXIT).toBeGreaterThan(AUTHORED_WALK_SPEED);
+    expect(RUN_ENTER).toBeLessThan(AUTHORED_RUN_SPEED);
+    expect(RUN_EXIT).toBeGreaterThan(WALK_SPEED);
+
+    // Three authored gaits, three different rows, with room on both sides of every boundary.
+    expect(gaitBandOf(WALK_SPEED)).toBe("walk");
+    expect(gaitBandOf(AUTHORED_WALK_SPEED)).toBe("walk");
+    expect(gaitBandOf(AUTHORED_RUN_SPEED)).toBe("run");
+
+    // And each band's own sample speed selects the band it is a row for: the table cannot quote a range for a
+    // row its own thresholds would never pick.
+    for (const [band, tuning] of BAND_SAMPLES) {
+      const row = BANDS[band];
+      const stance: CharacterStance = band === "crouch" ? "crouch" : "stand";
+      expect(gaitBandOf(row.cadenceSampleSpeedMetresPerSecond, stance, false, tuning)).toBe(band);
+    }
+  });
+
+  it("A-1 — the speed says the band, the stance outranks it, and every band swings inside its own range", () => {
+    // The exit gate's first clause, one row at a time.
+    expect(gaitBandOf(WALK_SPEED)).toBe("walk");
+    expect(gaitBandOf(AUTHORED_RUN_SPEED)).toBe("run");
+    expect(gaitBandOf(0.5, "crouch")).toBe("crouch");
+    expect(gaitBandOf(0)).toBe("idle");
+    expect(gaitBandOf(LOCOMOTION_TUNING.idleBlendIdleSpeed / 2)).toBe("idle");
+
+    // BD-3's precedence, spelled out: a knockback slides a bent body through run speed, and the pose stream
+    // would say "running" while the game says "crouching". Posture is told to the renderer, speed is guessed,
+    // so posture wins — and the `crouch` row's cadence is then what carries the movement.
+    expect(gaitBandOf(AUTHORED_RUN_SPEED, "crouch")).toBe("crouch");
+    expect(gaitBandOf(0, "crouch")).toBe("crouch");
+
+    // At the thresholds themselves. Both boundaries are inclusive, and inside the window the caller's previous
+    // band decides — that is the whole of BD-2, and `walk` is the safe side to fail to.
+    expect(gaitBandOf(RUN_ENTER - 1e-9, "stand", false)).toBe("walk");
+    expect(gaitBandOf(RUN_ENTER, "stand", false)).toBe("run");
+    expect(gaitBandOf(WINDOW_SPEED, "stand", true)).toBe("run");
+    expect(gaitBandOf(WINDOW_SPEED, "stand", false)).toBe("walk");
+    expect(gaitBandOf(RUN_EXIT + 1e-9, "stand", true)).toBe("run");
+    expect(gaitBandOf(RUN_EXIT, "stand", true)).toBe("walk");
+
+    // The pure function and a real gait agree once the gait has had frames to make up its own mind.
+    const selected: ReadonlyArray<readonly [speed: number, stance: CharacterStance, band: GaitBand]> = [
+      [WALK_SPEED, "stand", "walk"],
+      [AUTHORED_WALK_SPEED, "stand", "walk"],
+      [AUTHORED_RUN_SPEED, "stand", "run"],
+      [0.5, "crouch", "crouch"],
+      [0, "stand", "idle"],
+    ];
+    for (const [speed, stance, band] of selected) {
+      const state = createGaitState();
+      const motion = motionAt(speed);
+      for (let frame = 0; frame < 40; frame += 1) {
+        stepGait(state, motion, FRAME_SECONDS, LOCOMOTION_TUNING, stance);
+      }
+      expect(state.band, `${speed} m/s, crouched=${String(stance === "crouch")}`).toBe(band);
+    }
+
+    // "each with amplitudes inside the tuning table's documented ranges": the peak of the same thigh V-1
+    // measures, against the range the band actually being animated quotes for itself.
+    for (const [band, tuning] of BAND_SAMPLES) {
+      const row = BANDS[band];
+      const sample = sampleBand(row.cadenceSampleSpeedMetresPerSecond, tuning);
+      const [floor, ceiling] = row.amplitudeRange;
+      expect(sample.peakThighRad, `${band} peak thigh`).toBeGreaterThanOrEqual(floor);
+      expect(sample.peakThighRad, `${band} peak thigh`).toBeLessThanOrEqual(ceiling);
+    }
+
+    // The one amplitude a saturated crouch stance does write is PLY-007's, untouched by this packet: the thigh
+    // there is the authored bend, not a smaller stride. S-4 asserts the pose; this says ANIM-002 left it alone.
+    expect(sampleBand(0.5, LOCOMOTION_TUNING, "crouch").peakThighRad).toBeCloseTo(
+      LOCOMOTION_TUNING.crouchPose.legUpperL.pitch,
+      9,
+    );
+  });
+
+  it("A-2 — cadence per band comes from its stride, and the pelvis pitch signs are per band", () => {
+    for (const [band, tuning] of BAND_SAMPLES) {
+      const row = BANDS[band];
+      const sample = sampleBand(row.cadenceSampleSpeedMetresPerSecond, tuning);
+      const [floor, ceiling] = row.cadenceRange;
+      expect(sample.cyclesPerSecond, `${band} cycles per second`).toBeGreaterThanOrEqual(floor);
+      expect(sample.cyclesPerSecond, `${band} cycles per second`).toBeLessThanOrEqual(ceiling);
+      // The mechanism, not just the number: the cadence is the row's stride divided into the distance, so a
+      // band that stopped reading its own stride would show up here and not in the range check.
+      expect(sample.metresPerCycle, `${band} metres per cycle`).toBeCloseTo(row.strideLengthMetres, 6);
+    }
+
+    // The order CR-4-7 asked the bands to keep (BD-9): stride and thigh amplitude both climb walk → run, and the
+    // crouch is the small stride at the small amplitude. `sampleBand`'s comment explains why the crouch half of
+    // these two comparisons is only readable with the row dialled into the walk slot.
+    expect(BANDS.crouch.strideLengthMetres).toBeLessThan(BANDS.walk.strideLengthMetres);
+    expect(BANDS.walk.strideLengthMetres).toBeLessThan(BANDS.run.strideLengthMetres);
+    expect(BANDS.crouch.legSwingAmplitudeRad).toBeLessThan(BANDS.walk.legSwingAmplitudeRad);
+    expect(BANDS.walk.legSwingAmplitudeRad).toBeLessThan(BANDS.run.legSwingAmplitudeRad);
+
+    // A-2's pose half, at cruise so the acceleration lean and the turn lean are both zero and what is left is
+    // the row. The walk pelvis is the pre-band zero V-2 reads at 1 m/s; the run pelvis tilts into its stride;
+    // the crouch row's own value is read the same dialled way the amplitudes are, because on the stance path
+    // `towardsCrouch` replaces the pelvis with `crouchPose.hips` at saturation — which is S-5's, not this
+    // row's, and is the reason F-1 is filed.
+    expect(sampleBand(BANDS.walk.cadenceSampleSpeedMetresPerSecond).hipsPitchRad).toBeCloseTo(
+      BANDS.walk.hipPitchRad,
+      8,
+    );
+    expect(sampleBand(BANDS.run.cadenceSampleSpeedMetresPerSecond).hipsPitchRad).toBeCloseTo(
+      BANDS.run.hipPitchRad,
+      8,
+    );
+    const crouchRow = sampleBand(
+      BANDS.crouch.cadenceSampleSpeedMetresPerSecond,
+      rowAsWalk("crouch"),
+    );
+    expect(crouchRow.hipsPitchRad).toBeCloseTo(BANDS.crouch.hipPitchRad, 8);
+    expect(BANDS.crouch.hipPitchRad).toBeGreaterThan(0);
+
+    // On the stance path the same tilt eases in, keeps its sign the whole way, and converges on the row's own
+    // value — the row's contribution, that is: PLY-007's authored bend is put on top of it at write time by
+    // `towardsCrouch` in `gait.ts`, which is S-5's to assert and the reason F-1 is filed.
+    const stanceState = createGaitState();
+    const crouchMotion = motionAt(0.5);
+    let stancePeak = 0;
+    let stanceFinal = 0;
+    for (let frame = 0; frame < 240; frame += 1) {
+      const pose = stepGait(stanceState, crouchMotion, FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+      expect(pose.hips.pitch, `frame ${frame} pelvis`).toBeGreaterThan(0);
+      stancePeak = Math.max(stancePeak, pose.hips.pitch);
+      stanceFinal = pose.hips.pitch;
+    }
+    expect(stanceState.band).toBe("crouch");
+    expect(stanceState.stanceBlend).toBeGreaterThan(0.999);
+    const authoredCrouchPelvis = LOCOMOTION_TUNING.crouchPose.hips.pitch;
+    // At saturation the pelvis is PLY-007's authored tilt — 0.1 rad — and not this row's 0.22, because
+    // `towardsCrouch` (`gait.ts`) replaces the joint rather than mixing with it. That is why the row's own
+    // value had to be read dialled above, and the disagreement between the two is findings F-1 and F-6.
+    expect(stanceFinal).toBeCloseTo(authoredCrouchPelvis, 6);
+    // The disagreement is visible, not just clerical: partway up the ease the row's tilt is already in while the
+    // authored bend has not fully taken over, so the pelvis peaks between the two and settles back. Pinned as a
+    // fact of the shipped gait, not as an endorsement: measured peak on this tree is 0.110-0.115 rad.
+    // When F-1 or F-6 lands, that overshoot is what should disappear.
+    expect(stancePeak).toBeGreaterThan(authoredCrouchPelvis);
+    expect(stancePeak).toBeLessThan(BANDS.crouch.hipPitchRad);
+    expect(stancePeak).toBeLessThan(authoredCrouchPelvis * 1.25);
+  });
+
+  it("A-3 — phase advances monotonically in every band, and the crouch costs more cycles per metre", () => {
+    const gaits: ReadonlyArray<readonly [band: GaitBand, speed: number]> = [
+      ["walk", 1.0],
+      ["run", AUTHORED_RUN_SPEED],
+      ["crouch", 0.5],
+    ];
+    const cyclesPerMetre: Record<GaitBand, number> = { idle: 0, walk: 0, run: 0, crouch: 0 };
+    for (const [band, speed] of gaits) {
+      const stance: CharacterStance = band === "crouch" ? "crouch" : "stand";
+      const state = createGaitState();
+      const motion = motionAt(speed);
+      // 400 frames before measuring: every blend in the state — walk, band, stance — has to have arrived, or
+      // the stride being integrated is still a mix and the exact comparison below is comparing the wrong thing.
+      for (let frame = 0; frame < 400; frame += 1) {
+        stepGait(state, motion, FRAME_SECONDS, LOCOMOTION_TUNING, stance);
+      }
+      expect(state.band).toBe(band);
+      const start = state.walkPhase;
+      let unwrapped = start;
+      let travelled = 0;
+      let worstForwardStep = Infinity;
+      // 88 frames at run speed crosses five wraps; the wrap is handled here, not hidden.
+      for (let frame = 0; frame < 88; frame += 1) {
+        const before = state.walkPhase;
+        stepGait(state, motion, FRAME_SECONDS, LOCOMOTION_TUNING, stance);
+        const forward = forwardCycles(before, state.walkPhase) * TAU;
+        worstForwardStep = Math.min(worstForwardStep, forward);
+        unwrapped += forward;
+        travelled += motion.travelledMetres;
+      }
+      // "monotonically advanced phase": the worst single frame still carried its share of the stride — the
+      // phase neither stalled nor stepped back across a wrap or a band boundary.
+      expect(worstForwardStep, `${band} worst frame step`).toBeGreaterThan(0);
+      // And the total is exactly what the row's stride says it should be: AD-1's distance rule, one row per
+      // band. This is V-6 with the crouch and run rows substituted for the walk stride.
+      expect(unwrapped - start).toBeCloseTo((TAU * travelled) / BANDS[band].strideLengthMetres, 8);
+      cyclesPerMetre[band] = (unwrapped - start) / TAU / travelled;
+    }
+
+    // The crouch clause of the exit gate: at a constant speed the `crouch` row costs more cycles per metre than
+    // the `walk` row — the short stride is what makes small steps read as small steps — and the run row costs
+    // fewer. The phase stayed monotone inside each measurement above.
+    expect(cyclesPerMetre.crouch).toBeGreaterThan(cyclesPerMetre.walk);
+    expect(cyclesPerMetre.run).toBeLessThan(cyclesPerMetre.walk);
+  });
+
+  it("A-4 — the run band lags behind the walk band on the way down", () => {
+    // Entered through the driver, because that is where hysteresis could actually go wrong: `CharacterLocomotion`
+    // owns the speed estimate and the per-instance `GaitState`, and a body coasting through the window is the
+    // case the window exists for.
+    for (const from of [AUTHORED_RUN_SPEED, WALK_SPEED]) {
+      const driver = new CharacterLocomotion();
+      const tree = bipedTree();
+      const hips = jointOf(tree, "hips");
+      const thigh = jointOf(tree, "legUpperL");
+      const bands: Record<GaitBand, number> = { idle: 0, walk: 0, run: 0, crouch: 0 };
+      let clockMs = 0;
+      let travelled = 0;
+      let previousHip = 0;
+      let previousThigh = 0;
+      let maxHipJump = 0;
+      let maxThighJump = 0;
+      const drive = (speed: number, frames: number): void => {
+        for (let frame = 0; frame < frames; frame += 1) {
+          clockMs += FRAME_MS;
+          travelled += speed * FRAME_SECONDS;
+          driver.startFrame(clockMs);
+          expect(driver.apply(tree.root, worldAt(travelled, 0), "stand")).toBe(true);
+          const tally = driver.stats().bands;
+          for (const band of ["idle", "walk", "run", "crouch"] as const) bands[band] += tally[band];
+          const hip = pitchOf(hips, true);
+          const swing = pitchOf(thigh, false);
+          maxHipJump = Math.max(maxHipJump, Math.abs(hip - previousHip));
+          maxThighJump = Math.max(maxThighJump, Math.abs(swing - previousThigh));
+          previousHip = hip;
+          previousThigh = swing;
+        }
+      };
+      // Arrive at the window from one side with the tally dark, then sit in it for half a second counting — far
+      // past the run row's 0.18 s ease, so what survives is the lag and not an ease still running. The approach
+      // has to be dark because the estimator ramps its speed estimate up from a standing start: those frames
+      // really are the walk band, on the way to the run band, and are not this gate's question.
+      drive(from, 90);
+      for (const band of ["idle", "walk", "run", "crouch"] as const) bands[band] = 0;
+      drive(WINDOW_SPEED, 30);
+      if (from > WALK_SPEED) {
+        // Coasting down from the authored run speed: the body stays on the run row inside the window, and the
+        // pelvis stays tilted into a stride the pre-band gait would have already dropped.
+        expect(bands.walk).toBe(0);
+        expect(bands.run).toBeGreaterThanOrEqual(28);
+        expect(pitchOf(hips, true)).toBeGreaterThan(BANDS.walk.hipPitchRad);
+      } else {
+        // Walking up into the same numbers: the window is not an invitation to run. `walk` is the safe side to
+        // fail to (BD-2), and that is only true if this half of the window is as quiet as the other.
+        expect(bands.run).toBe(0);
+        expect(bands.walk).toBeGreaterThanOrEqual(28);
+      }
+      // The switch itself is invisible: the rows ease through `bandBlendTauSeconds`, so the largest single-frame
+      // move anywhere in the sweep stays a fraction of the 1.0 rad per-joint clamp `joints.ts` enforces.
+      expect(maxHipJump).toBeLessThan(0.2);
+      expect(maxThighJump).toBeLessThan(0.6);
+    }
+  });
+
+  it("A-5 — walk → run → walk keeps the phase continuous and the stride inside the two rows", () => {
+    // The same sweep on the pure gait, where the expectation can be recomputed frame by frame: a body crossing
+    // the run boundary mid-cycle must neither drop nor rewind part of that cycle, and the only strides allowed
+    // into the integrator are the table's own two (BD-4).
+    const state = createGaitState();
+    const RAMP_FRAMES = 300;
+    let expectedCycles = 0;
+    let actualCycles = 0;
+    let worstForwardStep = Infinity;
+    let minStride = Infinity;
+    let maxStride = 0;
+    let sawRun = false;
+    let previousPhase = state.walkPhase;
+    for (let frame = 0; frame < RAMP_FRAMES * 2; frame += 1) {
+      // One continuous ramp: 5 s from the crowd walk to the authored run, 5 s back, no steps anywhere in it.
+      const ramp = frame < RAMP_FRAMES ? frame / RAMP_FRAMES : (RAMP_FRAMES * 2 - frame) / RAMP_FRAMES;
+      const motion = motionAt(WALK_SPEED + (AUTHORED_RUN_SPEED - WALK_SPEED) * ramp);
+      stepGait(state, motion, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+      const forward = forwardCycles(previousPhase, state.walkPhase);
+      previousPhase = state.walkPhase;
+      sawRun = sawRun || state.band === "run";
+      worstForwardStep = Math.min(worstForwardStep, forward);
+      // The frame's metres divided by the frame's phase step is the stride that actually reached the
+      // integrator. It has to stay between the two rows it is allowed to mix: never zero, never negative.
+      const stride = motion.travelledMetres / forward;
+      minStride = Math.min(minStride, stride);
+      maxStride = Math.max(maxStride, stride);
+      // ...and the expectation, computed from the mix rather than from the answer: the walk stride eased toward
+      // the run stride by `runBlend`, which `stepGait` resolves before it integrates (gait.ts BD-4 block).
+      expectedCycles +=
+        motion.travelledMetres /
+        (BANDS.walk.strideLengthMetres +
+          (BANDS.run.strideLengthMetres - BANDS.walk.strideLengthMetres) * state.runBlend);
+      actualCycles += forward;
+    }
+    expect(sawRun).toBe(true);
+    expect(state.band).toBe("walk"); // and it came back down
+    expect(worstForwardStep).toBeGreaterThan(0); // no rewind, no stall, no phase reset
+    expect(minStride).toBeGreaterThanOrEqual(BANDS.walk.strideLengthMetres - 1e-9);
+    expect(maxStride).toBeLessThanOrEqual(BANDS.run.strideLengthMetres + 1e-9);
+    // Ten seconds of a distance-driven gait crossing its own band boundary twice, worth exactly the sum of the
+    // frames' strides — 17 cycles at the walk stride, and not one of them dropped or rewound by the swap.
+    expect(actualCycles).toBeCloseTo(expectedCycles, 9);
+  });
+
+  it("A-6 — zero speed decays to the idle band with two breaths and no divide-by-zero", () => {
+    const state = createGaitState();
+    for (let frame = 0; frame < 120; frame += 1) {
+      stepGait(state, motionAt(1), FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+    }
+    const stopped = motionAt(0);
+    let pose = stepGait(state, stopped, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+    for (let frame = 1; frame < 300; frame += 1) {
+      pose = stepGait(state, stopped, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+    }
+    expect(state.band).toBe("idle");
+    // The legs are back on their rest pose *exactly*: `swing = min(1, speed / fullSwingSpeed)` zeroes the row
+    // amplitudes, so this does not depend on how long the body has stood or on the blend's exponential tail.
+    expect(Math.abs(pose.legUpperL.pitch)).toBe(0);
+    expect(Math.abs(pose.legUpperR.pitch)).toBe(0);
+    expect(Math.abs(pose.legLowerL.pitch)).toBe(0);
+    expect(Math.abs(pose.legLowerR.pitch)).toBe(0);
+    // The stride the phase is divided by is a row stride even at zero speed — never the body's own speed — so
+    // nothing here divides by zero: the metres travelled are zero, the stride is 1.4 m, and the phase simply
+    // does not move.
+    expect(LOCOMOTION_TUNING.bands.walk.strideLengthMetres).toBeGreaterThan(0);
+    const phaseAfterStop = state.walkPhase;
+    for (let frame = 0; frame < 60; frame += 1) {
+      stepGait(state, stopped, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+    }
+    expect(state.walkPhase).toBe(phaseAfterStop);
+    for (const [name, rotation] of Object.entries(pose)) {
+      expect(Number.isFinite(rotation.pitch), name).toBe(true);
+      expect(Number.isFinite(rotation.roll), name).toBe(true);
+      expect(Number.isFinite(rotation.yaw), name).toBe(true);
+    }
+
+    // Two breaths at two rates, counted over a minute of standing so the difference is a count and not a guess:
+    // the torso's `idleBreathHz`, and the pelvis's slower `idleSecondBreathHz`, each at its tuned amplitude.
+    expect(LOCOMOTION_TUNING.idleSecondBreathHz).toBeLessThan(LOCOMOTION_TUNING.idleBreathHz / 2);
+    const standingSeconds = 3600 * FRAME_SECONDS;
+    let torsoCrossings = 0;
+    let pelvisCrossings = 0;
+    let breathPeak = 0;
+    let secondPeak = 0;
+    let previousTorso = pose.torso.pitch;
+    let previousHips = pose.hips.pitch;
+    for (let frame = 0; frame < 3600; frame += 1) {
+      pose = stepGait(state, stopped, FRAME_SECONDS, LOCOMOTION_TUNING, "stand");
+      if (previousTorso <= 0 && pose.torso.pitch > 0) torsoCrossings += 1;
+      if (previousHips <= 0 && pose.hips.pitch > 0) pelvisCrossings += 1;
+      previousTorso = pose.torso.pitch;
+      previousHips = pose.hips.pitch;
+      breathPeak = Math.max(breathPeak, Math.abs(pose.torso.pitch));
+      secondPeak = Math.max(secondPeak, Math.abs(pose.hips.pitch));
+    }
+    // Breaths per second times the length of the window, to within the one crossing the window's own rising
+    // edge can add. The claim is the ratio: the pelvis counts at a quarter of the torso's rate, not the same
+    // rate with a smaller dial.
+    expect(Math.abs(torsoCrossings - LOCOMOTION_TUNING.idleBreathHz * standingSeconds)).toBeLessThanOrEqual(1);
+    expect(Math.abs(pelvisCrossings - LOCOMOTION_TUNING.idleSecondBreathHz * standingSeconds)).toBeLessThanOrEqual(1);
+    expect(pelvisCrossings).toBeLessThan(torsoCrossings);
+    expect(breathPeak).toBeGreaterThan(LOCOMOTION_TUNING.idleBreathPitchRad - 5e-4);
+    expect(breathPeak).toBeLessThanOrEqual(LOCOMOTION_TUNING.idleBreathPitchRad + 1e-6);
+    expect(secondPeak).toBeGreaterThan(LOCOMOTION_TUNING.idleSecondBreathPitchRad - 5e-4);
+    expect(secondPeak).toBeLessThanOrEqual(LOCOMOTION_TUNING.idleSecondBreathPitchRad + 1e-6);
+  });
+
+  it("A-7 — the driver tallies every band, and a runner through the yaw seam stays finite", () => {
+    // F-5's surface: `stats().bands`, which is how the V-7 hysteresis gate gets read at all — there is no debug
+    // field for "which row is this body on" other than the pose itself. Two bodies, two bands, one frame.
+    const driver = new CharacterLocomotion();
+    const runner = bipedTree();
+    const croucher = bipedTree();
+    let clockMs = 0;
+    let ranMetres = 0;
+    let crouchedMetres = 0;
+    for (let frame = 0; frame < 90; frame += 1) {
+      clockMs += FRAME_MS;
+      ranMetres += AUTHORED_RUN_SPEED * FRAME_SECONDS;
+      crouchedMetres += 0.5 * FRAME_SECONDS;
+      driver.startFrame(clockMs);
+      expect(driver.apply(runner.root, worldAt(ranMetres, 0), "stand")).toBe(true);
+      expect(driver.apply(croucher.root, worldAt(crouchedMetres, 5), "crouch")).toBe(true);
+    }
+    const tally = driver.stats().bands;
+    expect(driver.stats().animated).toBe(2);
+    // One body running, one crouching, this frame: a per-frame tally, not a lifetime one, and the run/crouch
+    // pair proves the stance outranks the estimate inside the driver too (the croucher is never at 0 m/s).
+    expect(tally.run).toBe(1);
+    expect(tally.crouch).toBe(1);
+    expect(tally.walk).toBe(0);
+    expect(tally.idle).toBe(0);
+    expect(tally.run + tally.crouch + tally.walk + tally.idle).toBe(2);
+
+    // The ±π clause of the yaw-continuity gate: the estimator's turn rate is the wrapped change of heading, so
+    // a body whose facing crosses the seam must not have that read as a half-turn, and the pose it writes must
+    // stay finite. Thirty frames of turn at run speed, through the seam and past it.
+    const seam = new CharacterLocomotion();
+    const tree = bipedTree();
+    let metres = 0;
+    let yaw = Math.PI - 0.2;
+    // Forty frames of straight running first: the estimator builds its speed estimate up from the seed, and a
+    // body still climbing through the walk band is not the body this clause is about.
+    for (let frame = 0; frame < 40; frame += 1) {
+      clockMs += FRAME_MS;
+      metres += AUTHORED_RUN_SPEED * FRAME_SECONDS;
+      seam.startFrame(clockMs);
+      expect(seam.apply(tree.root, worldAt(metres, 0, yaw), "stand")).toBe(true);
+    }
+    expect(seam.stats().bands.run).toBe(1);
+    for (let frame = 0; frame < 30; frame += 1) {
+      clockMs += FRAME_MS;
+      metres += AUTHORED_RUN_SPEED * FRAME_SECONDS;
+      yaw += 0.03; // past +π on frame ~4, and the wrapped side for the rest of the sweep
+      seam.startFrame(clockMs);
+      expect(seam.apply(tree.root, worldAt(metres, 0, yaw), "stand")).toBe(true);
+      for (const [name, node] of Object.entries(tree.nodes)) {
+        const parts = quaternionParts(node.quaternion);
+        for (const component of parts) expect(Number.isFinite(component), `${name} on frame ${frame}`).toBe(true);
+      }
+      // The driver writes joints and never the instance root — the root is the renderer's transform, and the
+      // gait must not fight it over who owns facing.
+      expect(tree.root.quaternion.equals(new Quaternion()), `frame ${frame} root untouched`).toBe(true);
+      expect(seam.stats().bands.run, `frame ${frame} band`).toBe(1);
+    }
+  });
+
+  it("A-8 — the band machinery left the pre-band walk exactly where ANIM-001 shipped it", () => {
+    // The no-regression clause. The pre-band gait is reconstructed rather than fetched from history: the flat
+    // `ANIM-001` numbers with band fields no in-game speed could ever select — thresholds off the top of the
+    // authored range, the row blend instantaneous, the run and crouch rows copies of the walk row, and neither
+    // of BD-6's two new pitch terms present. V-7's `neverRanTuning()` is the same trick on the estimator side.
+    const preBand: LocomotionTuning = {
+      ...dial({
+        runBandEnterSpeedMetresPerSecond: 1000,
+        runBandExitSpeedMetresPerSecond: 999,
+        bandBlendTauSeconds: 0,
+        idleSecondBreathHz: 0,
+        idleSecondBreathPitchRad: 0,
+      }),
+      bands: {
+        ...BANDS,
+        walk: { ...BANDS.walk, hipPitchRad: 0 },
+        run: { ...BANDS.walk },
+        crouch: { ...BANDS.walk },
+      },
+    };
+    for (const speed of [1.0, WALK_SPEED, AUTHORED_WALK_SPEED]) {
+      const shippedState = createGaitState();
+      const legacyState = createGaitState();
+      for (let frame = 0; frame < 120; frame += 1) {
+        const motion = motionAt(speed);
+        // The fifth argument omitted on the shipped call: the default stance is the whole surface V-2 drove.
+        const shipped = stepGait(shippedState, motion, FRAME_SECONDS, LOCOMOTION_TUNING);
+        const legacy = stepGait(legacyState, motion, FRAME_SECONDS, preBand, "stand");
+        for (const [name, rotation] of Object.entries(shipped)) {
+          const before = legacy[name as keyof GaitPose];
+          if (name === "hips") {
+            // The one difference this packet intends on a walking body, and it is bounded by the gate that
+            // allows it: BD-6's second breath is applied under `1 - walk`, and at these speeds the walk blend
+            // has not fully saturated, so a fraction of it still reaches the pelvis. Anything the band's own
+            // tilt contributed here would break this bound — `bands.walk.hipPitchRad` is pinned to zero by A-0.
+            expect(Math.abs(rotation.pitch - before.pitch), `${speed} m/s ${name}.pitch`).toBeLessThan(
+              LOCOMOTION_TUNING.idleSecondBreathPitchRad * (1 - shippedState.blend) + 1e-12,
+            );
+          } else {
+            expect(Math.abs(rotation.pitch - before.pitch), `${speed} m/s ${name}.pitch`).toBeLessThan(1e-12);
+          }
+          expect(Math.abs(rotation.roll - before.roll), `${speed} m/s ${name}.roll`).toBeLessThan(1e-12);
+          expect(Math.abs(rotation.yaw - before.yaw), `${speed} m/s ${name}.yaw`).toBeLessThan(1e-12);
+        }
+        expect(shippedState.walkPhase).toBeCloseTo(legacyState.walkPhase, 12);
+      }
+    }
   });
 });
