@@ -488,8 +488,10 @@ The exit gate is `docs/ws4/01_sequence.md:221-226`, clause by clause.
 - Branch `task/BARK-001-bark-cue-records-and-prank-audio-dispatch`, based on `main` at `827a816` (AUD-001).
   This branch does **not** stack on an unmerged packet: AUD-001 is already merged, and it is the unlock gate and
   the boot line that landed there which §"Boundaries" builds on.
-- Three commits: `bbb2474` (the twelve records, their two schemas, and both registrations), `3f49d93` (the dispatcher,
-  its boot wiring and teardown, and the tests), then this record plus the tracker row naming those two SHAs.
+- Four commits: `bbb2474` (the twelve records, their two schemas, and both registrations), `3f49d93` (the dispatcher,
+  its boot wiring and teardown, and the tests), `cca819c` (this record plus the tracker row, naming those two SHAs)
+  and `f985fe3` (one sentence of this file correcting its own diff count). All four are **pushed** to
+  `origin/task/BARK-001-bark-cue-records-and-prank-audio-dispatch`.
 - This box has no local `main` ref; every "against main" figure here is measured against `origin/main` at `827a816`.
   The gate battery ran on the tree the two code commits carry; only this file and `PACKETS.md` were committed after it.
 
