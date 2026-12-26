@@ -233,9 +233,12 @@ export {
 // `PrankHeatPort` is — the composition root implements the need, and a caller should be able to see the
 // shape it has to satisfy. `movementBasisFor` / `wishDirectionFor` / `wrapRadians` come along because the
 // yaw→world maths is the part most likely to be got wrong, and pinning it directly beats inferring it from
-// a tick.
+// a tick. `gaitSpeedFor` joins them for `PLY-006`: which of the three speeds a pair of held levels selects,
+// and the tie-break behind it, is the other decision in this system a reader should be able to interrogate
+// without driving a loop to see it.
 export {
   createPlayerMovementSystem,
+  gaitSpeedFor,
   movementBasisFor,
   wishDirectionFor,
   wrapRadians,
