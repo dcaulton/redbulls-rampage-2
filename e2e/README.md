@@ -1,28 +1,47 @@
 # `e2e/` — the browser gate
 
-Three specs, twenty-one tests, one real Chromium-class browser pointed at the **built** game.
+Five specs, twenty-five tests, one real Chromium-class browser: four specs pointed at the **built** game,
+and [designer-smoke.spec.ts](designer-smoke.spec.ts) pointed at the designer's **dev** server because that
+is the only server that can host the route the designer paints with.
 [smoke.spec.ts](smoke.spec.ts) is SMOKE-001's gate for 08:446 ("Playwright smoke passes on WebGL2 fallback"),
 [character-assets.spec.ts](character-assets.spec.ts) is RNDR-005's gate, reconciled by PLY-005 row 13, for the
-served character tree and what the shell says about the characters it is drawing, and
-[visual-smoke.spec.ts](visual-smoke.spec.ts) is RNDR-006's gate for the things neither of them can see: a
-character *in the rendered frame*, the camera obeying its own gesture maths and its own clamps, the fixed loop
-leaving an untouched rig alone, and Roger's capsule stopping at a wall instead of through it.
+served character tree and what the shell says about the characters it is drawing,
+[audio-gate.spec.ts](audio-gate.spec.ts) is AUD-001's gate for the user-gesture rule a `node` test cannot
+reach, and [visual-smoke.spec.ts](visual-smoke.spec.ts) is RNDR-006's gate for the things none of them can
+see: a character *in the rendered frame*, the camera obeying its own gesture maths and its own clamps, the
+fixed loop leaving an untouched rig alone, and Roger's capsule stopping at a wall instead of through it.
+
+[designer-smoke.spec.ts](designer-smoke.spec.ts) is DSGN-003's gate for the tool itself: the evidence
+panel (D-766), the turntable's readout and steps, and the walk/run/crouch pose hold (ALIVE-6). It reads
+`window.__designer`, which the designer writes on every painted frame, and it is the one spec whose
+`baseURL` is not the game's.
 
 ```bash
-pnpm build && pnpm test:e2e                        # → 21 passed (~2 min)
+pnpm build && pnpm test:e2e                        # → 25 passed (~2 min; 22 won the build, 3 the designer)
+pnpm dev:designer                                  # the designer's own dev server, by hand (5174)
 pnpm exec playwright test --grep "cutscene"        # one test
 pnpm exec playwright test --grep "character"       # the RNDR-005 spec
 pnpm exec playwright test e2e/visual-smoke.spec.ts # RNDR-006's ten gates on their own
+pnpm exec playwright test e2e/designer-smoke.spec.ts # DSGN-003's three, on the designer dev server
 pnpm exec playwright test --grep "camera|wall"     # its gesture and collider cases
 pnpm exec playwright show-report artifacts/playwright-report
 ```
 
-`pnpm test:e2e` starts its own server (`playwright.config.ts` `webServer`: `vite preview` over
-`apps/web/dist`, `--host 127.0.0.1 --strictPort`, port 4173 or `RBR2_E2E_PORT`), so **`pnpm build` must have
-run first** — `reuseExistingServer` is on locally, which means a stale `dist` can be what the gate tested.
-When in doubt, build again.
+`pnpm test:e2e` starts its own servers (`playwright.config.ts` `webServer`): `vite preview` over
+`apps/web/dist` (`--host 127.0.0.1 --strictPort`, port 4173 or `RBR2_E2E_PORT`), so **`pnpm build` must
+have run first** — `reuseExistingServer` is on locally, which means a stale `dist` can be what the gate
+tested; and `vite dev` for the designer on port 4174 (or `RBR2_E2E_DESIGNER_PORT`), which needs no build
+because the designer is never built (07:25). The dev server is not laziness: the build route the page
+paints through lives in `configureServer`, and `vite preview` has no `ssrLoadModule` to serve it — under
+preview the panel says `binder failed` on a perfectly healthy app. When in doubt, build the game again.
 
-## The twenty-one assertions
+To open the designer by hand, `pnpm dev:designer` (root script; it is
+`pnpm --filter @rbr2/character-designer dev`) starts the same server on the app's own port, 5174 — 5175
+if that one is taken. The gate keeps 4174, so a dev server left running beside it never steals the port
+the spec is pointed at.
+
+## The twenty-five assertions
+
 
 ### [`smoke.spec.ts`](smoke.spec.ts) — SMOKE-001's seven
 
@@ -44,6 +63,12 @@ When in doubt, build again.
 | a booted page fetches its own characters and builds every one from the served bytes | the page's own requests under `/assets/characters` are exactly each bound character's `_body_base` glb and `_binder` sidecar, `characterVisualReport()` answers 2 rigs / 2 instances / 0 fallbacks, and the panel prints the same words — RNDR-005's manual step 2 with nothing hand-sent |
 | an unreachable character tree names every bound character instead of falling back silently | `/assets/characters/**` aborted: the page still boots to a real frame, `characterVisualReport()` names both bound assets with a non-empty reason and detail at zero instances, and the panel's `chars:` segment carries the fallback count and the first name — the half that lets the row above assert zero (PAL-1's named risk) |
 
+### [`audio-gate.spec.ts`](audio-gate.spec.ts) — AUD-001's one
+
+| Test | What it proves |
+| --- | --- |
+| the debug line waits for a gesture, a click opens the gate, and Chrome never complains | a real Chromium tab reports the warning-free `audio:` segment while nobody has touched the page, a real click moves the `AudioContext` from `suspended` to `running` (01:293's "clicks first, asserts `running` second"), and no autoplay complaint is logged — the browser half of the gate that `packages/audio/src/audio-adapter.test.ts` cannot answer |
+
 ### [`visual-smoke.spec.ts`](visual-smoke.spec.ts) — RNDR-006's ten
 
 Nothing here stores an image. The pixel gates screenshot a **box**, decode it in the page, and count; the rest
@@ -63,6 +88,25 @@ own them. Reasoning and measured floors: [docs/packets/RNDR-006.md](../docs/pack
 | an idle camera holds the frame it was left with | two reads 120 ticks after a gesture agree to 1e-6 on yaw, pitch and distance |
 | walking north stops at the north wall, measured against the wall's own numbers | teleported to `z = -18` and walked with `KeyW`: the capsule rests at `bounds.max.z + 0.35` ±0.05 m (wall bounds read from `packages/content/json/props/`, radius from `physics-rapier`), never inside the wall, no side-slide, and no creeping over 600 further ticks |
 | the WebGPU backend boots an app, or this browser cannot offer one | its own browser process with `--enable-unsafe-webgpu`; `navigator.gpu.requestAdapter()` decides whether the gate runs, and when it does the boot report has to say `loop-started` / `webgpu` / `low`. Then it watches the loop: if the loop reaches 240 ticks the page must have produced no errors at all, and if the loop stops short the page must have said why in GPU terms, with the stall annotated onto the run (RNDR-006 **F-9** — software WebGPU boots this app and then freezes it). A browser with no adapter **skips** with the probe's JSON as the reason; a probe that throws **fails**, because "no WebGPU" and "the gate broke" must not print the same result |
+### [`designer-smoke.spec.ts`](designer-smoke.spec.ts) — DSGN-003's three
+
+The designer is dev-only (07:25), so this is the one spec that does not want a built artifact; it runs
+against `vite dev` on 4174 and reads `window.__designer`, the page's own frame-published global. Nothing
+here types a number the page could disagree with: the stage states, the degrees and the pose `applied`
+flag all come from the preview's `stats()` after a paint.
+
+| Test | What it proves |
+| --- | --- |
+| the designer paints a frame and every stage reports what it actually saw | a canvas with non-zero client size, `__designer.diagnostics.frames > 0` (ALIVE-6's proxy), and `schema` / `record` / `binder` all `ok` on Roger — the panel's `ok`, not the test's assumption (D-766) |
+| the turntable resets to 0° and its ±15° steps land on exact, wrapped degrees | 0 → 15 → 30 → 15 → 0 through `+15°`, `−15°`, `Reset`, then a step from a forced 345° wraps to 0°, with the `<output>` readout and `yawDegrees` polled until they agree — a click snapshots before `onFrame` repaints otherwise. The last leg resumes the idle spin and asserts both halves the same way: `spinning` is polled until `true`, and the angle must leave the 345° it resumed from, because a button that only relabelled itself would pass a flag check and leave the readout dead still |
+| a held pose survives frames, and clicking its chip again releases it | `data-pose="walk"` sets `pose.id === "walk"` and `pose.applied === true` on the rig, keeps both across a later frame, and a second click returns `id` to `null`; a chip whose id differs from `applied` would be a pose the panel claimed and nothing wrote |
+
+**Read before "fixing" a red designer run:** the readout, the pressed states and `__designer` are written
+in `onFrame` by `previewControls.sync()` and `publishDesigner()`, not by the click handler. A finished
+`page.click()` is therefore not a finished assertion — poll every reading, `turntable.spinning` included:
+the first CI run of this spec went red on exactly that, reading `spinning` as `false` on a page whose
+next frame published `true` (finding 6 in [the packet](../docs/packets/DSGN-003.md)). And remember the
+idle auto-spin turns the page on its own until the first `step`, `reset` or drag pauses it.
 
 ## Three things that make this gate fragile — read before "fixing" a red run
 

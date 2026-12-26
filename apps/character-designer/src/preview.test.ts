@@ -14,11 +14,19 @@
 import { describe, expect, it } from "vitest";
 import {
   PREVIEW_ASSET_PREFIX,
+  PREVIEW_ENTITY_ID,
+  PREVIEW_POSE_IDS,
+  PREVIEW_SPIN_RAD_PER_SEC,
   PREVIEW_UNNAMED_ASSET_ID,
+  TURNTABLE_STEP_DEG,
   PreviewBuildRefusedError,
+  createPoseHold,
   createPreviewController,
+  createTurntable,
+  poseById,
   previewAssetId,
   previewBuildFetcher,
+  previewRootOf,
   type PreviewBuild,
   type PreviewController,
   type PreviewEdit,
@@ -404,6 +412,200 @@ describe("createPreviewController", () => {
     expect(controller.status().busy).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// DSGN-003 - the turntable, the pose hold, and the scene lookup the hold needs
+// ---------------------------------------------------------------------------
+
+describe("turntable", () => {
+  it("resets to exactly 0 degrees and holds still", () => {
+    const turntable = createTurntable(0.6);
+    expect(turntable.spinning()).toBe(true);
+
+    turntable.reset();
+
+    // The gate reads this number: 0, not "about 0" - a reset that lands on 2e-16 degrees prints "0°"
+    // only because of rounding nobody asked for.
+    expect(turntable.degrees()).toBe(0);
+    expect(turntable.yaw()).toBe(0);
+    expect(turntable.spinning()).toBe(false);
+  });
+
+  it("steps in exact 15 degree multiples, both ways, wrapping at 360", () => {
+    const turntable = createTurntable(0);
+
+    turntable.step(1);
+    expect(turntable.degrees()).toBe(TURNTABLE_STEP_DEG);
+    turntable.step(1);
+    turntable.step(1);
+    turntable.step(1);
+    // Four presses is a 60 degree view. The point of stepping in degrees is that the radian round trip
+    // (degrees -> radians -> degrees) does not drift: 60 is 60, not 59.99999999999999.
+    expect(turntable.degrees()).toBeCloseTo(60, 9);
+
+    // 24 presses of 15 is one full turn, and a full turn is 0, not 360.
+    for (let press = 0; press < 20; press += 1) turntable.step(1);
+    expect(turntable.degrees()).toBeCloseTo(0, 9);
+
+    turntable.reset();
+    turntable.step(-1);
+    expect(turntable.degrees()).toBe(360 - TURNTABLE_STEP_DEG);
+  });
+
+  it("every explicit move pauses the idle spin, and the Spin control resumes it", () => {
+    const turntable = createTurntable(0);
+    turntable.tick(1000);
+    const afterSpin = turntable.degrees();
+    expect(afterSpin).toBeGreaterThan(0);
+
+    turntable.step(1);
+    const placed = turntable.degrees();
+    turntable.tick(1000);
+    // A second of wall clock would move a spinning turntable; a placed one does not move at all.
+    expect(turntable.degrees()).toBe(placed);
+    expect(turntable.spinning()).toBe(false);
+
+    turntable.spin(true);
+    turntable.tick(1000);
+    expect(turntable.degrees()).not.toBe(placed);
+  });
+
+  it("turns the idle spin at the documented rate and keeps the angle inside [0, 360)", () => {
+    const turntable = createTurntable(0);
+    turntable.tick(2000);
+    expect(turntable.degrees()).toBeCloseTo(((PREVIEW_SPIN_RAD_PER_SEC * 180) / Math.PI) * 2, 6);
+
+    // A long enough tick would wind past a full turn; `tick` folds it, so the readout never shows 361.
+    turntable.reset();
+    turntable.spin(true);
+    for (let second = 0; second < 40; second += 1) turntable.tick(1000);
+    expect(turntable.degrees()).toBeGreaterThanOrEqual(0);
+    expect(turntable.degrees()).toBeLessThan(360);
+  });
+
+  it("moves by the page's drag in degrees and pauses the spin", () => {
+    const turntable = createTurntable(0);
+    turntable.drag(90);
+    expect(turntable.degrees()).toBe(90);
+    expect(turntable.spinning()).toBe(false);
+    turntable.drag(-100);
+    expect(turntable.degrees()).toBeCloseTo(350, 9);
+  });
+
+  it("puts a non-finite ask on 0 rather than on NaN", () => {
+    const turntable = createTurntable(Number.NaN);
+    expect(turntable.degrees()).toBe(0);
+    turntable.turnTo(Number.POSITIVE_INFINITY);
+    expect(turntable.degrees()).toBe(0);
+  });
+});
+
+describe("pose hold", () => {
+  const BIPED_JOINTS: readonly string[] = [
+    "armLowerL",
+    "armLowerR",
+    "armUpperL",
+    "armUpperR",
+    "head",
+    "hips",
+    "legLowerL",
+    "legLowerR",
+    "legUpperL",
+    "legUpperR",
+    "torso",
+  ];
+
+  it("authors every pose on all eleven joints", () => {
+    for (const id of PREVIEW_POSE_IDS) {
+      const pose = poseById(id);
+      // A pose naming ten joints leaves the eleventh at whatever the last gait write left, which is how
+      // a held pose comes back different on the second frame.
+      expect(Object.keys(pose).sort()).toEqual([...BIPED_JOINTS]);
+      for (const angles of Object.values(pose)) {
+        expect(Number.isFinite(angles.pitch)).toBe(true);
+        expect(angles.yaw).toBe(0);
+        expect(angles.roll).toBe(0);
+      }
+    }
+  });
+
+  it("reads as three different silhouettes - a crouch flexes both knees, a walk splits the legs", () => {
+    const walk = poseById("walk");
+    const run = poseById("run");
+    const crouch = poseById("crouch");
+
+    // The walk and the run are the same pose read at two amplitudes.
+    expect(Math.abs(run.legUpperL.pitch)).toBeGreaterThan(Math.abs(walk.legUpperL.pitch));
+    // Legs split sign between left and right in both.
+    expect(Math.sign(walk.legUpperL.pitch)).toBe(-Math.sign(walk.legUpperR.pitch));
+    expect(Math.sign(run.legUpperL.pitch)).toBe(-Math.sign(run.legUpperR.pitch));
+    // A crouch is the one pose where the legs agree and both knees are flexed hard; a split-legged
+    // "crouch" would be indistinguishable from the walk at the camera angle that matters.
+    expect(Math.sign(crouch.legUpperL.pitch)).toBe(Math.sign(crouch.legUpperR.pitch));
+    expect(crouch.legLowerL.pitch).toBeLessThan(-1);
+    expect(crouch.legLowerR.pitch).toBeLessThan(-1);
+  });
+
+  it("hands the same frozen pose to every reader", () => {
+    expect(poseById("crouch")).toBe(poseById("crouch"));
+    expect(Object.isFrozen(poseById("crouch"))).toBe(true);
+  });
+
+  it("holds an id until released, and reports nothing at rest", () => {
+    const hold = createPoseHold();
+    expect(hold.id()).toBe(null);
+    expect(hold.pose()).toBe(null);
+
+    hold.hold("run");
+    // The contract the panel and the frame loop both depend on: asking twice is the same answer.
+    expect(hold.id()).toBe("run");
+    expect(hold.pose()).toBe(poseById("run"));
+
+    hold.release();
+    expect(hold.id()).toBe(null);
+    expect(hold.pose()).toBe(null);
+  });
+});
+
+describe("previewRootOf", () => {
+  interface FakeObject {
+    readonly name: string;
+    readonly userData: { readonly entityId?: string };
+    readonly children: readonly FakeObject[];
+    traverse(callback: (object: FakeObject) => void): void;
+  }
+
+  function object(name: string, entityId?: string, children: readonly FakeObject[] = []): FakeObject {
+    return {
+      name,
+      userData: entityId === undefined ? {} : { entityId },
+      children,
+      traverse(callback) {
+        callback(this);
+        for (const child of children) child.traverse(callback);
+      },
+    };
+  }
+
+  it("finds the instance stamped with the preview entity id through its children", () => {
+    const scene = object("scene", undefined, [
+      object("lights"),
+      object("character.npc", "entity.npc_roger_a", [object("hips"), object("torso")]),
+      object("character.preview", PREVIEW_ENTITY_ID, [object("hips")]),
+    ]);
+
+    const found = previewRootOf(scene, PREVIEW_ENTITY_ID);
+    expect((found as FakeObject | null)?.name).toBe("character.preview");
+  });
+
+  it("answers null before a load has put an instance in the scene", () => {
+    expect(previewRootOf(object("scene"), PREVIEW_ENTITY_ID)).toBe(null);
+    // A scene with no `traverse` at all is empty, not a reason to throw on a frame.
+    expect(previewRootOf({}, PREVIEW_ENTITY_ID)).toBe(null);
+  });
+});
+
+
 
 
 

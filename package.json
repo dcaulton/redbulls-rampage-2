@@ -11,6 +11,7 @@
   },
   "scripts": {
     "dev": "pnpm assets:sync && pnpm --filter @rbr2/web dev",
+    "dev:designer": "pnpm --filter @rbr2/character-designer dev",
     "build": "pnpm assets:sync && pnpm --filter @rbr2/web build",
     "preview": "pnpm --filter @rbr2/web preview",
     "lint": "eslint .",

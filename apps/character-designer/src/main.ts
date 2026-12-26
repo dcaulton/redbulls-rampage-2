@@ -69,11 +69,14 @@ import {
   type Tier,
   type WornWhen,
 } from "./state";
+import { createDiagnostics, type DiagnosticsSnapshot } from "./diagnostics";
 import {
+  PREVIEW_POSE_IDS,
   mountCharacterPreview,
   previewBuildFetcher,
   type PreviewEdit,
   type PreviewPanel,
+  type PreviewPoseId,
 } from "./preview";
 
 // ---------------------------------------------------------------------------
@@ -97,6 +100,31 @@ const model = {
   dirty: false,
   bootError: null as string | null,
 };
+
+/**
+ * The four readings the panel carries (DSGN-003): `schema` and `record` belong to this page, `binder`
+ * and `frames` to the preview mount, and the mount is handed this same object so the status line and
+ * the panel speak about one page.
+ *
+ * D-766's rule is that a blank page must name the stage that died, so nothing is filled in "just in
+ * case": a stage stays `pending` until work reaches it, and the panel prints that word rather than an
+ * `ok` nobody earned.
+ */
+const diagnostics = createDiagnostics();
+
+/** What `window.__designer` exposes to the Playwright gate (ALIVE-6) and to a human in the console. */
+interface DesignerGlobal {
+  readonly diagnostics: DiagnosticsSnapshot;
+  readonly turntable: { readonly yawDegrees: number; readonly spinning: boolean };
+  readonly pose: { readonly id: PreviewPoseId | null; readonly applied: boolean };
+}
+
+declare global {
+  interface Window {
+    /** Written on every painted frame, once the preview has mounted; absent before that. */
+    __designer?: DesignerGlobal;
+  }
+}
 
 function sourceTitle(source: Source): string {
   if (source.kind === "pack") {
@@ -327,11 +355,17 @@ interface Shell {
   /** Where the 3D preview puts its canvas (DSGN-002). */
   readonly previewHost: HTMLElement;
   readonly previewStats: HTMLElement;
+  /** Turntable buttons and pose chips, built once the preview mount exists (DSGN-003). */
+  readonly previewControls: HTMLElement;
+  /** The four stage readings from `diagnostics.ts`, in panel order (DSGN-003). */
+  readonly diagnosticsBox: HTMLElement;
   readonly readoutBox: HTMLElement;
   readonly problemList: HTMLUListElement;
   readonly noticeList: HTMLUListElement;
   readonly issueList: HTMLUListElement;
   readonly statusText: HTMLElement;
+  /** The one-line stage summary the status bar carries, under `statusText`. */
+  readonly evidenceText: HTMLElement;
 }
 
 function buildShell(): Shell {
@@ -369,7 +403,11 @@ function buildShell(): Shell {
   const previewBox = el("div", { className: "silhouette" });
   // DSGN-002: the third column's headline is the body as `render-three` will actually draw it.
   const previewHost = el("div", { className: "preview3d" });
+  // DSGN-003: readouts and controls sit under the canvas, not over it — the canvas is what a drag
+  // lands on, and a button floating on a WebGL surface eats the pointer.
+  const previewControls = el("div", { className: "preview-controls" });
   const previewStats = el("div", { className: "preview-stats" });
+  const diagnosticsBox = el("ul", { className: "diagnostics" });
   const readoutBox = el("div", { className: "readouts" });
   const problemList = el("ul", { className: "errors" });
   const noticeList = el("ul", { className: "errors" });
@@ -386,7 +424,9 @@ function buildShell(): Shell {
     el("h2", { text: "The body, in three dimensions" }),
     note("Built by the same `charpipe` pipeline the game loads, drawn by the same renderer adapter `apps/web` uses. Drag on it to look around; it turns by itself when you do not. This is the shape the prefab produces, not a picture of it."),
     previewHost,
+    previewControls,
     previewStats,
+    panel("Why this page looks like this", diagnosticsBox),
     el("h2", { text: "The body, as the game sees it" }),
     note("The black silhouette. The reference is the 1.8 m frame the renderer draws a player at, so the drawing and the silhouette share one authority."),
     previewBox,
@@ -397,8 +437,9 @@ function buildShell(): Shell {
   );
 
   const statusText = el("span", { className: "ok", text: "starting…" });
+  const evidenceText = el("span", { className: "evidence", text: "" });
   const statusbar = el("div", { className: "statusbar" });
-  statusbar.append(statusText);
+  statusbar.append(statusText, evidenceText);
 
   const columns = el("div", { className: "columns" });
   columns.append(identityCol, formCol, previewCol);
@@ -407,7 +448,7 @@ function buildShell(): Shell {
   frame.append(topbar, columns, statusbar);
   mount.append(frame);
 
-  return { root: mount, sourceSelect, recordSelect, diskInput, formCol, identityBody, previewBox, previewHost, previewStats, readoutBox, problemList, noticeList, issueList, statusText };
+  return { root: mount, sourceSelect, recordSelect, diskInput, formCol, identityBody, previewBox, previewHost, previewStats, previewControls, diagnosticsBox, readoutBox, problemList, noticeList, issueList, statusText, evidenceText };
 }
 
 const shell = buildShell();
@@ -441,13 +482,20 @@ function fillSourceMenu(): void {
 
 async function boot(): Promise<void> {
   say("reading char.schema.json over /__rbr2__/…");
+  diagnostics.start("schema", "reading char.schema.json over /__rbr2__/");
   try {
     model.validator = compileCharSchema(await fetchSchema());
     model.packFiles = await fetchCharacterFiles();
     const drift = schemaDrift();
     if (drift !== null) model.problems = [drift];
+    // Only after Ajv compiled it: a schema that merely downloaded is not a schema this page can trust.
+    diagnostics.pass(
+      "schema",
+      `char.schema.json compiled · ${String(model.packFiles.length)} pack file(s)${drift === null ? "" : " · drift"}`,
+    );
   } catch (error) {
     model.bootError = `the read-only content routes did not answer: ${message(error)} — start the dev server with \`pnpm --filter @rbr2/character-designer dev\``;
+    diagnostics.fail("schema", `the read-only content routes did not answer: ${message(error)}`);
   }
   fillSourceMenu();
   shell.sourceSelect.value = model.packFiles[0] !== undefined ? `pack:${model.packFiles[0]}` : `preset:${PRESETS[0]?.name ?? ""}`;
@@ -461,6 +509,7 @@ async function boot(): Promise<void> {
     // Not just a status line: `renderDerived()` rewrites the status bar from `sourceTitle`, so a name
     // that does not exist has to be said where the render cannot erase it.
     model.problems = [`?record=${asked}: the pack has no file by that name — the open menu lists what there is`];
+    diagnostics.fail("record", `?record=${asked}: the pack has no file by that name`);
     renderForm();
     return;
   }
@@ -488,6 +537,7 @@ function recordFromUrl(): string | null {
 async function openFromDisk(file: File | null): Promise<void> {
   if (file === null) return;
   say(`reading ${file.name}…`);
+  diagnostics.start("record", `reading ${file.name} from disk`);
   try {
     const raw: unknown = JSON.parse(await file.text());
     if (typeof raw !== "object" || raw === null || Array.isArray(raw)) throw new Error("the file is not a JSON object");
@@ -499,6 +549,7 @@ async function openFromDisk(file: File | null): Promise<void> {
     shell.recordSelect.disabled = true;
   } catch (error) {
     say(`${file.name} could not be opened: ${message(error)}`, true);
+    diagnostics.fail("record", `${file.name} could not be opened: ${message(error)}`);
   }
 }
 
@@ -527,6 +578,7 @@ async function openSelected(): Promise<void> {
   const name = rest.join(":");
   const previousRecord = Number.parseInt(shell.recordSelect.value, 10);
   say(`opening ${name}…`);
+  diagnostics.start("record", `opening ${kind}:${name}`);
   try {
     if (kind === "pack") {
       const pack = await fetchCharacterFile(name);
@@ -549,6 +601,9 @@ async function openSelected(): Promise<void> {
   } catch (error) {
     model.problems = [`could not open ${name}: ${message(error)}`];
     say(`could not open ${name}`, true);
+    // `start()`, then failure: the panel keeps printing this until a later open actually passes the
+    // stage, which is the retry contract `diagnostics.ts` documents.
+    diagnostics.fail("record", `could not open ${name}: ${message(error)}`);
     renderDerived();
   }
 }
@@ -571,6 +626,9 @@ function adopt(source: Source, state: PrefabState, problems: readonly string[]):
   model.problems = [...problems];
   model.state = prefabReducer(model.state, { type: "load_prefab", state });
   model.dirty = false;
+  // The stage answers with what is actually on screen, not with "the fetch returned": a pack with
+  // problems still opened, and the problems are listed under their own heading.
+  diagnostics.pass("record", sourceTitle(source));
   renderForm();
 }
 
@@ -644,6 +702,7 @@ function renderDerived(): void {
 
   shell.statusText.className = lastCheck.ok ? "ok" : "bad";
   shell.statusText.textContent = `${sourceTitle(model.source)} · ${model.state.tier} · ${model.dirty ? "unsaved" : "saved"} · schema ${lastCheck.ok ? "passes" : `fails (${String(lastCheck.issues.length)})`}`;
+  renderDiagnostics();
   renderPreview(drawing);
   renderPreview3d();
 }
@@ -661,6 +720,8 @@ function renderDerived(): void {
  */
 let preview: PreviewPanel | null = null;
 let previewFailure: string | null = null;
+/** The turntable and pose controls, built the first time the mount succeeds (DSGN-003). */
+let previewControls: PreviewControls | null = null;
 
 /** What the panel should be showing right now: the document on screen, plus what the schema says. */
 function previewEdit(): PreviewEdit {
@@ -675,6 +736,110 @@ function previewEdit(): PreviewEdit {
   };
 }
 
+// ---------------------------------------------------------------------------
+// The evidence panel (DSGN-003)
+// ---------------------------------------------------------------------------
+
+/**
+ * Re-draw the four readings in place.
+ *
+ * The rows are kept rather than replaced: this runs inside the preview's frame callback, and handing
+ * `replaceChildren` a fresh set of `li`s sixty times a second would churn the DOM for text that changes
+ * once. `pending` is printed, never skipped - a stage the page has not reached is not evidence for it.
+ */
+function renderDiagnostics(): void {
+  const readings = diagnostics.readings();
+  readings.forEach((reading, index) => {
+    const row = shell.diagnosticsBox.children[index] ?? el("li");
+    row.textContent = `${reading.stage} — ${reading.state} · ${reading.detail}`;
+    row.className = reading.state === "failed" ? "bad" : "";
+    if (row.parentElement === null) shell.diagnosticsBox.append(row);
+  });
+  shell.evidenceText.textContent = diagnostics.line();
+}
+
+/**
+ * What `window.__designer` carries: the merged snapshot plus the two controls' state, so the Playwright
+ * gate can assert a turn and a pose through the same numbers a human reads on screen.
+ */
+function publishDesigner(): void {
+  if (preview === null) return;
+  const stats = preview.stats();
+  window.__designer = {
+    diagnostics: diagnostics.snapshot(),
+    turntable: { yawDegrees: stats.yawDegrees, spinning: preview.turntable.spinning() },
+    pose: { id: stats.pose, applied: stats.poseApplied },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The turntable and the pose chips (DSGN-003)
+// ---------------------------------------------------------------------------
+
+const POSE_LABELS: Readonly<Record<PreviewPoseId, string>> = { walk: "Walk", run: "Run", crouch: "Crouch" };
+
+interface PreviewControls {
+  /** The readout under the canvas: whole degrees, because a turntable is a pose and not a gauge. */
+  readonly degrees: HTMLOutputElement;
+  readonly spin: HTMLButtonElement;
+  readonly poseChips: ReadonlyMap<PreviewPoseId, HTMLButtonElement>;
+  /** Re-read the panel, which is the one authority the buttons and the frame loop agree on. */
+  readonly sync: () => void;
+}
+
+/**
+ * Build the controls once, when the mount first exists.
+ *
+ * Every reader asks the panel for its current value rather than remembering one: the canvas can turn
+ * without a button - a drag, the idle spin - and a control that cached the angle it last set would
+ * then show a number the screen does not agree with.
+ */
+function buildPreviewControls(panel: PreviewPanel): PreviewControls {
+  const degrees = el("output", { className: "tt-degrees", text: "0°" });
+  const spin = button("Auto-spin", () => panel.turntable.spin(!panel.turntable.spinning()), {
+    "aria-pressed": "true",
+    // Debug hook for `e2e/designer-smoke.spec.ts` (ALIVE-6): a gate that finds a control by its label
+    // has to pin the label, and `−15°` is spelled with U+2212 — a selector no one can retype reliably.
+    "data-spin": "",
+  });
+  const view = el("div", { className: "tt" });
+  view.append(
+    el("span", { className: "tt-label", text: "View" }),
+    button("−15°", () => panel.turntable.step(-1), { "data-step": "-1" }),
+    button("Reset", () => panel.turntable.reset(), { "data-reset": "" }),
+    button("+15°", () => panel.turntable.step(1), { "data-step": "1" }),
+    degrees,
+    spin,
+  );
+
+  const poseChips = new Map<PreviewPoseId, HTMLButtonElement>();
+  const poses = el("div", { className: "poses" });
+  poses.append(el("span", { className: "tt-label", text: "Pose" }));
+  for (const id of PREVIEW_POSE_IDS) {
+    // A chip is a toggle: a held pose clicked again releases back to rest, which is the only way out of
+    // a hold and the thing an A/B comparison needs at the end of it.
+    const chip = button(
+      POSE_LABELS[id],
+      () => {
+        if (panel.poses.id() === id) panel.poses.release();
+        else panel.poses.hold(id);
+      },
+      { "data-pose": id },
+    );
+    poseChips.set(id, chip);
+    poses.append(chip);
+  }
+  shell.previewControls.replaceChildren(view, poses);
+
+  const sync = (): void => {
+    degrees.textContent = `${String(Math.round(panel.turntable.degrees()))}°`;
+    spin.setAttribute("aria-pressed", String(panel.turntable.spinning()));
+    for (const [id, chip] of poseChips) chip.setAttribute("aria-pressed", String(panel.poses.id() === id));
+  };
+  sync();
+  return { degrees, spin, poseChips, sync };
+}
+
 /**
  * Hand the settled document to the panel. A document the schema refuses is still handed over — the
  * panel reads the refusal out under the canvas instead of building a model of a broken prefab,
@@ -683,12 +848,25 @@ function previewEdit(): PreviewEdit {
 function renderPreview3d(): void {
   if (preview === null && previewFailure === null) {
     try {
-      preview = mountCharacterPreview({ host: shell.previewHost, build: previewBuildFetcher() });
+      preview = mountCharacterPreview({
+        host: shell.previewHost,
+        build: previewBuildFetcher(),
+        diagnostics,
+        // Per painted frame: the readings only this mount owns, the controls it drives, and the global
+        // the gate reads. The mount calls this after `render()`, so `stats()` describes the frame shown.
+        onFrame: () => {
+          renderDiagnostics();
+          previewControls?.sync();
+          publishDesigner();
+        },
+      });
+      previewControls = buildPreviewControls(preview);
     } catch (cause) {
       previewFailure = message(cause);
       shell.previewHost.replaceChildren(
         el("p", { className: "bad", text: `The 3D preview could not start: ${previewFailure}` }),
       );
+      renderDiagnostics();
       return;
     }
   }
@@ -703,6 +881,10 @@ function renderPreview3d(): void {
     readout("Resident assets", String(stats.residentAssets), stats.residentAssets <= 1 ? "ok" : "bad"),
     readout("Draw items", String(stats.instances)),
     readout("Builds / loads", `${String(stats.builds)} / ${String(stats.loads)}`),
+    // ALIVE-6, on screen: a preview that has not painted is a red gate, not a cosmetic delay.
+    readout("Frames", String(stats.frames), stats.frames > 0 ? "ok" : "bad"),
+    readout("View", `${String(Math.round(stats.yawDegrees))}°`),
+    readout("Pose", stats.pose === null ? "rest" : stats.poseApplied ? stats.pose : `${stats.pose} · no rig`, stats.pose === null || stats.poseApplied ? "ok" : "bad"),
   );
 }
 
