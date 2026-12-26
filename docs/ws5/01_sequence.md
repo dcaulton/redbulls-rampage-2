@@ -271,7 +271,8 @@ per contact.
   `createPrankScoreBridge` and its `PrankScoreBridge` interface in `apps/web/src/prank-wiring.ts`
   (superseded by `SCI-001`, unreferenced, with four tests for it), the seven `PACKETS.md` rows
   (`SCI-001` through `BARK-001`) that still claim `IN REVIEW` and "PR not opened" although PRs
-  #55–#61 are merged in `main`, and the phantom `forbid-dev-fixtures` gate —
+  #55–#61 are merged in `main`, the tracker's `## Current packet` block, which still opens with `PLY-003`
+  (Wave 3) six merges behind `main`, and the phantom `forbid-dev-fixtures` gate —
   `tools/dev-fixtures/src/index.ts:5` promises `tools/ci/forbid-dev-fixtures.mjs` and no such file
   exists, so the comment is either honoured or struck. Re-run every gate so the diff is proven inert.
 - **Owned paths:** `apps/web/src/prank-wiring.ts` and `apps/web/src/prank-wiring.test.ts` (the helper,
@@ -284,7 +285,8 @@ per contact.
   another packet's diff (08:223).
 - **Exit gate:** `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build` all exit 0 with a diff that
   removes only the named items; `grep -rn createPrankScoreBridge --include=*.ts apps packages` returns
-  nothing, and `tools/ci/forbid-dev-fixtures.mjs` either exists or is named nowhere.
+  nothing, the `## Current packet` block names `BARK-001` (#61, the newest merge) or is retired, and
+  `tools/ci/forbid-dev-fixtures.mjs` either exists or is named nowhere.
 
 ---
 

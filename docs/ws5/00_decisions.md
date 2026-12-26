@@ -196,7 +196,8 @@ what makes ALIVE-6 a gate.
 `createPrankScoreBridge` and its `PrankScoreBridge` interface in `apps/web/src/prank-wiring.ts`
 (superseded by `SCI-001`, unreferenced, with four tests), the seven `PACKETS.md` rows that still say
 `IN REVIEW` and "PR not opened" although PRs #55–#61 are merged in `main` (`SCI-001` through
-`BARK-001`), and the phantom `forbid-dev-fixtures` gate — the comment at
+`BARK-001`), the tracker's own `## Current packet` block — which still opens with `PLY-003` from Wave 3
+while `main` is six merges further on — and the phantom `forbid-dev-fixtures` gate — the comment at
 `tools/dev-fixtures/src/index.ts:5` promises `tools/ci/forbid-dev-fixtures.mjs`, which does not exist.
 No packet may absorb a cleanup in its own diff (08:223) — "while I was here" is how a review loses the
 thread.

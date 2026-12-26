@@ -71,7 +71,7 @@ off-wave packet (`CLEAN-001` is, deliberately, and says so).
 | 7 | `AUTH-003` | 5C | ALIVE-10 | The monitor's body and the sight **cone** the conditional heat hook needs |
 | 8 | `BARK-002` | 5C | ALIVE-11 | Bark triggers: prank reactions, a bump apology, a debug speaker; apology record |
 | 9 | `PRNK-003` | 5D | ALIVE-12 | Fire-alarm lamp, bell-loop stop and witness-conditional heat |
-| 10 | `CLEAN-001` | cleanup | — (off-wave) | Dead bridge, seven stale tracker rows and the false gate, gone |
+| 10 | `CLEAN-001` | cleanup | — (off-wave) | Dead bridge, seven stale rows, the stale current-packet block and the false gate, gone |
 
 ---
 
