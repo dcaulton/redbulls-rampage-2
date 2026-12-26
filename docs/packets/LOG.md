@@ -1579,3 +1579,53 @@ descend, so this is "down low", not "low enough to fit somewhere new". ANIM-002 
 `LOCOMOTION_TUNING.crouchPose` rather than author a second crouch, and the designer's own copy of those angles is
 the duplicate this port knowingly left behind.
 
+## ANIM-002 — the gait gets rows instead of dials: four band rows, one hysteresis pair, and a stride blend that cannot break the phase (branch `task/ANIM-002-run-bands-and-crouch-posture`, cut from **`origin/main` at `6b4d475`** — PLY-007's merge, PR #66, because this row bands the posture that commit landed; the local `main` ref in this checkout is eight commits behind and is not the base; single feature commit plus this record; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1)
+
+**The packet's own thresholds were the first thing that had to go.** `BD-2` proposed a run band entering at
+2.4 m/s and exiting at 2.0. Read against the speeds order 2 actually authored — PLY-006's
+`PLAYER_MOVE_TUNING.walkSpeedMps` 3.2 and `runSpeedMps` 5.6, with `PLAYER_CROWD_TUNING` walking the hallway at 1.2
+— those numbers put Roger's *ordinary walk* past the enter threshold: he would have been animated out of the run
+row the whole way down the hall, and every ANIM-001 V-gate would have been measuring a body no player ever sees.
+What ships is **enter 4.4 / exit 3.6 m/s** — the window straddles the midpoint of the two authored paces, the exit
+stays above the authored walk so a walk never flirts with the run row, and both stay above the crowd's 1.2 so
+CRWD-001's bodies stay on the walk row for the reasons `F-5` records. This is deviation **PD-4**, and `A-0` is the
+pin that fails if a retune on either side of the pairing breaks the bracket again. The blend itself mixes the rows'
+**reciprocal strides** under a `bandBlendTauSeconds` 0.18-smoothed `runBlend` rather than lerping stride directly
+(`BD-4`); mixing stride linearly would move the phase advance per metre at the seam, which is how a band change
+turns into a step that stalls or slides backwards. `A-5`'s 600-frame up-and-back ramp is the case that would catch
+it, and its foot-velocity clause is measured as forward phase/stride invariants because planar foot position is
+`joints.ts`'s business, not the integrator's (**PD-5**).
+
+**Two things this row found rather than settled.** The `crouch` row carries `hipPitchRad` 0.22, and PLY-007's
+`crouchPose.hips.pitch` is 0.1 — the row's number came out of the plan's "hip height per band", the pose's out of
+the designer. They cannot both be the pelvis, and because `towardsCrouch` (`gait.ts`) **replaces** the joint at a
+saturated stance instead of mixing with it, it is the authored 0.1 that gets drawn; the row's 0.22 only ever shows
+up mid-ease, where it peaks near 0.11 rad before settling back. `A-2` asserts exactly that curve and says in its
+own comment that it is pinning existing behaviour, not endorsing it — that is finding **F-6**, next to **F-1**'s
+crouch-kinematics question. The second is smaller but will bite the next person reading a gate: at a saturated
+stance no band's leg swing is readable off a real crouched pose, so `A-1` and `A-2` read the crouch row's shape with
+the row **dialled into the walk slot** (`rowAsWalk`) and leave its cadence to the real stance path in `A-3`. That
+is **PD-7**, and it is why the amplitude gates and the cadence gates do not sample the same tuning object.
+
+**Gate measurements on the final tree.** Focused first: `animation.test.ts` **30 passed** (the nine new
+`A-0`…`A-8` on top of ANIM-001's `V-` and PLY-007's `S-`, neither of which moved). Then `pnpm lint` (`eslint .`)
+exit 0 · `pnpm typecheck` exit 0 (16 projects + `tsconfig.tests.json`) · unit **87 files / 1,961 tests** (+9, all of
+it this file) · `pnpm test:integration` **20 files / 136 tests**, unchanged — nothing here touches the sim ·
+`content:validate` 15 files / 472 records / 0 errors with the same 3 pre-existing dangling-reference warnings and
+`assets:validate` 1 manifest / 2 entries / 0 errors, both exit 0 · `pnpm build` exit 0 in 5.27 s, `index` 997.87 kB
+against PLY-007's 995.50, `three.webgpu` 744.41 kB and `rapier` 4,336.73 kB untouched. **Not run**: `pnpm test:e2e`
+(no Chrome or Playwright browsers on this box — CI must show it green, and no e2e case asserts a gait band today)
+and `pnpm docker:build` (no docker CLI; `deploy/**` and build config untouched). The three-silhouette smoke
+`01_sequence.md:108-109` asks for, and the clip 08:178 wants for a visible change, are a human's: cross 4.4 m/s,
+ease back under 3.6, hold `Crouch`, stand still for ten seconds.
+
+**What this changes for `main`.** `LOCOMOTION_TUNING.bands` is now the source of gait *shape* — stride, cadence,
+amplitude, cruise lean and pelvis pitch per band — while the flat fields stay what ANIM-001's gates read, with
+`A-0` pinning the two copies of the walk row against each other until **F-2**'s deduplication lands.
+`CharacterLocomotion.apply()` takes a `CharacterStance` (an omitted one is `"stand"`, bit for bit, per `A-8`), and
+`stats().bands` is the per-frame row tally ALIVE-7 wanted and `A-7` now reads. No content, no asset, no
+`packages/shared/**` and no `packages/game-core/**` file changed: this row *reads* the authored speeds in a gate and
+leaves them alone. Open for whoever owns the next pass: **CR-4-7** re-authoring the four rows (every gate reads its
+ranges from the table, so the numbers move with it), **F-1**/**F-6** on how much of the crouch is the band's and how
+much is PLY-007's pose, and **F-5**'s question of whether crowd bodies should ever reach the run band at all.
+
