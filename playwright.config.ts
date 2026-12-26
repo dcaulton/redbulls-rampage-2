@@ -22,12 +22,25 @@ import { defineConfig } from "@playwright/test";
  *
  * The server is `vite preview` over `apps/web/dist` — the built artifact, not the dev server. A
  * smoke test that only ever passes unbundled would miss exactly the class of failure this gate is
- * for (WASM inlining, chunk loading, minified property access on `__rbr2__`).
+ * for (WASM inlining, chunk loading, minified property access on `__rbr2__`). The designer app is the
+ * one exception, and the second `webServer` entry below carries the reason it has to be `vite dev`.
  */
 
 const PORT = Number(process.env.RBR2_E2E_PORT ?? 4173);
 const BASE_URL = `http://127.0.0.1:${PORT}`;
 const CHANNEL = process.env.RBR2_E2E_CHANNEL ?? "chrome";
+
+/**
+ * The designer's own port (DSGN-003, D-766).
+ *
+ * 4174 is `apps/character-designer/vite.config.ts`'s `preview.port`, which this gate does **not** use —
+ * see the second `webServer` entry for why the designer is driven from `vite dev`. Its dev server's own
+ * default is 5174, so the gate is the only thing that wants 4174 and a developer running
+ * `pnpm --filter @rbr2/character-designer dev` beside it is never fighting for the port.
+ */
+const DESIGNER_PORT = Number(process.env.RBR2_E2E_DESIGNER_PORT ?? 4174);
+/** What `e2e/designer-smoke.spec.ts` pins as its own `baseURL`, since `use.baseURL` above is the game's. */
+export const DESIGNER_URL = `http://127.0.0.1:${DESIGNER_PORT}`;
 
 const CHROME_ARGS = [
   // Containers and CI runners have no user-namespace sandbox for Chrome's setuid helper.
@@ -77,19 +90,38 @@ export default defineConfig({
     launchOptions: { args: CHROME_ARGS },
   },
 
-  webServer: {
-    // `exec vite preview` rather than the `preview` script with `--` in front of the flags: pnpm
-    // forwards trailing arguments on its own, and once `--` reaches vite's CLI the flags stop being
-    // flags — the server then comes up on vite's default `localhost` bind, Playwright's URL probe
-    // never succeeds, and the gate hangs instead of failing. This form is the one that actually
-    // binds 127.0.0.1, which is what BASE_URL above points at.
-    command: `pnpm --filter @rbr2/web exec vite preview --port ${PORT} --strictPort --host 127.0.0.1`,
-    url: BASE_URL,
-    // Reuse only off CI: locally it makes the loop fast; in CI a reused server would mean the gate
-    // tested whatever build happened to be sitting there.
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-    stdout: "ignore",
-    stderr: "pipe",
-  },
+  webServer: [
+    {
+      // `exec vite preview` rather than the `preview` script with `--` in front of the flags: pnpm
+      // forwards trailing arguments on its own, and once `--` reaches vite's CLI the flags stop being
+      // flags — the server then comes up on vite's default `localhost` bind, Playwright's URL probe
+      // never succeeds, and the gate hangs instead of failing. This form is the one that actually
+      // binds 127.0.0.1, which is what BASE_URL above points at.
+      command: `pnpm --filter @rbr2/web exec vite preview --port ${PORT} --strictPort --host 127.0.0.1`,
+      url: BASE_URL,
+      // Reuse only off CI: locally it makes the loop fast; in CI a reused server would mean the gate
+      // tested whatever build happened to be sitting there.
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+    {
+      // DSGN-003's designer gate, and the one place this config does not want a built artifact.
+      //
+      // `vite dev`, not `vite preview`: the page paints by POSTing its prefab to
+      // `/__rbr2__/character-preview/build` (DSGN-002), and that route loads charpipe through the dev
+      // server's `ssrLoadModule` inside `configureServer` — Vite 6's `PreviewServer` has no
+      // `ssrLoadModule`, so a preview build serves the page without the route that fills it and the
+      // gate would assert `binder failed` no matter how healthy the app is. The designer is dev-only
+      // (07:25: `pnpm build` never builds this app), and ALIVE-6's witness opens `pnpm dev` too, so the
+      // gate drives the same server a human does.
+      command: `pnpm --filter @rbr2/character-designer exec vite dev --port ${DESIGNER_PORT} --strictPort --host 127.0.0.1`,
+      url: DESIGNER_URL,
+      reuseExistingServer: !process.env.CI,
+      timeout: 60_000,
+      stdout: "ignore",
+      stderr: "pipe",
+    },
+  ],
 });
