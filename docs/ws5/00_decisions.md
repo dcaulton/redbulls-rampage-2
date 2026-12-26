@@ -182,7 +182,10 @@ this is the packet that ends it, provisionally, until Q1 is answered.
 fetch, a refused WebGL context and a canvas that was never `attach`ed all look identical. `DSGN-003`
 therefore ships **evidence before it ships a fix**: a status panel printing schema load, record fetch,
 binder parse and first-frame count, and a Playwright assertion that `frames > 0`. A page that renders
-nothing is a red gate, never a nuisance.
+nothing is a red gate, never a nuisance. That assertion needs a harness the repo does not have yet —
+`playwright.config.ts` boots `apps/web`'s preview and nothing else — so the packet adds the designer's
+own `webServer` entry on port 4174 and its own spec under `e2e/`, which is why both are in its owned
+paths rather than borrowed from RNDR-006's.
 
 *Why:* the "manual: it looks fine" habit is the exact tenderness this fixes; the number `frames` is
 what makes ALIVE-6 a gate.

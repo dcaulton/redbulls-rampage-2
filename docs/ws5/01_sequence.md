@@ -55,13 +55,17 @@ Three corollaries, unchanged from WS4:
   `apps/character-designer/src/main.ts` (the status panel and the evidence line), a new
   `apps/character-designer/src/diagnostics.ts` and its colocated test,
   `apps/character-designer/src/preview.test.ts` only if `previewCamera`'s yaw contract is asserted there
-  (pure math, no WebGL), `apps/character-designer/package.json` only if the dev port needs pinning.
+  (pure math, no WebGL), `apps/character-designer/package.json` only if the dev port needs pinning,
+  `playwright.config.ts` (a second `webServer` on the designer's own preview port and a spec-level
+  `baseURL`, because the root config today drives `apps/web` and one server only) and the new
+  `e2e/designer-smoke.spec.ts` (plus `e2e/README.md`'s counts once the spec exists).
 - **Satisfies:** ALIVE-6; D-757, D-766.
 - **Why order 1:** every later authoring loop (student variants, bark ids, the alarm lamp) is checked
   in this tool; a tool that paints nothing makes every later packet unverifiable by eye.
 - **Exit gate:** `pnpm --filter @rbr2/character-designer typecheck` and `... build` exit 0; `pnpm test`
   — the yaw readout is `((yaw * 180 / π) % 360 + 360) % 360`, reset returns 0°, ±15° steps land on
-  exact values, a held pose id survives two frames; `pnpm test:e2e` — the page loads, the canvas has
+  exact values, a held pose id survives two frames; with both apps built, `pnpm test:e2e` — the game
+  spec's cases stay green and the new designer spec loads `http://127.0.0.1:4174`, finds a canvas with
   non-zero size and `frames > 0` after one animation frame. **Reproduction protocol:** if the page is
   still blank, the PR body states the panel's four readings and the console's first error; a fix with
   no reproduction is not this packet's fix.
