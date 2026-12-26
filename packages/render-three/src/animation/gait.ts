@@ -22,7 +22,7 @@
  * cycle.
  */
 
-import type { Quaternion, Vector3 } from "@rbr2/shared";
+import type { CharacterStance, Quaternion, Vector3 } from "@rbr2/shared";
 
 import { LOCOMOTION_TUNING, type BipedJoint, type LocomotionTuning } from "./tuning";
 
@@ -265,11 +265,19 @@ export interface GaitState {
   idlePhase: number;
   /** Smoothed idle-to-walk blend, so a character does not snap into a stride on its first step. */
   blend: number;
+  /**
+   * Smoothed stand-to-crouch blend in `[0, 1]` (`PLY-007`), driven by the caller's stance and nothing else.
+   *
+   * Not derivable from the other three: a crouched body and an idle body are both speed 0, so the estimator
+   * cannot tell them apart and no phase or blend in this object can either. That is why the stance arrives
+   * as an argument to {@link stepGait} and only its *easing* is stored here.
+   */
+  stanceBlend: number;
 }
 
-/** A fresh state: both phases at zero, fully idle. */
+/** A fresh state: both phases at zero, fully idle, standing. */
 export function createGaitState(): GaitState {
-  return { walkPhase: 0, idlePhase: 0, blend: 0 };
+  return { walkPhase: 0, idlePhase: 0, blend: 0, stanceBlend: 0 };
 }
 
 /**
@@ -302,6 +310,7 @@ export function stepGait(
   motion: MotionEstimate,
   dt: number,
   tuning: LocomotionTuning = LOCOMOTION_TUNING,
+  stance: CharacterStance = "stand",
 ): GaitPose {
   const step = dt > 0 && finite(dt) ? dt : 0;
 
@@ -311,6 +320,16 @@ export function stepGait(
     state.blend,
     gaitBlendOf(motion.speedMetresPerSecond, tuning),
     tuning.gaitBlendTauSeconds,
+    step,
+  );
+  // PLY-007: the stance eases toward whatever the caller says the body is doing, on its own time constant,
+  // and it is the only term here that does not read `motion`. It has to be that way — a held crouch and a
+  // stopped walk hand the estimator the same zero speed and zero travel, so posture is not recoverable from
+  // the pose stream and can only be *told* to the gait. Everything downstream is a mix against this number.
+  state.stanceBlend = smoothTowards(
+    state.stanceBlend,
+    stance === "crouch" ? 1 : 0,
+    tuning.crouchBlendTauSeconds,
     step,
   );
 
@@ -352,7 +371,9 @@ export function stepGait(
     tuning.headPitchMaxRad,
   );
 
-  return {
+  // The stride the speed and phase imply, before the stance is mixed over it — named so the mix below reads
+  // as what it is: two poses and one number.
+  const stride: GaitPose = {
     hips: zero(),
     torso: {
       pitch: lean * walk + breath,
@@ -407,4 +428,43 @@ export function stepGait(
       roll: 0,
     },
   };
+
+  return towardsCrouch(stride, tuning, state.stanceBlend);
+}
+
+/**
+ * Mixes a stride pose onto the authored crouch pose by the stance blend (`PLY-007`).
+ *
+ * A plain per-joint lerp over all eleven joints rather than a per-joint table of which bones a crouch
+ * touches: `tuning.crouchPose` names every joint the gait writes, so there is nothing to omit, and a stance
+ * that folded the legs and left the torso standing upright over them is precisely the unreadable pose this
+ * is meant to replace. At blend `0` the stride is returned untouched — the identity case every ANIM-001
+ * assertion about walking and idling depends on, and the reason an entity that never mentions a stance is
+ * drawn exactly as it was before this packet.
+ *
+ * Returns a fresh object every call; the caller hands it straight to `CharacterJointRig.applyPose`, which
+ * reads it and keeps no reference.
+ */
+function towardsCrouch(stride: GaitPose, tuning: LocomotionTuning, blend: number): GaitPose {
+  if (!(blend > 0)) return stride;
+  const amount = blend > 1 ? 1 : blend;
+  const target: Partial<Record<BipedJoint, JointAngles>> = tuning.crouchPose;
+  const blended = {} as Record<BipedJoint, JointAngles>;
+  for (const joint of Object.keys(stride) as BipedJoint[]) {
+    const from = stride[joint];
+    const to = target[joint];
+    // A pose from a hand-dialled tuning table that names fewer joints than the gait does leaves that joint on
+    // the stride rather than inventing an angle for it: the missing term is the test's mistake, and the
+    // honest answer is the pose the gait would have held anyway.
+    if (to === undefined) {
+      blended[joint] = from;
+      continue;
+    }
+    blended[joint] = {
+      pitch: from.pitch + (to.pitch - from.pitch) * amount,
+      yaw: from.yaw + (to.yaw - from.yaw) * amount,
+      roll: from.roll + (to.roll - from.roll) * amount,
+    };
+  }
+  return blended;
 }

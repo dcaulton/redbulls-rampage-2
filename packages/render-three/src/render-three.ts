@@ -111,6 +111,7 @@ import { CharacterLocomotion } from "./animation/locomotion";
 import {
   applyEntityVisual,
   createEntityVisual,
+  stanceOf,
   swapVisualObject,
   type EntityVisual,
   VisualResources,
@@ -676,6 +677,9 @@ export class ThreeRenderer implements IRenderer {
     const existing = this.entities.get(entity.entityId);
     if (existing) {
       existing.keys = applyEntityVisual(entity, existing, this.visuals);
+      // PLY-007: refreshed here, not inside `applyEntityVisual`, because that helper returns early for a
+      // character instance and a rigged player is one — a stance recorded there would never change again.
+      existing.stance = stanceOf(entity);
       this.placeTransform(entity.entityId, existing.object);
     } else {
       const visual = createEntityVisual(entity, this.visuals);
@@ -1236,7 +1240,10 @@ export class ThreeRenderer implements IRenderer {
     // placed at. Reading `object.position` instead would read camera-relative coords under `"camera-rig"`.
     const world = this.sampledTransform(entityId);
     this.characterRig.placeVisual(object, world);
-    this.locomotion.apply(object, world);
+    // PLY-007: the stance rides the entity, not the node — `CharacterLocomotion` keys its state by `Object3D`
+    // (AD-6/AD-7) and knows nothing about game state, so the posture is looked up here, where the id is, and
+    // handed down as an argument. An id with no visual yet stands; nothing else answers for it.
+    this.locomotion.apply(object, world, this.entities.get(entityId)?.stance ?? "stand");
   }
 
   /**

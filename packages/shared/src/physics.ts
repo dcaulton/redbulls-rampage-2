@@ -47,6 +47,21 @@ export interface MovementIntent {
   readonly jump: boolean;
   readonly vault: boolean;
   readonly airControl: number;
+  /**
+   * The body stance asked for this tick: `true` is the crouched posture (`PLY-007`).
+   *
+   * **Decided here, drawn elsewhere.** No physics adapter reads this field — a crouched capsule is
+   * `CR-5-2`, still deferred by D-758, so the body keeps its standing volume and its standing clearance.
+   * It is on the intent rather than left on the keyboard because the system that reads the keys
+   * (`game-core/src/player/movement.ts`) is the one place allowed to decide that a crouch is happening;
+   * the shell then renders `lastIntent()` instead of polling `IInput` a second time and disagreeing with
+   * the system that also stopped the character.
+   *
+   * Optional, and optional forever: an absent stance reads as standing, and every intent built before
+   * `PLY-007` keeps compiling and behaves identically. The *motion* half of a crouch is not this field —
+   * it is `desiredSpeedMps` authored to 0 while the stance is held, which is what actually halts the body.
+   */
+  readonly crouch?: boolean;
 }
 
 export interface RayHit {

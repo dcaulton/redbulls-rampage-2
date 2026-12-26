@@ -40,10 +40,16 @@
  * Rapier, since the selector behind it is already covered in `packages/game-core`. Driving it here is what
  * puts the *key codes* in the test: a binding table that loses `run`, or a gait that arrives as an edge
  * instead of a level, is invisible to every unit suite in the repo.
+ *
+ * `PLY-007` moves one expectation in that describe and adds a case to it. "`C`+`W` the crouch speed" was
+ * read as half the walk, and the capsule obediently covered half the ground in a second — a crouch that
+ * walks. The stance's speed is 0 now, so the same fixture has to measure him *not* moving, and measure the
+ * facing still turning while he does not: that pair is the whole behaviour, and neither half is visible in
+ * a unit suite that has no capsule to stop.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CUTSCENES } from "@rbr2/content";
-import { PLAYER_MOVE_TUNING } from "@rbr2/game-core";
+import { PLAYER_MOVE_TUNING, wrapRadians } from "@rbr2/game-core";
 import type { CutsceneId, RigidBodyDesc, Vector3 } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import { PLAYER_CHARACTER, PLAYER_ENTITY_ID, boot, type GameHandle } from "../apps/web/src/boot";
@@ -473,13 +479,16 @@ describe("PLY-006 integration: the gait keys change the capsule's pace", () => {
    * the intent asked for and what the capsule actually covered. `-Z` is the axis a yaw-0 `W` travels along,
    * so one component is the whole story; `x` is returned as the drift check.
    */
-  async function pace(gaitCode?: string): Promise<{
-    readonly rig: Rig;
-    readonly desiredSpeedMps: number;
-    readonly metres: number;
-    readonly driftX: number;
-    readonly reportedSpeed: number;
-  }> {
+  async function pace(gaitCode?: string): Promise<
+    {
+      readonly rig: Rig;
+      readonly desiredSpeedMps: number;
+      readonly crouched: boolean;
+      readonly metres: number;
+      readonly driftX: number;
+      readonly reportedSpeed: number;
+    }
+  > {
     const rig = await bootMovement();
     rig.settle();
     const before = snap(rig);
@@ -491,13 +500,14 @@ describe("PLY-006 integration: the gait keys change the capsule's pace", () => {
     return {
       rig,
       desiredSpeedMps: intent.desiredSpeedMps,
+      crouched: intent.crouch ?? false,
       metres: before.z - after.z,
       driftX: Math.abs(after.x - before.x),
       reportedSpeed: rig.speed(),
     };
   }
 
-  it("covers the walk's ground, the run's more, and the crouch's half, in the same second", async () => {
+  it("covers the walk's ground, the run's more, and the crouch's nothing, in the same second", async () => {
     const walk = await pace();
     const run = await pace("ShiftLeft");
     const crouch = await pace("KeyC");
@@ -507,11 +517,14 @@ describe("PLY-006 integration: the gait keys change the capsule's pace", () => {
     expect(walk.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.walkSpeedMps);
     expect(run.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.runSpeedMps);
     expect(crouch.desiredSpeedMps).toBe(PLAYER_MOVE_TUNING.crouchSpeedMps);
+    // The stance is a field, not an inference: nothing downstream may have to guess it from a speed of 0.
+    expect(walk.crouched).toBe(false);
+    expect(run.crouched).toBe(false);
+    expect(crouch.crouched).toBe(true);
 
     for (const [label, sample, expected] of [
       ["walk", walk, PLAYER_MOVE_TUNING.walkSpeedMps],
       ["run", run, PLAYER_MOVE_TUNING.runSpeedMps],
-      ["crouch", crouch, PLAYER_MOVE_TUNING.crouchSpeedMps],
     ] as const) {
       // One second at `expected`, loose by 15 cm — the first tick of a hold lands the intent, and the
       // capsule is `kinematicPositionBased`, so the commanded pace is what the transform shows.
@@ -520,18 +533,61 @@ describe("PLY-006 integration: the gait keys change the capsule's pace", () => {
       expect(sample.driftX, `${label} stays on the -Z line`).toBeLessThanOrEqual(0.05);
     }
 
+    // PLY-007's whole gate, measured off the capsule: `KeyC` + `KeyW` for one second covers no ground. This
+    // is the assertion that used to read "half the walk" (ratio 0.42…0.58), which is precisely the bug — a
+    // stance with a pace on it travels, and travels in a straight line into whatever is behind it.
+    expect(crouch.metres, "crouch metres in one second").toBeLessThanOrEqual(0.02);
+    expect(crouch.reportedSpeed, "crouch reported pace").toBeLessThanOrEqual(0.02);
+    expect(crouch.driftX, "crouch stays on the -Z line").toBeLessThanOrEqual(0.02);
+
     expect(run.metres).toBeGreaterThan(walk.metres);
-    expect(crouch.metres).toBeLessThan(walk.metres);
-    // The half the tuning table claims, measured off the capsule rather than read out of the table. The
-    // band is what two one-second samples can actually resolve, not a tolerance chosen to pass.
-    const ratio = crouch.metres / walk.metres;
-    expect(ratio).toBeGreaterThan(0.42);
-    expect(ratio).toBeLessThan(0.58);
 
     for (const sample of [walk, run, crouch]) {
       sample.rig.stop();
       sample.rig.handle.dispose();
     }
+  });
+
+  it("stops him mid-stride the instant the stance is taken, and still lets him turn on the spot", async () => {
+    // The second half of "motionless": the capsule already has walk-speed velocity when `KeyC` lands, so the
+    // zero pace has to arrest it, not merely decline to add more — a coast would keep him travelling for
+    // metres after the key goes down, which is the same complaint in a different costume.
+    //
+    // And the arrest must not be a freeze: `wishDirection` survives the stance on purpose, so the facing
+    // damp (PLY-004's short-arc turn) keeps working with the character parked. Zeroing the wish would have
+    // been the easier way to stop him and would have silently killed the turn.
+    const rig = await bootMovement();
+    rig.settle();
+    rig.press("KeyW");
+    rig.run(30);
+    expect(rig.speed()).toBeGreaterThan(1);
+
+    const atStance = snap(rig);
+    rig.press("KeyC");
+    rig.run(SECOND);
+    const parked = snap(rig);
+
+    expect(rig.speed(), "velocity arrested, not coasting").toBeLessThanOrEqual(0.02);
+    expect(Math.abs(parked.z - atStance.z), "metres coasted after the stance").toBeLessThanOrEqual(0.25);
+
+    // Turned 90° while parked, then measured again: the yaw moved, the capsule did not. `KeyW` comes off as
+    // `KeyA` goes on so the wish swings a clean quarter turn — held together the two keys would have moved the
+    // wish 45°, and the yaw with it.
+    const yawBefore = rig.handle.playerMovement.getFacingYaw();
+    rig.press("KeyA");
+    rig.release("KeyW");
+    rig.run(SECOND);
+    const yawAfter = rig.handle.playerMovement.getFacingYaw();
+    const afterTurn = snap(rig);
+
+    expect(Math.abs(wrapRadians(yawAfter - yawBefore)), "facing turned in place").toBeGreaterThanOrEqual(1.4);
+    expect(Math.abs(afterTurn.z - parked.z), "still parked after the turn").toBeLessThanOrEqual(0.05);
+    expect(Math.abs(afterTurn.x - parked.x), "still parked after the turn").toBeLessThanOrEqual(0.05);
+    expect(lastIntent(rig).crouch).toBe(true);
+    expect(Math.hypot(lastIntent(rig).wishDirection.x, lastIntent(rig).wishDirection.z)).toBeGreaterThan(0.9);
+
+    rig.stop();
+    rig.handle.dispose();
   });
 
   it("keeps the shift key the property of one action: Shift alone runs him nowhere", async () => {

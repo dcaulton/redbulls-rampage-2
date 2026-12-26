@@ -2,6 +2,7 @@ import type {
   BootDependencies,
   BootReport,
   CharacterDesc,
+  CharacterStance,
   CutsceneDefinition,
   EntityId,
   IAudio,
@@ -1824,10 +1825,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             // transform is re-described either way, and only this entity's copy of it is dropped to its feet
             // (`playerCharacterRenderEntity`): the framing below keeps reading the raw centre, so dressing the
             // player does not move the lens (acceptance test 9).
+            // PLY-007: the stance comes off the intent the movement system emitted, not off `input.held
+            // ("crouch")` — the same object that zeroed the speed says the body is crouched, so the pose and
+            // the motion cannot drift into disagreeing about it. `lastIntent()` is null before the first tick,
+            // which reads as standing.
+            const playerStance: CharacterStance =
+              playerMovement.lastIntent()?.crouch === true ? "crouch" : "stand";
             renderer.createOrUpdateEntity(
               playerAssetId === null
-                ? playerRenderEntity(PLAYER_ENTITY_ID, player)
-                : playerCharacterRenderEntity(PLAYER_ENTITY_ID, playerAssetId, player),
+                ? playerRenderEntity(PLAYER_ENTITY_ID, player, playerStance)
+                : playerCharacterRenderEntity(PLAYER_ENTITY_ID, playerAssetId, player, playerStance),
             );
             // CRWD-001 (SC-7): the students, re-described every frame. The crowd system ticks in the fixed loop
             // and makes no renderer call of its own, so this is the only place its positions reach the screen —

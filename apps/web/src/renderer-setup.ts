@@ -22,6 +22,7 @@ import type { CrowdMember, CrowdPriority, PatrolRouteSnapshot } from "@rbr2/game
 import type {
   ActiveZone,
   CameraState,
+  CharacterStance,
   EntityId,
   IRenderer,
   RendererBackend,
@@ -138,7 +139,11 @@ export function playerCameraFraming(
  * thing. `debugLabel` is the same id: it only ever reaches a dev-build surface (07:131
  * step 11), and a name is what makes a draw-call dump readable.
  */
-export function playerRenderEntity(entityId: EntityId, transform: Transform): RenderEntity {
+export function playerRenderEntity(
+  entityId: EntityId,
+  transform: Transform,
+  stance: CharacterStance = "stand",
+): RenderEntity {
   return {
     entityId,
     primitive: {
@@ -148,6 +153,11 @@ export function playerRenderEntity(entityId: EntityId, transform: Transform): Re
     },
     transform,
     debugLabel: entityId,
+    // PLY-007: the stance the movement system decided, re-described every frame. It arrives as a parameter
+    // rather than being read from `input.held("crouch")` here so that the one system which also zeroes the
+    // speed is the one that says what the body is doing — the shell cannot then render a crouch the physics
+    // intent never asked for, or the other way round.
+    stance,
   };
 }
 
@@ -252,6 +262,7 @@ export function playerCharacterRenderEntity(
   entityId: EntityId,
   assetId: string,
   bodyTransform: Transform,
+  stance: CharacterStance = "stand",
 ): RenderEntity {
   return {
     entityId,
@@ -265,6 +276,10 @@ export function playerCharacterRenderEntity(
       rotation: bodyTransform.rotation,
     },
     debugLabel: entityId,
+    // PLY-007: the dressed player is the body the game actually draws (`playerAssetId` set), so the stance
+    // has to be carried here as much as on the capsule fallback above — a crouch that only reached the
+    // placeholder box would be a crouch nobody ever sees in the shipped game.
+    stance,
   };
 }
 

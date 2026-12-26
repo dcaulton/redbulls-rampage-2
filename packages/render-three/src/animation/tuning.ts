@@ -18,6 +18,8 @@
  * `joints.ts`.
  */
 
+import type { GaitPose } from "./gait";
+
 /** The semantic joints a gait drives, named by role; `joints.ts` maps them onto `biped_v1` nodes. */
 export type BipedJoint =
   | "hips"
@@ -135,6 +137,29 @@ export interface LocomotionTuning {
   readonly headPitchFromTurnRatio: number;
   /** Phase offset of the idle arm sway against the breath, so arms and chest are not in lockstep. */
   readonly idleArmPhaseOffsetRad: number;
+
+  // — stance (PLY-007: what a held `crouch` key bends the body to) —
+  /**
+   * The authored crouch pose, in the same eleven-joint shape {@link stepGait} returns.
+   *
+   * These are `apps/character-designer/src/preview.ts`'s `crouch` still — the one `DSGN-003`'s turntable has
+   * been showing since — ported joint for joint rather than re-authored, because that pose was already drawn
+   * to read as a crouch in a still frame, and a second crouch in the repo is two crouches to keep in
+   * agreement. Deep flexion is the point: a stance has to read with the body **not moving at all**, which is
+   * exactly the case the speed-keyed terms above are blind to (idle and crouch are both speed 0).
+   *
+   * Expressed in joint angles only, because that is all `CharacterJointRig.applyPose` can write: the pelvis
+   * does not descend, so "down low" is hips pitched forward, knees folded and torso hinged over them. All
+   * eleven joints are named because `applyPose` skips a joint a pose omits, and a blend that skipped one
+   * would leave that bone holding whatever the last gait frame wrote to it.
+   */
+  readonly crouchPose: GaitPose;
+  /**
+   * Time constant on the stand↔crouch blend: a keypress eases into the bend instead of snapping, and a
+   * release does not pop upright. Longer than `gaitBlendTauSeconds` on purpose — taking a stance is a
+   * decision, a footstep is not.
+   */
+  readonly crouchBlendTauSeconds: number;
 }
 
 /**
@@ -185,5 +210,22 @@ export const LOCOMOTION_TUNING: LocomotionTuning = Object.freeze({
 
   headPitchFromTurnRatio: 0.35,
   idleArmPhaseOffsetRad: 0.7,
+  // PLY-007: `apps/character-designer/src/preview.ts`'s authored `crouch` still, joint for joint (radians;
+  // signs per `joints.ts` — pitch forward, so a negative shin is a knee folding backward). Both legs take
+  // the same angle: a held stance is symmetrical, unlike a stride.
+  crouchPose: Object.freeze({
+    hips: Object.freeze({ pitch: 0.1, yaw: 0, roll: 0 }),
+    torso: Object.freeze({ pitch: 0.5, yaw: 0, roll: 0 }),
+    head: Object.freeze({ pitch: -0.4, yaw: 0, roll: 0 }),
+    armUpperL: Object.freeze({ pitch: 0.3, yaw: 0, roll: 0 }),
+    armUpperR: Object.freeze({ pitch: 0.3, yaw: 0, roll: 0 }),
+    armLowerL: Object.freeze({ pitch: 0.7, yaw: 0, roll: 0 }),
+    armLowerR: Object.freeze({ pitch: 0.7, yaw: 0, roll: 0 }),
+    legUpperL: Object.freeze({ pitch: 0.95, yaw: 0, roll: 0 }),
+    legUpperR: Object.freeze({ pitch: 0.95, yaw: 0, roll: 0 }),
+    legLowerL: Object.freeze({ pitch: -1.3, yaw: 0, roll: 0 }),
+    legLowerR: Object.freeze({ pitch: -1.3, yaw: 0, roll: 0 }),
+  }),
+  crouchBlendTauSeconds: 0.18,
 });
 

@@ -47,13 +47,20 @@ export interface PlayerMoveTuning {
   readonly runSpeedMps: number;
   /**
    * The magnitude emitted while `IInput.held("crouch")` — `KeyC` under `DEFAULT_BINDINGS`. **Not canon.**
-   * Deliberately exactly half `walkSpeedMps`, which is the reading `docs/ws5/01_sequence.md` gives the gate
-   * ("holding crouch halves the wish but never zeroes it"). The *never zeroes* half is load-bearing: the
-   * adapter overwrites horizontal velocity from the intent, so a crouched Roger at rest must still receive
-   * a nonzero speed and a zero wish direction, not a zero intent.
+   * **Zero**, because a crouch is a stance and not a slow walk: holding it means standing still with the
+   * knees bent. `PLY-007` authored this; it supersedes `PLY-006`'s 1.6, which read
+   * `docs/ws5/01_sequence.md`'s "halves the wish but never zeroes it" as a pace and produced a Roger who
+   * crept forward instead of going down low. That sentence is now stale and the PR files the wording change
+   * rather than editing the plan.
    *
-   * Crouch is posture and speed only. The capsule stays the authored size and `MovementIntent` gains no
-   * stance field — that is CR-5-2, deferred by D-758 for this wave.
+   * Zeroing the *speed* rather than the wish vector is deliberate: `physics-rapier` overwrites horizontal
+   * velocity from `wishDirection × desiredSpeedMps` (`rapier-physics.ts:625-629`), so this halts the body
+   * dead while the wish survives to keep steering the facing — a crouching Roger can still turn on the
+   * spot, which is the difference between a stance and being stuck.
+   *
+   * The bend itself is not a number in this table: it is `MovementIntent.crouch`, carried to the rig on
+   * `RenderEntity.stance`. The capsule stays the authored size — a crouched collider is CR-5-2, still
+   * deferred by D-758.
    */
   readonly crouchSpeedMps: number;
   /**
@@ -82,9 +89,9 @@ export const PLAYER_MOVE_TUNING: Readonly<PlayerMoveTuning> = Object.freeze({
   // 1.75x the walk: three visibly different gaits in one play sitting, without a hallway that has to be
   // crossed at a sprint to feel like anything. Not canon — see the field's note.
   runSpeedMps: 5.6,
-  // Exactly half the walk, which is the reading ws5 gives the crouch gate. Not a tenth: a crouch that also
-  // reads as standing still is indistinguishable from the wish vector's own zero.
-  crouchSpeedMps: 1.6,
+  // Zero: a crouch is a stance, and holding one means not moving. `PLY-007`; supersedes the 1.6 that
+  // `PLY-006` authored off the plan's "halves the wish" wording. See the field's note.
+  crouchSpeedMps: 0,
   turnRatePerSecond: 12,
   airControl: 0.65,
 });
