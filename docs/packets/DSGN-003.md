@@ -94,7 +94,7 @@ pnpm content:validate                   # 15 files / 472 records, 0 errors, 3 wa
 pnpm assets:validate                    # 1 manifest / 2 entries, 0 errors, 0 warnings → exit 0
 pnpm build                              # assets:sync + apps/web → 131 modules, exit 0 (4.83 s)
 pnpm dev:designer                       # root script: `vite` for this app on its own port (5174 free)
-pnpm test:e2e                           # NOT run: no Chrome on this machine, empty ms-playwright cache
+pnpm test:e2e                           # NOT here (no Chrome); CI 51956849494 red, 51962193495 green
 ```
 
 **Dev-route probe (run), through `pnpm dev:designer`.** The root script is
@@ -114,10 +114,12 @@ killed afterwards — the next probe on a dead port gets `000`, so the reading a
 record, binder and frames beside the canvas* — carries `diagnostics.ts` / `diagnostics.test.ts`,
 `preview.ts` / `preview.test.ts`, `main.ts` and `index.html`; `f9a65b4` — *test(e2e): run the designer
 smoke gate against its own dev server* — carries `playwright.config.ts`, `e2e/designer-smoke.spec.ts` and
-`e2e/README.md`; this record is the third commit. Every command below ran on that tree, not on a draft;
-`git diff --name-only main...HEAD` names exactly those files plus these two documents, eleven in all.
-Re-run once more on the committed tree: `lint=0`, `typecheck=0`, `test=0` (86 files / 1,924), designer
-`tsc=0`, designer `build=0` (193 modules), `git status` clean.
+`e2e/README.md`; the record commits are `997a75b`, `6739ff2`, `ff2fcac` and `b01b609`; `8dcc02a` —
+*fix(e2e): poll the spin flag after a click, and add pnpm dev:designer* — carries the CI fix, the root
+script and these corrections. Every command below ran on that tree, not on a draft;
+`git diff --name-only main...HEAD` names exactly those files plus these two documents and the root
+`package.json` — twelve in all. Re-run once more on the committed tree: `lint=0`, `typecheck=0`, `test=0`
+(86 files / 1,924), designer `tsc=0`, designer `build=0` (193 modules), `git status` clean.
 
 **The rest of the template's gate set, on that same committed tree** (`/tmp/gates5.log`).
 `pnpm test:integration` — 20 files / 132 tests, exit 0 (the designer writes no app code, so this is the
@@ -138,14 +140,23 @@ for them, and they are green rather than skipped. `pnpm build` builds the *shell
 
 **Lint / typecheck.** `eslint .` exit 0 across root, `packages/**` and `apps/**`; root `tsc -b` exit 0.
 
-**Browser gate — not run.** `playwright.config.ts` now lists the designer dev server as a second
-`webServer` (port 4174, `reuseExistingServer`) and `designer-smoke` overrides `baseURL` to it. This
-machine has no `chrome` channel and an empty `~/.cache/ms-playwright`, so `pnpm test:e2e` was not
-executed and is **not** claimed.
+**Browser gate — red on CI, fixed, then green.** `playwright.config.ts` lists the designer dev server as a
+second `webServer` (port 4174, `reuseExistingServer`) and `designer-smoke` overrides `baseURL` to it. This
+machine has no `chrome` channel and an empty `~/.cache/ms-playwright`, so the gate ran on `ubuntu-latest`
+against the runner's own Chrome (`.github/workflows/ci.yml`). The first run — CI **51956849494** on
+`b01b609` — ended **24 passed / 1 failed**: the turntable case read `__designer.turntable.spinning` on the
+line after clicking `data-spin` and got `false`, because `publishDesigner()` writes that object in
+`onFrame` (Finding 6). That was the spec asserting a frame nobody had painted yet, not a spin that had
+not started. `8dcc02a` polls `spinning` and the angle it resumed from; CI **51962193495** on `8dcc02a`
+completed **`success`**, with "Browser smoke (Playwright, WebGL2 on the runner's Chrome)" green and every
+other step green beside it (asset sync and check, lint, typecheck, unit, integration, content, assets,
+build, the container skip, and both artifact uploads). That run is the browser gate this packet claims;
+this laptop is why the claim is CI's.
 
-**Manual smoke — partially run.** The dev page answered 200 and the three content routes answered; a
-headless browser was not available to photograph the canvas, so the "a frame repainted" evidence is the
-`frames` reading the gate would assert and the unit contract behind it, not a screenshot.
+**Manual smoke — partially run.** The dev page answers 200 through `pnpm dev:designer`, and the three
+content routes and the build route answer as recorded above; there is no browser here to photograph the
+canvas, so the "a frame repainted" evidence is the `frames` reading the gate asserts and the unit contract
+behind it, not a screenshot.
 
 ## Definition of done checklist
 - [x] Lint passes — `pnpm lint`, `eslint .` exit 0
@@ -156,15 +167,15 @@ headless browser was not available to photograph the canvas, so the "a frame rep
 - [x] Content / asset validation — `pnpm content:validate` (0 errors, 3 pre-existing warnings) and
   `pnpm assets:validate` (0 errors) both exit 0, though neither pack changed
 - [x] Root build passes — `pnpm build` (`assets:sync` + `apps/web`) 131 modules, exit 0
-- [ ] Browser gate run — **not ticked**: the spec exists and is wired, but `pnpm test:e2e` could not run
-  here for lack of Chrome; it must be run on CI or a dev box before merge
+- [x] Browser gate run — 25/25 green on CI **51962193495** (`8dcc02a`), after CI **51956849494** on
+  `b01b609` went red 24/1 on the spin flag — Finding 6; not runnable here for lack of Chrome
 - [x] Debug labels added — `window.__designer` plus `data-spin`, `data-reset`, `data-step`, `data-pose`
 - [x] Docs updated — this packet, the `PACKETS.md` row, `e2e/README.md`
-- [ ] Smoke screenshot/video attached — **not ticked**: the only screenshot would come from
-  `designer-smoke.spec.ts`'s own run, which did not happen
-- [x] No-touch paths untouched — eleven files in the diff: the app's six, `e2e/README.md`,
-  `e2e/designer-smoke.spec.ts`, `playwright.config.ts` and these two documents; none in
-  `packages/**`, `apps/web/**`, `docs/context/**`
+- [ ] Smoke screenshot/video attached — **not ticked**: CI uploads the gate's artifacts (the run above
+  has both browser-smoke uploads), but no agent can attach them to the PR; a human adds one
+- [x] No-touch paths untouched — twelve files in the diff: the app's six, `e2e/README.md`,
+  `e2e/designer-smoke.spec.ts`, `playwright.config.ts`, the root `package.json`'s one script and these two
+  documents; none in `packages/**`, `apps/web/**`, `docs/context/**`
 - [x] No new canon invented
 
 ## Findings (read these before touching the designer)

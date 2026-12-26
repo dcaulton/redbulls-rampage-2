@@ -1,14 +1,15 @@
 # `e2e/` — the browser gate
 
-Four specs, twenty-four tests, one real Chromium-class browser: three specs pointed at the **built**
-game, and [designer-smoke.spec.ts](designer-smoke.spec.ts) pointed at the designer's **dev** server
-because that is the only server that can host the route the designer paints with.
+Five specs, twenty-five tests, one real Chromium-class browser: four specs pointed at the **built** game,
+and [designer-smoke.spec.ts](designer-smoke.spec.ts) pointed at the designer's **dev** server because that
+is the only server that can host the route the designer paints with.
 [smoke.spec.ts](smoke.spec.ts) is SMOKE-001's gate for 08:446 ("Playwright smoke passes on WebGL2 fallback"),
 [character-assets.spec.ts](character-assets.spec.ts) is RNDR-005's gate, reconciled by PLY-005 row 13, for the
-served character tree and what the shell says about the characters it is drawing, and
-[visual-smoke.spec.ts](visual-smoke.spec.ts) is RNDR-006's gate for the things neither of them can see: a
-character *in the rendered frame*, the camera obeying its own gesture maths and its own clamps, the fixed loop
-leaving an untouched rig alone, and Roger's capsule stopping at a wall instead of through it.
+served character tree and what the shell says about the characters it is drawing,
+[audio-gate.spec.ts](audio-gate.spec.ts) is AUD-001's gate for the user-gesture rule a `node` test cannot
+reach, and [visual-smoke.spec.ts](visual-smoke.spec.ts) is RNDR-006's gate for the things none of them can
+see: a character *in the rendered frame*, the camera obeying its own gesture maths and its own clamps, the
+fixed loop leaving an untouched rig alone, and Roger's capsule stopping at a wall instead of through it.
 
 [designer-smoke.spec.ts](designer-smoke.spec.ts) is DSGN-003's gate for the tool itself: the evidence
 panel (D-766), the turntable's readout and steps, and the walk/run/crouch pose hold (ALIVE-6). It reads
@@ -16,7 +17,7 @@ panel (D-766), the turntable's readout and steps, and the walk/run/crouch pose h
 `baseURL` is not the game's.
 
 ```bash
-pnpm build && pnpm test:e2e                        # → 24 passed (~2 min; 21 won the build, 3 the designer)
+pnpm build && pnpm test:e2e                        # → 25 passed (~2 min; 22 won the build, 3 the designer)
 pnpm dev:designer                                  # the designer's own dev server, by hand (5174)
 pnpm exec playwright test --grep "cutscene"        # one test
 pnpm exec playwright test --grep "character"       # the RNDR-005 spec
@@ -39,7 +40,7 @@ To open the designer by hand, `pnpm dev:designer` (root script; it is
 if that one is taken. The gate keeps 4174, so a dev server left running beside it never steals the port
 the spec is pointed at.
 
-## The twenty-four assertions
+## The twenty-five assertions
 
 
 ### [`smoke.spec.ts`](smoke.spec.ts) — SMOKE-001's seven
@@ -61,6 +62,12 @@ the spec is pointed at.
 | a booted page names its character visuals on the debug overlay | `?renderer=webgl2&quality=low&debug=1` reaches `loop-started` and the `chars:` segment is the renderer's own counts — since PLY-005 row 13 those are the pack's bound characters (`2 rigs · 2 instances`, read from the content records, not typed in), with no fallback name; a renderer that cannot answer suppresses the segment rather than printing counts |
 | a booted page fetches its own characters and builds every one from the served bytes | the page's own requests under `/assets/characters` are exactly each bound character's `_body_base` glb and `_binder` sidecar, `characterVisualReport()` answers 2 rigs / 2 instances / 0 fallbacks, and the panel prints the same words — RNDR-005's manual step 2 with nothing hand-sent |
 | an unreachable character tree names every bound character instead of falling back silently | `/assets/characters/**` aborted: the page still boots to a real frame, `characterVisualReport()` names both bound assets with a non-empty reason and detail at zero instances, and the panel's `chars:` segment carries the fallback count and the first name — the half that lets the row above assert zero (PAL-1's named risk) |
+
+### [`audio-gate.spec.ts`](audio-gate.spec.ts) — AUD-001's one
+
+| Test | What it proves |
+| --- | --- |
+| the debug line waits for a gesture, a click opens the gate, and Chrome never complains | a real Chromium tab reports the warning-free `audio:` segment while nobody has touched the page, a real click moves the `AudioContext` from `suspended` to `running` (01:293's "clicks first, asserts `running` second"), and no autoplay complaint is logged — the browser half of the gate that `packages/audio/src/audio-adapter.test.ts` cannot answer |
 
 ### [`visual-smoke.spec.ts`](visual-smoke.spec.ts) — RNDR-006's ten
 
