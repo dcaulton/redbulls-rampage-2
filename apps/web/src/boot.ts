@@ -31,6 +31,7 @@ import { createCutsceneScreen } from "./cutscene-screen";
 import { PAUSE_CATCH, subscribeBustedCutsceneTrigger } from "./cutscene-trigger";
 import {
   GameEventBus,
+  createBarkDirector,
   createCrowdSystem,
   crowdIdPrefixFor,
   crowdVariantSeedFor,
@@ -47,6 +48,7 @@ import {
   debugOverlayIdentity,
   formatDebugOverlay,
   formatDebugOverlayError,
+  type BarkDirector,
   type CrowdPlayerPose,
   type CrowdPlayerSource,
   type CrowdSystem,
@@ -245,6 +247,15 @@ export interface GameHandle {
    * thing this row's exit gate exists to catch.
    */
   readonly music: MusicDirector;
+  /**
+   * BARK-002 (**ALIVE-11**, D-763): the crowd bark director — one `audio.playBark` per trigger, the trigger
+   * table in game-core. On the handle for the same two reasons `music` is: {@link GameHandle.dispose}
+   * releases its bump-port listener and its `prank.effect` subscription *before* disposing the adapter it
+   * talks to (UI-001's ordering rule), and the overlay's `barks:` slot plus the tests read
+   * {@link BarkDirector.stats} instead of counting adapter calls. The dev-only `KeyB` bind in the wiring
+   * block calls its `debugBark`; nothing outside this file drives the other two trigger sources.
+   */
+  readonly barks: BarkDirector;
   readonly report: BootReport;
   /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
   readonly loop: FixedLoop | null;
@@ -475,6 +486,15 @@ export interface BootOptions extends BootDependencies {
    * `prank.effect` / `prank.reacted` beat, and reports — never throws — for an id it cannot resolve.
    */
   readonly contentBarks?: readonly Record<string, unknown>[];
+  /**
+   * BARK-002: whether the `KeyB` debug-bark key is bound. Omitted, it follows `import.meta.env.DEV` —
+   * which is where the packet's dev-only trigger is *erased at the root* by a production build (D-763).
+   * A test passes an explicit value to pin either branch: vitest's own `DEV` cannot be flipped per-test
+   * reliably (`vi.stubEnv` does not reach the SSR-transformed env object `boot()` reads), and the
+   * "inert in a production build" gate has to run in the suite that also boots the live game. Passing
+   * `true` with no key host is still inert — the option only decides binding, never the director.
+   */
+  readonly devBarkKey?: boolean;
   readonly contentCues?: readonly Record<string, unknown>[];
 }
 
@@ -1483,10 +1503,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // Omitted rather than null, and game-core then sizes the members from `CROWD_STANCE_FALLBACK` — the shipped
     // student's own numbers, so a pack that authors no stance still gets a crowd of the bodies it draws.
     ...(crowdStance === null ? {} : { crowdStance }),
-    // **D-762**'s other half: who the members get pushed out of. `onBump` is deliberately *not* wired here — nothing in
-    // this build consumes a bump (`BARK-002`, order 8, is the apology line and is unwritten), the number the overlay
-    // prints is the system's own `snapshot().bumpCount`, and a listener into a counter nothing read would be dead code.
-    // `CrowdSystem.onBump` (decision D8) is on `GameHandle.crowd`, so order 8 attaches without boot's involvement.
+    // **D-762**'s other half: who the members get pushed out of. `onBump` is not wired *here* — the
+    // listener is BARK-002's, attached by the block below once the crowd const exists (D-763's apology
+    // line), and `CrowdSystem.onBump` (decision D8) on `GameHandle.crowd` is how it reaches in. The
+    // number the overlay prints stays the system's own `snapshot().bumpCount`.
     player: crowdPlayerSource,
   });
   // Said once, on the stage that reads the pack, the way `character-binding:` reports a pack with no player:
@@ -1504,6 +1524,81 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         // Content's three bodies reached the shell, and the fallback text names the degradation (D-735).
         ` · bodies ${crowdBodyIds.length > 0 ? crowdBodyIds.join(", ") : "capsule fallback (no crowd-tagged character record)"}`,
   );
+
+  // BARK-002 (D-763, ALIVE-11): crowd barks. The trigger table lives in game-core's `createBarkDirector`;
+  // this block is the composition root's half of D-763 — the bump port's other end and the one bus
+  // subscription the director takes itself. CRWD-003's note above said `onBump` was "deliberately not
+  // wired here … order 8 attaches without boot's involvement": order 8 is this row, its involvement is
+  // the one `crowd.onBump(…)` line below, and the `GameHandle.crowd` handle that note predicted is
+  // exactly what the members provider reads. Reading the snapshot at event time — rather than a list
+  // captured at boot — is what makes "nearest member" answer with a student the zone actually spawned,
+  // living or retiring; a prank's panic can then name one, and a zone with no crowd can't bark about
+  // nobody. `deps.contentBarks` is the same pack seam BARK-001's dispatcher reads (`main.ts` hands it
+  // `SHIPPED_BARKS`), and the director's index is as tolerant as `indexBarkRecords` was.
+  const barkDirector = createBarkDirector({
+    bus,
+    audio,
+    barks: deps.contentBarks ?? [],
+    members: () =>
+      crowd.snapshot().members.map((member) => ({
+        speakerId: member.id,
+        position: member.position,
+      })),
+    report: (message) => reportDegradation(message, message),
+  });
+  // D-763's bump end of the port: one call per contact episode is the crowd system's promise (D8, and
+  // CRWD-003's hysteresis keeps a held shoulder to one), one `playBark` per call is the director's.
+  const offCrowdBump = crowd.onBump((bump) => {
+    barkDirector.onCrowdBump(bump);
+  });
+  // The debug key — D-763's third trigger and the packet's dev-only surface: `KeyB` speaks the pack's
+  // barks in order through `debugBark`, as each record's authored throat (a crowd-member id would be
+  // answered by whoever happens to be nearest, which is not what a cycling debug key means to show).
+  // Behind `import.meta.env.DEV` — a production build erases the whole bind, which is the "inert in a
+  // production build" gate; the director itself stays mode-blind on purpose, because the bump and prank
+  // sources are gameplay, not debug. The host is INP-001's `inputTarget` seam when one was supplied,
+  // else the page's `window`; with neither (the node unit default) there is nothing to bind, the same
+  // no-DOM inertness the input adapter itself reports. Modifier chords and autorepeat are ignored for
+  // the input manager's reason: a held B is one bark, and `Ctrl+B` belongs to the browser.
+  const devBarkKeyEnabled =
+    deps.devBarkKey ??
+    ((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV === true);
+  let offDevBarkKey: (() => void) | null = null;
+  if (devBarkKeyEnabled) {
+    const barkKeyHost: EventTarget | null =
+      deps.inputTarget ??
+      (typeof window === "undefined" ? null : (window as unknown as EventTarget));
+    if (barkKeyHost !== null) {
+      let nextBark = 0;
+      const onBarkKey = (event: Event): void => {
+        const key = event as {
+          code?: unknown;
+          repeat?: unknown;
+          ctrlKey?: unknown;
+          altKey?: unknown;
+          shiftKey?: unknown;
+          metaKey?: unknown;
+        };
+        if (key.code !== "KeyB" || key.repeat === true) return;
+        if (
+          key.ctrlKey === true ||
+          key.altKey === true ||
+          key.shiftKey === true ||
+          key.metaKey === true
+        ) {
+          return;
+        }
+        const table = barkDirector.shippedBarks();
+        if (table.length === 0) return;
+        const entry = table[nextBark % table.length];
+        if (entry === undefined) return;
+        nextBark += 1;
+        barkDirector.debugBark(entry.id, entry.speaker ?? undefined);
+      };
+      barkKeyHost.addEventListener("keydown", onBarkKey);
+      offDevBarkKey = () => barkKeyHost.removeEventListener("keydown", onBarkKey);
+    }
+  }
 
   /**
    * AUTH-001: the hallway patrol — the other half of the same D-747 split the crowd made. The zone record owns the
@@ -1872,6 +1967,18 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     if (musicFrame !== null && musicFrame.playing) {
       overlayText = withOverlaySegment(overlayText, "music:", musicFact(musicFrame));
     }
+    // BARK-002: the `barks:` slot — what the director asked the adapter for, not what came out of a
+    // speaker (D-752 counts silence as an ask, and this is the same honesty rule as `audio:`'s clock
+    // verdict). Suppressed at zero like `music:` and `crowd:`, and placed ahead of `audio:`/`input:` for
+    // INP-001's slice reason — that assertion reads its own segment to the end of the line.
+    const barkStats = barkDirector.stats();
+    if (barkStats.calls > 0) {
+      overlayText = withOverlaySegment(
+        overlayText,
+        "barks:",
+        `barks: ${String(barkStats.calls)} · last ${barkStats.last?.barkId ?? "?"} → ${barkStats.last?.speaker ?? "?"}`,
+      );
+    }
     overlayText = withOverlaySegment(overlayText, "audio:", audioOverlaySegment(audio));
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
     // RNDR-005 (R5-5): `chars:` is suppressed when the renderer cannot answer (see `characterVisualReport`)
@@ -1920,6 +2027,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // subscriptions and the one mute path without reaching into the adapter, and it is the object `dispose()` below
     // releases, which is the plain reason the handle has to hold it.
     music: musicDirector,
+    // BARK-002: the director itself, for the two reasons `music`'s comment names — `dispose()` below
+    // releases the bump-port listener and the `prank.effect` subscription through it before the adapter
+    // it calls, and `boot.test.ts` reads `stats()` rather than counting adapter calls.
+    barks: barkDirector,
     report: {
       reached,
       backend: capability.backend,
@@ -2097,6 +2208,15 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // ordering rule is listeners before the adapter they call, and a `prank.effect` still in flight after
       // `audio.dispose()` would ask a closed graph for a voice.
       unsubscribePrankAudio();
+      // BARK-002: the same ordering rule as the line above, three ways. The dev key goes first because
+      // it is a DOM listener and `main.ts` re-boots on hot reload — a second KeyB bind would double
+      // every debug bark. The bump port's listener and the director's own bus subscription go next: both
+      // *call* `audio` (`playBark`), so a bump or a `prank.effect` still in flight after `audio.dispose()`
+      // would ask a closed graph for a voice (UI-001: listeners before the adapter they send to). All
+      // three are idempotent, like everything else in this block (D5).
+      offDevBarkKey?.();
+      offCrowdBump();
+      barkDirector.dispose();
       // AUD-001: the gesture listeners go with the other page listeners for the same hot-reload reason — a click
       // still attached after `main.ts` re-boots would call `unlock()` on a graph that has already been torn down.
       // Then the adapter itself: `dispose()` closes the `AudioContext`, and a context left open across reloads is a

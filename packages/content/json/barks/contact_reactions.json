@@ -1,0 +1,15 @@
+{
+  "$comment": "BARK-002 (D-763): the line a crowd member says when Roger's body closes on theirs — the record the `BarkDirector`'s contact trigger names. The trigger is `CRWD-003`'s one bump port (D-762), not an event: `packages/shared/src/events.ts` carries no `crowd.bumped` and D-763 refuses to add one. `speaker` is authored as `char.generic_student` because that is the crowd's shipped throat, but the director answers a bump with the bumped member's own entity id, exactly as BARK-001's dispatcher answers a `prank.reacted` with the reacting NPC's id. A bark's id is its audio id (D-753); no audio bytes are committed yet (CR-4-3), so the line currently plays D-752's logged silence.",
+  "barks": [
+    {
+      "id": "bark.student_apologize",
+      "displayName": "Student Apologize",
+      "debugLabel": "STUDENT_APOLOGIZE",
+      "speaker": "char.generic_student",
+      "text": "Oh — sorry! Watch it!",
+      "assetId": "bark.student_apologize",
+      "description": "What the student Roger just walked into says about it — BARK-002's contact trigger, fired once per CRWD-003 contact episode (D-762: the member is pushed, Roger is who keeps walking, and the apology is the honest audible half of the bump).",
+      "tags": ["student", "apologize", "contact", "crowd"]
+    }
+  ]
+}

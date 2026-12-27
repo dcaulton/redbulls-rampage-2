@@ -1018,16 +1018,19 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    // Nine bus listeners by the time the loop is running: the cutscene manager subscribes to
+    // Ten bus listeners by the time the loop is running: the cutscene manager subscribes to
     // `cutscene.requested` on construction (07:156's inbound event, CUT-001), CUT-002's BUSTED trigger
     // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts), PRNK-002's VFX sink subscribes to
     // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744), BARK-001's audio dispatcher
-    // subscribes to `prank.effect` *and* `prank.reacted` so the same beats reach the audio adapter (D-753), and
+    // subscribes to `prank.effect` *and* `prank.reacted` so the same beats reach the audio adapter (D-753),
+    // BARK-002's bark director subscribes to `prank.effect` for the nearest-member panic (D-763 — its bump
+    // listener is a `CrowdSystem.onBump` port, not a bus subscription, and its dev key is a DOM listener, so
+    // neither moves this count), and
     // AUD-002's music director subscribes to all four of `audio.sfx` / `audio.music` / `prank.effect` /
-    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — five subsystem listeners plus the director's four, which is why the
-    // count is nine. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
+    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — six subsystem listeners plus the director's four, which is why the
+    // count is ten. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
     // the frame pump, not from events.
-    expect(bootRig.panel()).toContain("listeners 9");
+    expect(bootRig.panel()).toContain("listeners 10");
     bootRig.stop();
     bootRig.handle.dispose();
   });
@@ -3079,6 +3082,138 @@ describe("music beds at the boot seam (AUD-002)", () => {
     bootRig.handle.dispose();
   });
 });
+
+// BARK-002: D-763's three trigger sources reaching the composition root. The director's own suite
+// (`packages/game-core/src/audio-dispatch/bark-director.test.ts`) proves the table; these cases pin that
+// *boot* wires it — CRWD-003's bump port answered, the `deps.contentBarks` seam reaching the director's
+// index, the `barks:` overlay slot, the dev-only `KeyB` bind and its `import.meta.env.DEV` gate, and the
+// dispose ordering that releases the director's listeners before the audio adapter it calls (UI-001).
+describe("BARK-002 bark director wiring", () => {
+  // One boot-priority student on a straight route through the origin — the pair the crowd's contact
+  // resolve needs, authored the way `content/crowd/` will author it. `zone.hallway.main` is the id
+  // `bootActiveZones` weights at 1 when the pack carries exactly one zone (WRLD-002).
+  const barkZoneRecord = {
+    id: "zone.hallway.main",
+    crowd: {
+      targetCount: 1,
+      priority: "boot",
+      arrivalWindowSeconds: 0,
+      routes: [
+        { x: 0, y: 0, z: 0 },
+        { x: 30, y: 0, z: 0 },
+      ],
+    },
+  };
+  const apologizeBarkRecord = { id: "bark.student_apologize", speaker: "char.generic_student_a" };
+  const panicBarkRecord = { id: "bark.student_panic", speaker: "char.generic_student_b" };
+
+  const keydown = (target: EventTarget, code: string, extra: Record<string, unknown> = {}): void => {
+    target.dispatchEvent(Object.assign(new Event("keydown"), { code, ...extra }));
+  };
+
+  it("a crowd bump through the boot-wired port plays the apology through the audio adapter", async () => {
+    const audio = fakeAudioEngine();
+    const physics = stubPhysics();
+    // The stub "player" stands where the test says, so the contact resolve sees the walking student the
+    // crowd spawned — the whole D-763 pair without a Rapier body. `y: 1.2` is the stub centre that puts
+    // `characterFeetY` on the route's ground line.
+    let standAt: Vector3 | null = null;
+    physics.getTransform = () => ({
+      position: { x: standAt?.x ?? 0, y: 1.2, z: standAt?.z ?? 0 },
+      rotation: { x: 0, y: 0, z: 0, w: 1 },
+    });
+    const bootRig = await rig({
+      physics,
+      boot: {
+        audio,
+        contentZones: [barkZoneRecord],
+        contentBarks: [apologizeBarkRecord],
+      },
+    });
+    bootRig.pump(2); // boot-priority arrival: the single student is live on the first ticks
+    for (let i = 0; i < 60 && bootRig.handle.barks.stats().calls === 0; i += 1) {
+      const member = bootRig.handle.crowd.snapshot().members[0];
+      if (member !== undefined) {
+        standAt = { x: member.position.x, y: 1.2, z: member.position.z };
+      }
+      bootRig.pump(1);
+    }
+
+    // One contact episode, one call — CRWD-003's D8 promise kept end to end, `crowd.onBump` answered by
+    // the director, the director's one ask landing on the adapter. The speaker is the member's own id:
+    // the bump said who got shouldered, and the overlay names the throat that actually answered.
+    const stats = bootRig.handle.barks.stats();
+    expect(stats.calls).toBe(1);
+    expect(stats.last?.barkId).toBe("bark.student_apologize");
+    expect(stats.last?.trigger).toBe("bump");
+    expect(stats.last?.speaker).toBe(bootRig.handle.crowd.snapshot().members[0]?.id);
+    expect(bootRig.handle.crowd.snapshot().bumpCount).toBe(1);
+    expect(audio.calls.filter((name) => name === "playBark")).toHaveLength(1);
+
+    bootRig.pump(5); // still shoulder to shoulder: the episode stays open, the apology does not repeat
+    expect(bootRig.handle.barks.stats().calls).toBe(1);
+
+    bootRig.pump(1);
+    expect(bootRig.panel()).toContain("barks: 1 · last bark.student_apologize");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("binds KeyB to the director's debugBark under import.meta.env.DEV, and releases it on dispose", async () => {
+    const audio = fakeAudioEngine();
+    const target = new EventTarget();
+    const bootRig = await rig({
+      boot: { audio, inputTarget: target, contentBarks: [panicBarkRecord] },
+    });
+
+    keydown(target, "KeyB");
+    keydown(target, "KeyB", { repeat: true }); // autorepeat is swallowed — a held B is one bark
+    keydown(target, "KeyW"); // every other key belongs to the input manager, not the director
+
+    expect(audio.calls.filter((name) => name === "playBark")).toHaveLength(1);
+    expect(bootRig.handle.barks.stats().last?.barkId).toBe("bark.student_panic");
+    expect(bootRig.handle.barks.stats().last?.trigger).toBe("debug");
+    expect(bootRig.handle.barks.stats().last?.speaker).toBe("char.generic_student_b");
+    bootRig.pump(1);
+    expect(bootRig.panel()).toContain("barks: 1 · last bark.student_panic");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+    // `main.ts` re-boots on hot reload: the bind went with `dispose()`, so the dead mount's target
+    // keeps no orphan listener that would double every bark of the next boot.
+    keydown(target, "KeyB");
+    expect(bootRig.handle.barks.stats().calls).toBe(1);
+  });
+
+  it("erases the KeyB bind when the dev-bark key is off, and keeps the director wired", async () => {
+    // `devBarkKey: false` is what `import.meta.env.DEV === false` means to this file in a production
+    // build — the option is the testable seam of that read (`vi.stubEnv` cannot flip vitest's own
+    // SSR-transformed env object), and the gate is that the bind, not the director, is what dies.
+    const audio = fakeAudioEngine();
+    const target = new EventTarget();
+    const bootRig = await rig({
+      boot: { audio, inputTarget: target, devBarkKey: false, contentBarks: [panicBarkRecord] },
+    });
+
+    keydown(target, "KeyB");
+    keydown(target, "KeyB");
+    expect(audio.calls.filter((name) => name === "playBark")).toHaveLength(0);
+    expect(bootRig.handle.barks.stats().calls).toBe(0);
+
+    // Production erases the bind, not the director: the same call the key would have made still
+    // plays, which is the proof the bump port and the `prank.effect` subscription came up anyway.
+    expect(
+      bootRig.handle.barks.debugBark("bark.student_panic", "char.generic_student_b"),
+    ).toBe(true);
+    expect(bootRig.handle.barks.stats().calls).toBe(1);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+});
+
 
 
 

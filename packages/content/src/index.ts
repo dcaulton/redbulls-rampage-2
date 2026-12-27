@@ -51,9 +51,11 @@ import northEntranceZones from "../json/zones/north_entrance.json";
 // zone/prop/character pack above — `tools/content-validate` walks `json/pranks/` in ascending file name.
 import fireAlarmPrank from "../json/pranks/fire_alarm.json";
 import pullMyFingerPrank from "../json/pranks/pull_my_finger.json";
-// BARK-001 (D-753): the audio content records the prank pack already names. One file per kind here, in
-// the same one-file-at-a-time shape as the imports above — `tools/content-validate` walks each directory
-// in ascending file name, and each of these documents wraps several records under its kind's plural key.
+// BARK-001 (D-753): the audio content records the prank pack already names, and BARK-002 (D-763) added a
+// second barks file — the apology a bumped student says. One document per file, in ascending file name the
+// way `tools/content-validate` walks each directory, and each document wraps several records under its
+// kind's plural key.
+import contactReactions from "../json/barks/contact_reactions.json";
 import prankReactions from "../json/barks/prank_reactions.json";
 import prankEffects from "../json/cues/prank_effects.json";
 
@@ -302,10 +304,15 @@ export const SHIPPED_PRANKS: readonly Record<string, unknown>[] = Object.freeze(
  * Why this export exists at all is D-753: until a bark was a record, a prank's `npcReactionIds` named
  * something no page could look up, and the one place allowed to turn a content id into an audio call had
  * nothing to look up. `bark.schema.json` is what the shape pass checks these against here.
+ *
+ * BARK-002 (D-763) adds the second file: `bark.student_apologize`, the line the `BarkDirector`'s contact
+ * trigger asks for when `CRWD-003`'s bump port fires. Files stay in ascending name order, per the rule in
+ * the import block above.
  */
-export const SHIPPED_BARKS: readonly Record<string, unknown>[] = Object.freeze(
-  packRecords(prankReactions, "barks"),
-);
+export const SHIPPED_BARKS: readonly Record<string, unknown>[] = Object.freeze([
+  ...packRecords(contactReactions, "barks"),
+  ...packRecords(prankReactions, "barks"),
+]);
 
 /**
  * The shipped cue records, as the pack holds them (BARK-001, D-753). See {@link SHIPPED_ZONES} for the
