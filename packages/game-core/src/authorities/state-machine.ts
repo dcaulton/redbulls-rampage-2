@@ -48,6 +48,7 @@ import {
   clampSuspicion,
   noiseSuspicionFor,
   resolveTuning,
+  sightConeHalfAngleRadians,
   sightRadiusFor,
   suspicionRateFor,
   type AuthorityTuning,
@@ -76,8 +77,18 @@ export interface AuthorityStatus {
   readonly bustedSecondsLeft: number;
   /** The entity this authority guards against, as configured. */
   readonly targetId: EntityId;
-  /** Whether the target is inside the (heat-scaled) sight radius right now. */
+  /** Whether the target is inside the (heat-scaled) sight radius right now — AUTH-002's test, unchanged. */
   readonly targetInSight: boolean;
+  /** AUTH-003 — the direction this authority is facing, `atan2(x, z)`, or `null` when nothing has pointed it. */
+  readonly facingRadians: number | null;
+  /** AUTH-003 — bearing from the authority to the target, `atan2(x, z)`, or `null` with no target report. */
+  readonly targetBearingRadians: number | null;
+  /** AUTH-003 — how far the target sits off the facing, radians in `[0, π]`, or `null` when either is unknown. */
+  readonly targetOffFacingRadians: number | null;
+  /** AUTH-003 — `fovDegrees / 2` in radians: the half-angle this authority sees through. */
+  readonly coneHalfAngleRadians: number;
+  /** AUTH-003 — the same answer {@link AuthorityStateMachine.inSightCone} gives from the current state. */
+  readonly targetInSightCone: boolean;
   readonly lastSeenPosition: Readonly<Vector3> | null;
   /** Why `authority.lost` last fired, for the overlay's "why did it give up" glance. */
   readonly lastLostReason: string | null;
@@ -113,6 +124,38 @@ export interface AuthorityStateMachine extends FixedLoopSystem {
   readonly bustedSecondsLeft: number;
   status(): AuthorityStatus;
   /**
+   * **AUTH-003** — which way this authority is facing, PLY-004's `atan2(x, z)`, or `null` when nothing has ever
+   * pointed it. The machine turns itself as it walks; {@link AuthorityStateMachine.setFacing} is the other way in.
+   */
+  readonly facingRadians: number | null;
+  /**
+   * **AUTH-003** — point the authority: the facing input **CR-5-2** asked for, on the machine rather than on a new
+   * interface.
+   *
+   * A host whose authority is walked elsewhere — `apps/web` walks the boot monitor with `PatrolRouteSystem`, not with
+   * this machine's `walkTo` — hands in `PatrolRouteSnapshot.yawRadians` each fixed tick so the cone points the way the
+   * body does. `null` says "nothing points me", which leaves {@link AuthorityStateMachine.inSightCone} with no
+   * direction to answer from; a non-finite heading is ignored rather than trusted.
+   */
+  setFacing(yawRadians: number | null): void;
+  /**
+   * **AUTH-003** — the cone question: is `target` inside *this* authority's field of view right now?
+   *
+   * Apex at the authority's own position, half-angle `fovDegrees / 2`, and AUTH-002's heat-scaled radius underneath —
+   * the cone sits **on top of** the radius test, so it only ever takes away what the radius allowed, never adds.
+   *
+   * **A question, not a new gate on the tick.** `tick`, `tickSuspicious`, `tickChase` and the prank handler keep
+   * asking AUTH-002's radius question, because `docs/ws5/01_sequence.md:202` gates this packet on "the existing radius
+   * test still reports the old answers for the suspicion tick". The cone is what a *consumer* asks — the overlay's
+   * `cone:` readout, and `PRNK-003`'s "heat only rises where a monitor can actually see it" condition (order 8), which
+   * is the reason `docs/ws5/01_sequence.md:199` calls this cone the smallest condition that can be false.
+   *
+   * With no facing on record the answer is `false`: an authority that has never turned has no direction to claim, and
+   * `false` is the one answer that cannot report a mechanic working when it is not. A target standing exactly on the
+   * apex has no bearing and is in every direction at once, so it answers `true`.
+   */
+  inSightCone(target: Vector3): boolean;
+  /**
    * D-315: BUSTED "can be skipped immediately". Ends the sequence now, publishes
    * `busted.finished` and starts `return`. A no-op outside the sequence, so a UI can wire the
    * skip key from frame one without tracking whether it is valid.
@@ -126,6 +169,25 @@ export interface AuthorityStateMachine extends FixedLoopSystem {
 
 const isFiniteVector3 = (v: Vector3 | undefined): v is Vector3 =>
   v !== undefined && Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z);
+
+/**
+ * The signed turn from `fromYaw` to `toYaw`, both `atan2(x, z)`, folded into `(-π, π]` — AUTH-003's one piece of
+ * angle arithmetic, and the reason the cone test cannot wrap.
+ *
+ * `yawB` minus `yawA` is already the turn between two headings — the atan2 of a bearing and the atan2 of another differ
+ * by the angle between them — but the raw difference of two `(-π, π]` values straddles the seam: facing `-3.0` and
+ * looking at `+3.0` is a turn of 0.28 rad, not 6.0. `remainder` puts it back on the correct side, which is what keeps
+ * a monitor standing behind Roger from reading the wall beside him as in-view.
+ */
+const signedTurnRadians = (fromYaw: number, toYaw: number): number => {
+  const delta = toYaw - fromYaw;
+  const twoPi = Math.PI * 2;
+  const wrapped = delta - twoPi * Math.round(delta / twoPi);
+  return wrapped;
+};
+
+/** The horizontal bearing from `from` to `to`, `atan2(x, z)` — the same convention as a heading. */
+const bearingRadians = (from: Vector3, to: Vector3): number => Math.atan2(to.x - from.x, to.z - from.z);
 
 class Authority implements AuthorityStateMachine {
   readonly name: string;
@@ -149,6 +211,12 @@ class Authority implements AuthorityStateMachine {
   private current: AuthorityState = "patrol";
   private currentPhase: AuthorityPhase = "active";
   private outOfSightSeconds = 0;
+  /**
+   * **AUTH-003** — which way this authority faces, `atan2(x, z)`, or `null` while nothing has pointed it: no walk has
+   * happened and no host has called {@link setFacing}. `null` is deliberately not `0`, because `0` is a real heading
+   * (`+z`) and an unturned monitor is not pointing at `+z`.
+   */
+  private facing: number | null = null;
   private bustedRemaining = 0;
   /** The fixed step this system was last ticked with, in seconds (D-708). */
   private step = 0;
@@ -207,9 +275,45 @@ class Authority implements AuthorityStateMachine {
       bustedSecondsLeft: this.bustedRemaining,
       targetId: this.targetId,
       targetInSight: this.inSight(),
+      // AUTH-003: the numbers behind the yes/no, so the panel can show *why* a monitor says it has not seen Roger
+      // rather than only that it has not. `targetBearingRadians` / `targetOffFacingRadians` are `null` rather than a
+      // made-up angle when there is no target or no facing to measure from.
+      facingRadians: this.facing,
+      targetBearingRadians:
+        this.latestReport === null || !isFiniteVector3(this.location)
+          ? null
+          : bearingRadians(this.location, this.latestReport),
+      targetOffFacingRadians:
+        this.facing === null || this.latestReport === null || !isFiniteVector3(this.location)
+          ? null
+          : Math.abs(signedTurnRadians(this.facing, bearingRadians(this.location, this.latestReport))),
+      coneHalfAngleRadians: sightConeHalfAngleRadians(this.tuning),
+      targetInSightCone: this.latestReport !== null && this.inSightCone(this.latestReport),
       lastSeenPosition: this.lastSeen === null ? null : copyVector(this.lastSeen),
       lastLostReason: this.lastLostReason,
     };
+  }
+
+  get facingRadians(): number | null {
+    return this.facing;
+  }
+
+  setFacing(yawRadians: number | null): void {
+    // `null` is the host saying "nothing points me", which is a state worth recording rather than the last heading
+    // kept by accident. Anything else has to be a usable angle before it is allowed to steer the cone — a NaN
+    // handed in from a snapshot whose route produced nothing would otherwise turn an authority blind in a direction
+    // nobody authored, and read as good play.
+    if (yawRadians === null) {
+      this.facing = null;
+      return;
+    }
+    if (!Number.isFinite(yawRadians)) return;
+    this.facing = yawRadians;
+  }
+
+  inSightCone(target: Vector3): boolean {
+    if (this.facing === null) return false;
+    return this.seenThroughCone(target, this.facing, this.heat?.level ?? 0);
   }
 
   skipBusted(): void {
@@ -238,6 +342,12 @@ class Authority implements AuthorityStateMachine {
     }
 
     const heat = this.heat?.level ?? 0;
+    // AUTH-003 keeps the *perception* of the tick exactly as AUTH-002 wrote it: the radius decides whether
+    // suspicion accrues, whether a `suspicious` authority makes eye contact, and whether a chase can land a
+    // catch. The cone is a **query** (`inSightCone`), not a new gate on these three call sites —
+    // `docs/ws5/01_sequence.md:202` requires "the existing radius test still reports the old answers for the
+    // suspicion tick", and gating perception here is precisely what changes those answers. See the packet's
+    // scope note for what the cone does drive.
     if (this.inSight(heat)) {
       if (this.latestReport !== null) this.lastSeen = copyVector(this.latestReport);
       this.outOfSightSeconds = 0;
@@ -268,10 +378,38 @@ class Authority implements AuthorityStateMachine {
     }
   }
 
-  /** The sight test at a heat level, shared by the tick, `status()` and the prank handler. */
+  /** The sight test at a heat level, shared by `status()` and the prank handler. AUTH-002's, radius only. */
   private inSight(heat: number = this.heat?.level ?? 0): boolean {
     if (this.latestReport === null) return false;
     return distanceBetween(this.location, this.latestReport) <= sightRadiusFor(heat, this.tuning);
+  }
+
+  /**
+   * **AUTH-003** — the cone, with AUTH-002's radius underneath it.
+   *
+   * Both halves are ground-plane measures: the radius term is `distanceBetween`, which includes `y`, because that is
+   * the test this machine has always run and the cone packet is not a re-balance of it. The angle term ignores `y` —
+   * an authority on the floor above still does not see through the ceiling, and Notes 9 has occlusion unbuilt for
+   * both kinds, so a height-aware cone would be a third mechanic nobody asked for.
+   */
+  private seenThroughCone(target: Vector3, facing: number, heat: number): boolean {
+    if (!this.facesTarget(target, facing)) return false;
+    return distanceBetween(this.location, target) <= sightRadiusFor(heat, this.tuning);
+  }
+
+  /**
+   * The angle half alone: is `target` within `fovDegrees / 2` of `facing`?
+   *
+   * Inclusive at the boundary — a target exactly on the edge of the arc is seen, the same reading as the `<=` on the
+   * radius, so one convention governs both halves of the test. A target on the apex has no bearing at all and is in
+   * every direction at once, so it answers `true` and lets the radius judge it; `atan2(0, 0)` would otherwise hand
+   * this test a heading of `0` and put a monitor's cone wherever `+z` happens to be.
+   */
+  private facesTarget(target: Vector3, facing: number): boolean {
+    if (!isFiniteVector3(target) || !Number.isFinite(facing)) return false;
+    if (target.x === this.location.x && target.z === this.location.z) return true;
+    const off = signedTurnRadians(facing, bearingRadians(this.location, target));
+    return Math.abs(off) <= sightConeHalfAngleRadians(this.tuning);
   }
 
   private onPlayerMoved = ({ entityId, transform }: GameEventPayload<"player.moved">): void => {
@@ -452,7 +590,15 @@ class Authority implements AuthorityStateMachine {
   /** Move at most `speed * step`, the step being the fixed tick this system was called with. */
   private walkTo(destination: Vector3, speed: number): void {
     if (!isFiniteVector3(destination)) return;
-    this.location = moveToward(this.location, destination, speed * this.step);
+    const next = moveToward(this.location, destination, speed * this.step);
+    // AUTH-003: walking is turning — a monitor faces where it is walking, in the same `atan2(x, z)` the route system's
+    // `yawRadians` and PLY-004's yaw use, so a facing is comparable whichever system produced it. A step with no
+    // length — arrived at the destination, or a tick that moved nothing — keeps the heading it last had, which is
+    // where it was already looking. Standing still is not the same as spinning to `+z`.
+    const dx = next.x - this.location.x;
+    const dz = next.z - this.location.z;
+    if (dx !== 0 || dz !== 0) this.facing = Math.atan2(dx, dz);
+    this.location = next;
   }
 
   /** Cycle forward through the route loop once the current waypoint is reached. */

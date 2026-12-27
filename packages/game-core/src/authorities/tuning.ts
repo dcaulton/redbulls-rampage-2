@@ -38,6 +38,17 @@ export interface AuthorityTuning {
   readonly sightRadiusMps: number;
   /** Fractional sight bonus per heat level — 03:70's "heat modulates authority behavior". */
   readonly sightHeatBonusPerLevel: number;
+  /**
+   * The horizontal field of view an authority actually sees through, in **degrees** — AUTH-003's one cone number.
+   *
+   * `docs/ws5/01_sequence.md:197` asks for exactly one number here, and this is it: `70°` in
+   * {@link DEFAULT_AUTHORITY_TUNING}, turned into a half-angle by {@link sightConeHalfAngleRadians} and read by nothing
+   * else. `sightRadiusMps` above bounds *how far*; this bounds *which direction*.
+   *
+   * Degrees, because every angle a human reads in this project is degrees — `yawDegrees` in content records, the
+   * `cone: 70°` on the overlay — and radians here would have the panel convert a number nobody authored.
+   */
+  readonly fovDegrees: number;
   /** A `prank.effect` inside this radius is heard; outside it, nothing is (D-306). */
   readonly noiseRadiusMps: number;
   /** `suspicion01` at which patrol becomes suspicious. In (0, 1]. */
@@ -69,6 +80,10 @@ export const DEFAULT_AUTHORITY_TUNING: Readonly<AuthorityTuning> = Object.freeze
   waypointToleranceMps: 0.5,
   sightRadiusMps: 12,
   sightHeatBonusPerLevel: 0.25,
+  // AUTH-003: a hallway monitor that can see 12 m in a 70° arc, not 12 m in every direction. Not derived from a real
+  // human binocular field (200°+); it is the game-facing cone the sequence asks for — narrow enough that backing off a
+  // monitor's shoulder is a way to break sight, wide enough that walking at one is not.
+  fovDegrees: 70,
   noiseRadiusMps: 18,
   suspicionThreshold: 0.6,
   suspicionSightGainPerSecond: 0.5,
@@ -96,6 +111,9 @@ const MUST_BE_POSITIVE: readonly TuningKey[] = [
   "chaseSpeedMps",
   "waypointToleranceMps",
   "sightRadiusMps",
+  // A zero field of view means an authority can never see anything, which is the same class of bug as a zero sight
+  // radius: a mechanic switched off by a typo. Full circle is legal (see AT_MOST_360) and means "radius-only".
+  "fovDegrees",
   "noiseRadiusMps",
   "suspicionThreshold",
   "loseInterestSeconds",
@@ -116,6 +134,17 @@ const MAY_BE_ZERO: readonly TuningKey[] = [
 
 /** `suspicionThreshold` is the one key with an upper bound: `suspicion01` tops out at 1. */
 const AT_MOST_ONE: readonly TuningKey[] = ["suspicionThreshold"];
+
+/**
+ * `fovDegrees`'s ceiling (AUTH-003): a cone cannot be wider than a full turn.
+ *
+ * 360° is *accepted* rather than clamped because it is the honest way to ask for the old behaviour — a 360° cone is
+ * every direction, so the cone test degenerates to {@link sightRadiusFor} and the authority sees exactly as far, and
+ * in everything, as it did before the cone existed. Above a turn the number stops describing an arc: 400° and 360°
+ * would select the same set of directions, which is a typo (a stray `0`, degrees handed in where radians were meant)
+ * pretending to be a setting.
+ */
+const AT_MOST_360: readonly TuningKey[] = ["fovDegrees"];
 
 /** Suspicion is a 0..1 accumulator; this is the clamp every mutation of it passes through. */
 export const clampSuspicion = (value: number): number => {
@@ -142,6 +171,27 @@ export function sightRadiusFor(
   tuning: Readonly<AuthorityTuning> = DEFAULT_AUTHORITY_TUNING,
 ): number {
   return tuning.sightRadiusMps * (1 + tuning.sightHeatBonusPerLevel * heatBand(heat));
+}
+
+/**
+ * Half of an authority's field of view, in **radians** — the one port {@link AuthorityTuning.fovDegrees} is read
+ * through, and AUTH-003's answer to "the cone is one number and is never re-derived elsewhere".
+ *
+ * A half-angle rather than the full angle because that is the shape the test wants: a target is in the cone when the
+ * horizontal angle between the facing and the offset to the target is at most half the field. Halving here means the
+ * division happens once per call site rather than once per comparison.
+ *
+ * The degrees→radians conversion is the only arithmetic here. A non-finite or out-of-range value cannot reach this
+ * function through {@link resolveTuning} — {@link AT_MOST_360} and {@link MUST_BE_POSITIVE} refuse it — but a caller can
+ * hand a bare object, so an unusable number answers as a full turn rather than throwing: a degenerate tuning must not
+ * make an authority blind (nobody would see the bug) nor crash a tick (it is one authority's sight, not the world).
+ */
+export function sightConeHalfAngleRadians(
+  tuning: Pick<AuthorityTuning, "fovDegrees"> = DEFAULT_AUTHORITY_TUNING,
+): number {
+  const degrees = tuning?.fovDegrees;
+  if (!Number.isFinite(degrees) || (degrees as number) <= 0) return Math.PI;
+  return (Math.min(360, degrees as number) * Math.PI) / 360;
 }
 
 /** Suspicion per simulated second of eye contact, at a heat level (03:70 again). */
@@ -208,6 +258,9 @@ function assertTuningValue(key: TuningKey, raw: unknown): void {
   }
   if (AT_MOST_ONE.includes(key) && value > 1) {
     throw new RangeError(`[rbr2] authority tuning "${key}" must not exceed 1, got ${value}`);
+  }
+  if (AT_MOST_360.includes(key) && value > 360) {
+    throw new RangeError(`[rbr2] authority tuning "${key}" must not exceed 360, got ${value}`);
   }
   // A field added to the table without being classified would be the one field nobody
   // validates. That is loud here rather than a silent hole in every authority built later.

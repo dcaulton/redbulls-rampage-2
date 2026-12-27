@@ -23,7 +23,11 @@ import {
   type AuthorityStateMachine,
   type AuthorityStateMachineOptions,
 } from "./state-machine";
-import type { AuthorityTuning } from "./tuning";
+import {
+  DEFAULT_AUTHORITY_TUNING,
+  sightConeHalfAngleRadians,
+  type AuthorityTuning,
+} from "./tuning";
 
 const AUTHORITY = "char.test.hall_monitor" as CharacterId;
 const PLAYER = "char.roger" as EntityId;
@@ -324,6 +328,190 @@ describe("escalation", () => {
       "return",
       "patrol",
     ]);
+  });
+});
+
+/**
+ * AUTH-003 — the sight cone (`inSightCone`), the one mechanic that separates "in range" from "in view".
+ *
+ * The geometry is axis-aligned on purpose: every authority here starts at the origin and every target sits
+ * on an axis, so "5 m in front" is `{x: 5}` and "5 m behind" is `{x: -5}`, and the exit gate's three
+ * sentences (`docs/ws5/01_sequence.md:201-202`) read as coordinates rather than as trigonometry. "East" is
+ * `+x`, whose `atan2(x, z)` heading is `+π/2` — the convention `route.ts` publishes as `yawRadians`.
+ *
+ * The last two cases are the ones the exit gate turns on: the cone is a *question*, and the suspicion tick
+ * must keep answering AUTH-002's radius question unchanged.
+ */
+describe("the sight cone (AUTH-003)", () => {
+  const DEG = Math.PI / 180;
+  /** Facing down `+x` — `atan2(1, 0)`. */
+  const EAST = Math.PI / 2;
+
+  const onAxis = (x: number, z = 0): Vector3 => ({ x, y: 0, z });
+  /** A point `offDeg` degrees off the east facing, at `distance` metres. */
+  const offFacing = (offDeg: number, distance = 5): Vector3 => {
+    const bearing = EAST - offDeg * DEG;
+    return { x: Math.sin(bearing) * distance, y: 0, z: Math.cos(bearing) * distance };
+  };
+
+  /** A monitor pointed east and left standing, with an optional field of view. */
+  function facingEast(fovDegrees?: number): AuthorityStateMachine {
+    const machine = makeRig(fovDegrees === undefined ? {} : { tuning: { fovDegrees } }).machine;
+    machine.setFacing(EAST);
+    return machine;
+  }
+
+  it("sees a target 5 m directly in front of it", () => {
+    expect(facingEast().inSightCone(onAxis(5))).toBe(true);
+  });
+
+  it("does not see the same point 5 m directly behind it", () => {
+    // The radius says yes — 5 m is well inside the shipped 12 m — and the cone is what says no.
+    expect(facingEast().inSightCone(onAxis(-5))).toBe(false);
+  });
+
+  it("does not see 20 m in front, because the cone sits on top of the radius", () => {
+    expect(facingEast().inSightCone(onAxis(20))).toBe(false);
+  });
+
+  it("reports the half-angle it measured against, which is the overlay's `cone: 70°`", () => {
+    const status = facingEast().status();
+    expect(status.coneHalfAngleRadians).toBeCloseTo(35 * DEG, 10);
+    expect(status.coneHalfAngleRadians).toBe(sightConeHalfAngleRadians(DEFAULT_AUTHORITY_TUNING));
+  });
+
+  it("covers 35 degrees either side and closes just past it", () => {
+    const machine = facingEast();
+    expect(machine.inSightCone(offFacing(0))).toBe(true);
+    expect(machine.inSightCone(offFacing(30))).toBe(true);
+    expect(machine.inSightCone(offFacing(-30))).toBe(true);
+    // The edge itself is inclusive (`<=`, the same reading as the radius). A micro-degree brackets it,
+    // because a target placed with sin/cos cannot land on the boundary to the last bit.
+    expect(machine.inSightCone(offFacing(35 - 1e-6))).toBe(true);
+    expect(machine.inSightCone(offFacing(35 + 1e-6))).toBe(false);
+    expect(machine.inSightCone(offFacing(-35 - 1e-6))).toBe(false);
+    expect(machine.inSightCone(offFacing(90))).toBe(false);
+    expect(machine.inSightCone(offFacing(180))).toBe(false);
+  });
+
+  it("counts a target standing on its own apex as seen", () => {
+    // No bearing exists at zero offset. Reading `atan2(0, 0)` as a heading would put this monitor's
+    // cone wherever `+z` happens to be; a point you are standing on is in every direction.
+    expect(facingEast().inSightCone(onAxis(0, 0))).toBe(true);
+  });
+
+  it("refuses a target it cannot measure", () => {
+    const machine = facingEast();
+    expect(machine.inSightCone({ x: Number.NaN, y: 0, z: 5 })).toBe(false);
+    expect(machine.inSightCone(undefined as unknown as Vector3)).toBe(false);
+  });
+
+  it("says no until something has pointed it", () => {
+    const machine = makeRig().machine;
+    expect(machine.facingRadians).toBeNull();
+    expect(machine.inSightCone(onAxis(5))).toBe(false);
+    expect(machine.status().targetInSightCone).toBe(false);
+    expect(machine.status().facingRadians).toBeNull();
+  });
+
+  it("forgets its direction when the host takes the facing away", () => {
+    const machine = facingEast();
+    expect(machine.facingRadians).toBeCloseTo(EAST, 12);
+    machine.setFacing(null);
+    expect(machine.facingRadians).toBeNull();
+    expect(machine.inSightCone(onAxis(5))).toBe(false);
+  });
+
+  it("keeps the heading it had rather than trusting one it cannot", () => {
+    const machine = facingEast();
+    for (const unusable of [Number.NaN, Number.POSITIVE_INFINITY, "90", undefined]) {
+      machine.setFacing(unusable as unknown as number);
+      expect(machine.facingRadians).toBeCloseTo(EAST, 12);
+      expect(machine.inSightCone(onAxis(5))).toBe(true);
+    }
+  });
+
+  it("turns its head as it walks, so the cone follows the feet", () => {
+    const rig = makeRig();
+    rig.tick(1); // still standing on waypoint 0: the loop advances, and there is no step to face along
+    expect(rig.machine.facingRadians).toBeNull();
+    rig.tick(1); // now walking the leg toward (10, 0, 0)
+    expect(rig.machine.facingRadians).toBeCloseTo(EAST, 6);
+    expect(rig.machine.inSightCone(onAxis(5))).toBe(true); // ahead, down the leg
+    expect(rig.machine.inSightCone(onAxis(0, 5))).toBe(false); // 90° off, at its shoulder
+    expect(rig.machine.inSightCone(onAxis(-5))).toBe(false); // behind
+  });
+
+  it("reaches farther at heat 3 without seeing wider", () => {
+    // D-302's response intensity scales the radius (`12 * 1.75 = 21 m`); the arc is not part of it.
+    const hot = makeRig({ heatValue: 3 });
+    hot.machine.setFacing(EAST);
+    expect(hot.machine.inSightCone(onAxis(20))).toBe(true);
+    expect(hot.machine.inSightCone(onAxis(-20))).toBe(false);
+    expect(hot.machine.status().coneHalfAngleRadians).toBeCloseTo(35 * DEG, 10);
+  });
+
+  it("sees in every direction when the field is authored as a full turn", () => {
+    // The escape hatch `tuning.ts` documents: 360° degenerates the cone into AUTH-002's radius test.
+    const machine = facingEast(360);
+    expect(machine.inSightCone(onAxis(5))).toBe(true);
+    expect(machine.inSightCone(onAxis(-5))).toBe(true);
+    expect(machine.inSightCone(onAxis(0, 5))).toBe(true);
+    expect(machine.inSightCone(onAxis(13))).toBe(false); // the radius still decides
+  });
+
+  it("obeys a narrower authored field: 90 degrees of view is 45 degrees off facing", () => {
+    const machine = facingEast(90);
+    expect(machine.inSightCone(offFacing(44))).toBe(true);
+    expect(machine.inSightCone(offFacing(46))).toBe(false);
+  });
+
+  it("reports the numbers behind the yes/no", () => {
+    const rig = makeRig();
+    const machine = rig.machine;
+    machine.setFacing(EAST);
+    rig.playerAt(onAxis(-6)); // astern, well inside the radius
+    const status = machine.status();
+    expect(status.targetInSight).toBe(true);
+    expect(status.targetInSightCone).toBe(false);
+    expect(status.facingRadians).toBeCloseTo(EAST, 12);
+    expect(status.targetBearingRadians).toBeCloseTo(-EAST, 12);
+    expect(status.targetOffFacingRadians).toBeCloseTo(Math.PI, 12);
+    rig.playerAt(onAxis(6)); // ahead
+    expect(machine.status().targetOffFacingRadians).toBeCloseTo(0, 12);
+    expect(machine.status().targetInSightCone).toBe(true);
+  });
+
+  it("leaves the tick asking the radius question — no cone in the suspicion gain", () => {
+    // The exit gate's regression clause (docs/ws5/01_sequence.md:202). Roger is 6 m away and 90° off the
+    // facing: the cone says no, the radius says yes, and the tick uses the radius — a cone that changed
+    // these answers would silently re-balance every AUTH-002 authority in the game.
+    const rig = makeRig();
+    rig.machine.setFacing(EAST);
+    rig.playerAt(onAxis(0, 6));
+    expect(rig.machine.inSightCone(onAxis(0, 6))).toBe(false);
+    expect(rig.machine.status().targetInSight).toBe(true);
+    rig.tick(60); // one simulated second at 0.5 suspicion/s: under the 0.6 threshold, over half of it
+    expect(rig.machine.status().state).toBe("patrol");
+    expect(rig.machine.status().suspicion01).toBeGreaterThan(0.4);
+    rig.tickUntil(() => rig.machine.status().state === "suspicious", 60);
+  });
+
+  it("escalates with its back turned exactly as it did before the cone existed", () => {
+    // The pair to the case above: same geometry, but the facing arrived at by walking rather than from
+    // `setFacing`. The suspicion curve must stay bit-identical to an untouched machine's, which is what
+    // "the answers under it do not change" means for a tick that runs at sixty hz.
+    const turned = makeRig();
+    turned.tick(2); // walking the leg toward (10, 0, 0), so it now faces east
+    expect(turned.machine.facingRadians).toBeCloseTo(EAST, 6);
+    const untouched = makeRig(); // never turned at all
+    for (const rig of [turned, untouched]) rig.playerAt(onAxis(0, 6));
+    for (let tick = 0; tick < 40; tick += 1) {
+      turned.tick(1);
+      untouched.tick(1);
+      expect(turned.machine.status().suspicion01).toBe(untouched.machine.status().suspicion01);
+    }
+    expect(turned.machine.status().suspicion01).toBeGreaterThan(0.2);
   });
 });
 
