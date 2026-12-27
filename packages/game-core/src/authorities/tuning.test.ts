@@ -20,6 +20,7 @@ import {
   DEFAULT_AUTHORITY_TUNING,
   noiseSuspicionFor,
   resolveTuning,
+  sightConeHalfAngleRadians,
   sightRadiusFor,
   suspicionRateFor,
   type AuthorityTuning,
@@ -84,6 +85,54 @@ describe("sightRadiusFor", () => {
   it("stops scaling when the bonus is tuned to zero", () => {
     const tuning = resolveTuning({ sightHeatBonusPerLevel: 0 });
     expect(sightRadiusFor(3, tuning)).toBe(sightRadiusFor(0, tuning));
+  });
+});
+
+describe("sightConeHalfAngleRadians", () => {
+  const DEG = Math.PI / 180;
+  /**
+   * `resolveTuning` refuses an unusable field before it can reach this function, so the only caller that hands in a
+   * bare number is a test. The cast says so: this is the unvalidated path, not a supported one.
+   */
+  const field = (fovDegrees: unknown): Pick<AuthorityTuning, "fovDegrees"> =>
+    ({ fovDegrees } as unknown as Pick<AuthorityTuning, "fovDegrees">);
+
+  it("ships a 70-degree field of view, which is the whole cone mechanic", () => {
+    // 03_sequence.md:193 owns exactly one cone number, and the overlay prints it as `cone: 70°`.
+    expect(DEFAULT_AUTHORITY_TUNING.fovDegrees).toBe(70);
+    expect(sightConeHalfAngleRadians()).toBeCloseTo(35 * DEG, 10);
+  });
+
+  it("answers a half-angle, not the full one — the caller compares a bearing against half the field", () => {
+    expect(sightConeHalfAngleRadians(resolveTuning({ fovDegrees: 90 }))).toBeCloseTo(45 * DEG, 10);
+    expect(sightConeHalfAngleRadians(resolveTuning({ fovDegrees: 10 }))).toBeCloseTo(5 * DEG, 10);
+    expect(sightConeHalfAngleRadians()).toBeLessThan(Math.PI / 4); // 35° is narrower than 45°
+  });
+
+  it("reads a full turn as every direction, which is AUTH-002's radius test again", () => {
+    // The documented escape hatch for an authority with no authored facing.
+    expect(sightConeHalfAngleRadians(resolveTuning({ fovDegrees: 360 }))).toBe(Math.PI);
+    expect(sightConeHalfAngleRadians(resolveTuning({ fovDegrees: 359.9 }))).toBeLessThan(Math.PI);
+  });
+
+  it("refuses a field that is not a usable arc, and reads garbage as every direction", () => {
+    // `fovDegrees` sits in `MUST_BE_POSITIVE` with the radii and speeds: a zero field is a mechanic switched
+    // off by a typo, and past a full turn the number stops describing an arc at all.
+    expect(() => resolveTuning({ fovDegrees: 0 })).toThrow(/positive/);
+    expect(() => resolveTuning({ fovDegrees: -70 })).toThrow(/positive/);
+    expect(() => resolveTuning({ fovDegrees: 400 })).toThrow(/360/);
+    // And if one gets through anyway, the wide reading wins: a cone clamped to zero would switch the
+    // mechanic off silently, which is harder to see in play than an authority that sees everywhere.
+    expect(sightConeHalfAngleRadians(field(0))).toBe(Math.PI);
+    expect(sightConeHalfAngleRadians(field(-70))).toBe(Math.PI);
+    expect(sightConeHalfAngleRadians(field(720))).toBe(Math.PI);
+    expect(sightConeHalfAngleRadians(field(Number.NaN))).toBe(Math.PI);
+    expect(sightConeHalfAngleRadians(field(undefined))).toBe(Math.PI);
+  });
+
+  it("takes the tuning it is given and defaults to the shipped one", () => {
+    expect(sightConeHalfAngleRadians(resolveTuning({ fovDegrees: 120 }))).toBeCloseTo(60 * DEG, 10);
+    expect(sightConeHalfAngleRadians()).toBe(sightConeHalfAngleRadians(DEFAULT_AUTHORITY_TUNING));
   });
 });
 
