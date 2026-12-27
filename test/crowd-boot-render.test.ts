@@ -22,9 +22,13 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
-import { crowdArrivalTimesSeconds, type CrowdPriority } from "@rbr2/game-core";
+import {
+  CROWD_CONTACT_EPSILON_METRES,
+  crowdArrivalTimesSeconds,
+  type CrowdPriority,
+} from "@rbr2/game-core";
 import { MockRenderer } from "@rbr2/testing";
-import { boot, type BootOptions, type GameHandle } from "../apps/web/src/boot";
+import { boot, PLAYER_CHARACTER, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
 
 /** A content record as `main.ts` hands it to `boot()` — unvalidated data, deliberately. */
@@ -347,7 +351,15 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     // and the row keeps the suffix off rather than printing `· 0 bodies` — `crowd: 0 of 0`'s reason again. The
     // body drawn for such a student is the labelled capsule; `renderer-setup.test.ts` pins that shape.
     expect(snapshot.distinctBodyCount).toBe(0);
-    expect(crowdSegment(rig.overlay)).toBe("crowd: 1 of 1");
+    // CRWD-003 (**DEV-1** — the one existing expectation that moves on the `crowd:` row, and why this case is the one
+    // that changes rather than a new case being added beside it): this fabricated stage's route starts at the origin,
+    // which is exactly where `createCharacter` puts Roger, so the student it parks there has been standing inside the
+    // player's capsule since its first tick. Contact is live in a real boot now, so the row carries a bump count. The
+    // number is read off the system rather than typed, because how many times a lapping body re-parks inside the
+    // player is the contact rule's business and this case is about the retirement, not the arithmetic. Gate 10's
+    // exact count is pinned in the block below, on a stage that drives the approach itself.
+    expect(snapshot.bumpCount).toBeGreaterThanOrEqual(1);
+    expect(crowdSegment(rig.overlay)).toBe(`crowd: 1 of 1 · ${String(snapshot.bumpCount)} bumps`);
   });
 
   it("holds nobody and prints nothing for a zone that authors no crowd", async () => {
@@ -367,5 +379,55 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     const line = rig.handle.report.messages.find((message) => message.startsWith("crowd:")) ?? "";
     expect(line).toContain("none authored");
     expect(line).toContain("zone.crowd_stage");
+  });
+});
+
+describe("CRWD-003 — the bump counter reaches the panel, and the Rapier world never hears about it", () => {
+  // Gates 7 and 10 of `docs/packets/CRWD-003.md`. `packages/game-core/src/crowd/crowd-contact.test.ts` proves the
+  // rules against a system object with a hand-written pose; what only a real `boot()` can prove is that the
+  // composition root hands the sim a pose at all. A `boot.ts` that never wired a player source would pass every
+  // assertion in that file and still ship a crowd that walks straight through Roger.
+  it("prints `· N bumps` off the snapshot once a student has been shouldered, and none before", async () => {
+    const student = "crowd.crowd_stage.0";
+
+    // The shipped crowd stands where Roger does not, so a frame in nobody has been touched and the suffix stays off
+    // — `· 0 bodies`'s rule again, which is what keeps a counter that has never fired from reading as a fault.
+    const shipped = await bootPack(SHIPPED);
+    shipped.frame();
+    expect(shipped.handle.crowd.snapshot().bumpCount).toBe(0);
+    expect(crowdSegment(shipped.overlay)).not.toContain("bumps");
+
+    // The fabricated stage parks its student on the player capsule on purpose — its route starts at the origin,
+    // which is where `createCharacter` puts Roger — and one student inside Roger is one contact episode, not one
+    // bump per tick of standing there (D-763).
+    const rig = await bootPack(ONE_STUDENT);
+    rig.frame();
+    const first = rig.handle.crowd.snapshot();
+    expect(first.bumped).toEqual([student]);
+    expect(first.bumpCount).toBe(1);
+    const pushed = first.members.find((member) => member.id === student);
+    expect(pushed?.inContact).toBe(true);
+    // Pushed to the separating distance and never past it: the two capsules' radii plus the epsilon, summed from
+    // `PLAYER_CHARACTER` (boot's own capsule) and the member's published radius rather than typed. A shove would
+    // read here as an offset larger than the reach, which is the failure mode D-762's push rule exists to stop.
+    const reach = (pushed?.radiusMetres ?? 0) + PLAYER_CHARACTER.radius;
+    expect(pushed?.contactOffsetMetres).toBeGreaterThan(reach - 0.05);
+    expect(pushed?.contactOffsetMetres).toBeLessThanOrEqual(reach + CROWD_CONTACT_EPSILON_METRES);
+
+    for (let frame = 0; frame < 4; frame += 1) rig.frame();
+    expect(rig.handle.crowd.snapshot().bumpCount).toBe(1); // five ticks of one episode, one bump
+    expect(crowdSegment(rig.overlay)).toBe("crowd: 1 of 1 · 1 bumps");
+  });
+
+  it("leaves the Rapier world's body count at one character while the crowd is in contact", async () => {
+    // Gate 7, and the half of the packet's thesis only this file can check: the contact resolution is a sim position
+    // write, so nothing in `apps/web` ever called `createCharacter`/`createBody` with a `crowd.` id. The shipped
+    // counts belong to `boot-content.test.ts` and `prop-collider-physics.test.ts`; this is the "CRWD-003 moved them
+    // not at all" assertion, read on a stage whose single student is in contact at the moment of reading.
+    const rig = await bootPack(ONE_STUDENT);
+    for (let frame = 0; frame < 5; frame += 1) rig.frame();
+    expect(rig.handle.crowd.snapshot().live).toBe(1);
+    expect(rig.handle.crowd.snapshot().bumpCount).toBe(1);
+    expect(rig.handle.physics.world.status().bodyCount).toBe(1);
   });
 });

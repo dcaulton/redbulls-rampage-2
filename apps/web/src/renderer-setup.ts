@@ -18,7 +18,7 @@ import { PLAYER_CAPSULE } from "@rbr2/physics-rapier";
 // only — this module must not gain a game-core runtime dependency for a conversion that reads plain data.
 // AUTH-001 adds the patrol snapshot on the same terms: `patrolCharacterRenderEntity` reads one, and nothing here
 // constructs or steps a system.
-import type { CrowdMember, CrowdPriority, PatrolRouteSnapshot } from "@rbr2/game-core";
+import type { CrowdMember, CrowdPriority, CrowdStance, PatrolRouteSnapshot } from "@rbr2/game-core";
 import type {
   ActiveZone,
   CameraState,
@@ -482,6 +482,53 @@ export function crowdHeightScaleRangeFor(
   }
   return null;
 }
+
+/**
+ * A record's `stance` read as the two numbers a contact capsule is built from (CRWD-003, **D-762**).
+ *
+ * `char.schema.json` authors `stance.capsuleRadiusMetres` / `stance.capsuleHalfHeightMetres`, and this is the only place
+ * `apps/web` reads that object — field names verbatim, no unit conversion, no third copy of the numbers. `massKg` is
+ * deliberately dropped: D-762's resolution is a position write, not a solver, so nothing in the row has a mass.
+ *
+ * Internal. `null` for a record that authors nothing usable — a missing object, a non-finite or non-positive number —
+ * which lets the reader below fall through to the next record and, failing that, to the caller's default. A pack that
+ * authors a bad stance therefore gets the shipped default body rather than a zero-radius student nobody can bump into.
+ */
+function stanceOfRecord(record: Record<string, unknown>): CrowdStance | null {
+  const stance = record.stance;
+  if (typeof stance !== "object" || stance === null) return null;
+  const { capsuleRadiusMetres, capsuleHalfHeightMetres } = stance as Record<string, unknown>;
+  if (typeof capsuleRadiusMetres !== "number" || typeof capsuleHalfHeightMetres !== "number") return null;
+  if (!Number.isFinite(capsuleRadiusMetres) || capsuleRadiusMetres <= 0) return null;
+  if (!Number.isFinite(capsuleHalfHeightMetres) || capsuleHalfHeightMetres <= 0) return null;
+  return { capsuleRadiusMetres, capsuleHalfHeightMetres };
+}
+
+/**
+ * The stance the crowd's contact capsules are sized from: the first crowd-tagged record that authors one (CRWD-003).
+ *
+ * This is D-762's "sized from its content record's `stance`" reaching the sim, and it is the shell's job for the same
+ * reason {@link crowdBodiesFor} is: `@rbr2/game-core` stays content-blind, so the record has to be read here and the two
+ * numbers handed over. The pool is searched rather than its head taken because a stance is a body fact and a pack is free
+ * to author it on whichever record it likes; the shipped three crowd records author the same numbers, so the first match
+ * is the whole answer today.
+ *
+ * `null` when no crowd record authors one, which lets `boot.ts` omit the option and take game-core's
+ * `CROWD_STANCE_FALLBACK` — the shipped student's own numbers, so the fallback reads as "still the authored crowd".
+ */
+export function crowdStanceFor(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+): CrowdStance | null {
+  for (const record of contentCharacters ?? []) {
+    if (characterIdOf(record) === null) continue;
+    const tags = record.tags;
+    if (!Array.isArray(tags) || !(tags as unknown[]).includes("crowd")) continue;
+    const stance = stanceOfRecord(record);
+    if (stance !== null) return stance;
+  }
+  return null;
+}
+
 
 /**
  * One render entity per live crowd member, re-described every frame (CRWD-001, decisions D2 / SC-7 / F-3).

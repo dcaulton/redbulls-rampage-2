@@ -259,7 +259,10 @@ export { PLAYER_MOVE_TUNING, type PlayerMoveTuning } from "./player/tuning";
 export {
   createCrowdSystem,
   crowdIdPrefixFor,
+  type CrowdBump,
   type CrowdMember,
+  type CrowdPlayerPose,
+  type CrowdPlayerSource,
   type CrowdSnapshot,
   type CrowdSystem,
   type CrowdSystemOptions,
@@ -271,6 +274,32 @@ export {
   crowdArrivalTimesSeconds,
   crowdVariantSeedFor,
   type CrowdPriority,
+} from "./crowd/tuning";
+
+// CRWD-003: crowd contact (**D-762** / **D-763**). The capsule maths crosses the package boundary for the same reason
+// `movementBasisFor` does — it is the part of the rule most likely to be got wrong (a swept capsule against an upright
+// one, sized by stance × height), and `apps/web` builds the player half of the pair out of these shapes, so it has to
+// be able to name them. The tuning constants come along because the epsilon and the release distance are the numbers a
+// reader needs to check a bump count against, and `crowdColliderShape` is exported as `AUTH-003`'s reuse seam: it is
+// already a `packages/shared` `ColliderShape`, so the authority's body can be sized by the same rule without a second
+// formula. `CROWD_STANCE_FALLBACK` is exported because boot's fallback stance path is the same object, not a copy.
+export {
+  CROWD_STANCE_FALLBACK,
+  crowdCapsuleFor,
+  crowdCapsuleSweep,
+  crowdColliderShape,
+  crowdPairGap,
+  crowdPairSeparation,
+  type CrowdCapsule,
+  type CrowdSeparationOptions,
+  type CrowdStance,
+  type SweptCrowdCapsule,
+} from "./crowd/contact";
+
+export {
+  CROWD_CONTACT_EPSILON_METRES,
+  CROWD_CONTACT_RELEASE_METRES,
+  CROWD_CONTACT_RECOVERY_METRES_PER_SECOND,
 } from "./crowd/tuning";
 
 // AUD-002: the music director (**D-760** / **ALIVE-8**) — the game-core half of the synthesised score. It ducks

@@ -299,4 +299,45 @@ export function crowdTwinStartIndex(options: CrowdTwinOptions): number | null {
   return eligible[draw(options.seed, 104729, eligible.length)] ?? null;
 }
 
+/* ---------------------------------------------------------------- contact (CRWD-003) */
+
+/**
+ * How far past the touching point a resolved pair is separated, in metres — **D-762**'s contact margin.
+ *
+ * 1 mm, and the number is small on purpose: it is the gap that decides whether a pair that has just been separated is
+ * still touching on the next tick. At zero, separation lands the two capsules exactly tangent, and the next tick's
+ * float rounding decides whether the student is contacted again — which is a bump episode that flickers and a
+ * `crowd: … · N bumps` that counts the same shove twice. Larger than a few millimetres and the student visibly hovers
+ * off Roger's surface instead of standing against him. Below float noise for a 1.7 m body (`f64` epsilon at this
+ * magnitude is ~2.2e-16, and the walk accumulates at ~1e-16 per tick over a 30 m route) it stops doing its job.
+ */
+export const CROWD_CONTACT_EPSILON_METRES = 0.001;
+
+/**
+ * How far the pair has to come apart before the contact episode is over and the next touch is a new bump, in metres.
+ *
+ * Hysteresis, and the reason the bump count is one per shove instead of one per tick. A pair that has just been
+ * separated sits {@link CROWD_CONTACT_EPSILON_METRES} apart, and while Roger shoulders a student along, the gap is
+ * re-opened and re-closed every tick at walk pace — 0.02 m of travel per 1/60 s tick against a 0.70 m reach. Ending the
+ * episode the moment the gap turns positive would therefore fire a bump on nearly every one of those ticks, which is the
+ * failure this order's exit gate names out loud. 5 cm is above a tick's worth of travel at run speed (0.087 m at
+ * 5.2 m/s is two ticks, and the push keeps the pair inside 1 cm of the surface throughout) and far below a body-width,
+ * so "he has actually left her alone" is what the release means rather than "there happened to be a gap this tick".
+ */
+export const CROWD_CONTACT_RELEASE_METRES = 0.05;
+
+/**
+ * How fast a pushed student slides back into its lane once contact ends, in metres per second.
+ *
+ * Half of `CROWD_WALK_SPEED_MPS`: the return is a step sideways, not a dash, and at walking pace a shove would look
+ * like the student was flicked off and snapped back. It is a *speed* and not a per-tick distance so the glide is the
+ * same at 60 Hz and at whatever `maxSubsteps` produces — the same reason `speedMps` is a speed.
+ *
+ * The clamp that keeps the glide from re-entering Roger lives in `crowd-system.ts` (a candidate offset is only adopted
+ * if it still separates the pair), which is what makes the recovery monotone and the exit gate's "no jitter" a
+ * consequence rather than a hope.
+ */
+export const CROWD_CONTACT_RECOVERY_METRES_PER_SECOND = 0.6;
+
+
 
