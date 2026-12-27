@@ -1715,3 +1715,99 @@ the handle so `dispose()` releases it before the adapter it talks to. Nothing is
 missing `audio.sfx` emitter, **N-7**'s duck shape, **F-3**'s frame-loop clock under tab-blur, and whether tempo and key
 should stay in code (**N-6**) or become a record.
 
+## CRWD-002 — the crowd walks lanes it never re-derives, in three bodies it did not have, from a deal one zone seed controls (branch `task/CRWD-002-crowd-lanes-three-bodies-variants-twins`, cut from **`origin/main` at `24118da`** — AUD-002's merge, PR #68, the remote's tip when the branch was cut; this checkout's *local* `main` ref sits at `51dc050` and is not the base; code at **`32fdb9c`**, the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1)
+
+**Wave 5's largest spec, and the first element a wave spec names that this tree cannot finish.** Order 5 asks for four
+things: lanes that stay put, three student records with three real bodies, a variant deal that is deterministic per zone and
+per member, and twins as two adjacent members sharing one body and one height scale. Three of the four ship whole. The
+fourth ships in the sim and stops at the sim: `heightScale` is dealt, bounded, snapshotted and asked for by the renderer,
+and **no scale channel reaches the GPU**, because `packages/shared/**` is this packet's stop condition and inventing a
+`RenderEntity` field is Architecture's call, not order 5's. That is **R1** / **F-2**, and the packet's Definition of done
+leaves the "you can see it" box unticked rather than rounding up.
+
+**Lanes arrived as a three-slot pattern, not a per-member plan.** `CROWD_LANE_PATTERN` `[0,+1,-1]` and
+`CROWD_LANE_HALF_WIDTH_METRES` `0.45` in `crowd/tuning.ts`, folded by release slot, so six standing students take centre,
++0.45, −0.45, centre, +0.45, −0.45 — the shape D-761 drew, generalising to any count without a per-zone lane list (and the
+zone gets no say: `zone.schema.json`'s `crowd` object stays `additionalProperties: false`, and lane count as authored content
+is Note 1 for Architecture/Content). The restraint that mattered more than the shape: `position` **stays the authored route
+point** and the sideways shift rides beside it as `laneOffsetMetres` / `lanePosition`, applied across the member's own
+facing. The route follower, the two-tick retirement tests and every CRWD-001 assertion therefore see an unchanged member,
+while boot, the renderer and the browser probe read `lanePosition`. Nothing re-chooses a lane: a member whose route bends
+keeps its offset, which is a lane painted on the ground, not a decision.
+
+**The variety D-761 asked for is a deal, and a deal needs a seed.** `crowdVariantSeedFor` is an FNV-1a-32 over the zone id;
+`crowdVariantIndexFor` guarantees **exactly one rotation of the pool per block of three release slots**, which is what makes
+"three bodies, deterministically" testable rather than merely likely; `crowdHeightScaleFor` steps each record's own authored
+`heightScaleRange` `[0.85, 1.05]` in 20 cm parts rather than inventing a height. Two zone ids deal different sequences, the
+same zone id deals the same sequence across two systems and two runs, and shrinking the pool to one record degrades to one
+body without an error — visible as `CrowdSnapshot.distinctBodyCount`, not as a crash. What is *not* here is the pack-time
+half of the design: `tools/content-validate/src/crowd.ts` was never written, so the seed lives in exactly one file and
+nothing outside `game-core` can answer "what will this zone look like" — **F-1**, and with it the fact that a content edit
+dropping the `crowd` tag off two records is invisible until someone reads the overlay.
+
+**A twin turned out to be an index pair, not a relationship.** `crowdTwinStartIndex` opens **one** pair per zone, only when
+the two lanes involved sit within half a lane width of each other, and the pair shares `bodyAssetId` and `heightScale` under
+one `twinId`. Because identity is dealt at admission from the release slot, twins cannot drift apart when the crowd walks,
+`targetCount: 1` yields no twin, and `targetCount: 2` in adjacent lanes yields exactly one. `crowd.test.ts` grows **17 → 34**
+cases carrying those clauses.
+
+**Three bodies meant three sets of bytes, and one of charpipe's own rules had to move first.** D-CHRP-1 makes two generic
+bodies in one tier with one rig byte-identical *on pain of failure*, so CR-5-5's three bodies with three sets of proportions
+could not be authored at all. **DEV-2** re-grades that rule to a **warning** for second-and-later generic bodies, leaves
+"this record changed nothing" **failing**, and moves the fixture `fixtures/failing/generic_body_divergent/` →
+`fixtures/warns/generic_body_divergent/` byte-identically — a category change with a category-consistent home, and the
+`warns` census goes 15 → 16 while `failing` stays at 39. `tools/charpipe/**` is on this row's owned list, so the edit was
+allowed; whether the *framing* is right is **F-3**, and it wants Architecture plus Content/Art rather than this row's opinion.
+The bodies themselves are three charpipe builds — 32 448 + 32 460 + 32 460 = **97 368 B** of `.glb`, one binder each — and
+the three records went into the **one** content file `generic_students.json` rather than three siblings, which is **DEV-6**
+(it is why `packages/content/json/manifest.json` and `packages/content/src/index.ts` needed no edit at all) and **DEV-9**
+(`01_sequence.md:143-150` and D-761 both say "two new sibling records"; the canon was not edited to match the delivery).
+`char.generic_student` keeps its record and loses the `crowd` tag, so the pack still ships 06:191's four generic roles while
+the crowd's pool is exactly three tagged bodies.
+
+**Gate measurements on the final tree.** Focused first, each exit 0: `crowd.test.ts` **34**, `renderer-setup.test.ts` **58**,
+`test/crowd-boot-render.test.ts` **4**. Then one sequence on this box's clock of 2026-12-26 (`node` v24.22.1 / `pnpm`
+12.29.0): `pnpm typecheck` exit 0 · `pnpm lint` exit 0 · `pnpm test` **89 files / 2,040 tests** · `pnpm test:integration`
+**20 files / 136 tests, unchanged** — no new file and no new case, because `crowd-boot-render` (4) and
+`character-assets-serve-consistency` (9) were reshaped where they stand; that is **DEV-3** visible on a count, and AUD-002's
+row above records the same 20 / 136 · `pnpm content:validate` **15 files / 526 records / 0 errors / 3 warnings**, and the same
+validator re-run with `generic_students.json` restored to its single record reports **472 records, `chars: 5`** — so the whole
+ledger movement is CR-5-5's three records (**472 → 526**, `chars: 5 → 8`) and the three warnings are the inherited ones ·
+`pnpm assets:validate` **1 manifest / 5 entries / 0 errors / 0 warnings**, up from 1/2/0/0 (**DEV-7**) · `pnpm build` exit 0
+· **`pnpm test:e2e` 25 / 25 in 1.9 min** with **no new browser case**: `character-assets.spec.ts` now demands **zero**
+fallbacks on a healthy page — the tolerance CRWD-001 needed for its bundle-less record (**its F-2**) is closed rather than
+inherited — and reads the live crowd's body set in the same `page.evaluate` as the character report, so a passing page cannot
+have two different crowds. Unit growth was measured on both revisions with a static `it(` census: the counts move only in
+`crowd.test.ts` **17 → 34**, `renderer-setup.test.ts` **55 → 58** and `tools/charpipe/src/cli.test.ts` **42 → 43**;
+`character-budget.test.ts` (15), `manifest.test.ts` (24), `pack.test.ts` (68) and `charpipe/validate.test.ts` (20) were
+widened in place. **Not run**: `pnpm assets:check` — the served-bytes check against the *built* bundle — the three new `.glb`
+are fetched, byte- and binding-checked against the dev server instead; and the row's manual clause (six students walking three
+lanes on a real screen) is not run and has no clip, so the overlay string is asserted by machine tests only.
+
+**Deviations, declared not tidied — nine, in the packet file.** **DEV-1** `character-budget.ts`'s
+`SHIPPED_CHARACTER_ASSETS` is a pinned count of the committed tree, so it moves 2 → 5 with it (and the equality test is what
+keeps the two from drifting). **DEV-2** is the charpipe re-grade above. **DEV-3** is five gates' asset census *and* both
+browser specs' shapes: the specs hard-coded CRWD-001's world — `fallbackCount === 1` on a healthy page, and a `CrowdProbe`
+with no body field — so they were reshaped rather than added to. **DEV-4** the game-core barrel. **DEV-5** this file, the
+`PACKETS.md` row and this entry. **DEV-6** two content registration files on the owned list that needed no edit. **DEV-7**
+the character asset manifest 2 → 5. **DEV-8** three test files on nobody's path list moving with the code they cover.
+**DEV-9** `docs/context/**` untouched while the delivered shape differs from its wording — filed as a wording fix for the
+canon's owner rather than edited here.
+
+**Findings worth carrying.** **F-1**: the seed has one home, so there is no pack-time answer and no second implementation to
+drift — either write the designed validator copy or let the validator import the helper from `@rbr2/game-core`. **F-2** (as
+**R1**): the dealt height reaches the snapshot and the entity request and no further; it is also the cheapest visible thing in
+the wave, because three bodies already walk six lanes at 60 fps and one optional number on a shared type would make a tall kid
+read next to a short one. **F-3**: D-761 and D-CHRP-1 now want opposite things and this row reconciled them with a warning
+channel — Architecture and Content/Art should ratify or replace that. **F-4**: committed character bytes go roughly 2.5×
+(97 368 B) with no byte rule for generic bodies, which is D-761's "three real bodies, not six" costing three times the bytes it
+was priced at.
+
+**What this changes for `main`.** `crowd.snapshot().members[]` gains six per-member fields — `lane`, `laneOffsetMetres`,
+`lanePosition`, `bodyAssetId`, `heightScale`, `twinId` — plus `distinctBodyCount`, all fixed by release slot: **CRWD-003**
+sizes a capsule from `heightScale` and **BARK-002** picks a member from the same snapshot, and neither needs new plumbing. The
+overlay segment reads `crowd: 6 of 6 · 3 bodies`. A zone id is now a visual fact, not only a head count. `stance` is untouched
+— all three new records carry CRWD-001's authored `[0.35, 0.6, 0.18]` capsule — which is exactly the seam CRWD-003 must keep
+honest when it starts making size physical. Nothing in `packages/shared/**`, `docs/context/**` or the save file moved. Open for
+the lead: **R1**'s scale channel, **F-1**'s pack-time check, **F-3**'s ruling on generic-body divergence, and whether lane
+count should become an authored zone field.
