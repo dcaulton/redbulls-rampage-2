@@ -1629,3 +1629,89 @@ leaves them alone. Open for whoever owns the next pass: **CR-4-7** re-authoring 
 ranges from the table, so the numbers move with it), **F-1**/**F-6** on how much of the crouch is the band's and how
 much is PLY-007's pose, and **F-5**'s question of whether crowd bodies should ever reach the run band at all.
 
+## AUD-002 — the soundtrack arrives as arithmetic: a 92 BPM D minor table, one pump off the context clock, and a duck that lands on the bed's own fader (branch `task/AUD-002-synthesised-score-ambience-music-director`, cut from **`origin/main` at `9dbec8d`** — ANIM-002's merge, PR #67, because this row sits on the seven-bus mixer AUD-001 landed there; the local `main` ref in this checkout sits at `51dc050` and is not the base; code at **`cab8cd6`** plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1)
+
+**D-760 asked for a score with no bytes in it, and the graph had never had a clock to hang one on.** `packages/audio`
+came out of AUD-001 with a mixer, a gesture gate and a never-throw rule, and no scheduler of any kind. The obvious
+pump — `setInterval` off a bar length, which is what every WebAudio write-up does — would have made this row's own exit
+gate unprovable: *"nothing is scheduled before the gesture and one bar after it"* is only a testable claim if the thing
+doing the scheduling takes its time as an argument. So `MusicBed.pump(context.currentTime)` is the only clock, at most
+one bar per turn (`MUSIC_MAX_BARS_PER_PUMP` 2 as the stalled-loop cap) and at most `MUSIC_LOOKAHEAD_BARS` 0.5 of a bar
+ahead of the context, and the frame loop calls it. What that buys is the whole `music/scheduler.test.ts` file: twelve
+pumps walk the four-bar loop and the assertion is *what is scheduled, and when*. What it costs is declared rather than
+hidden — **N-4**/**F-3**: a hidden tab, a `gameplay_paused` cutscene or an FPS collapse stops the scheduling, and when
+the half-bar lookahead runs out the bed goes **quiet rather than glitch**. That is the intended shape (a second clock
+would be untestable), and nobody has heard it yet, because this box has no browser to listen in.
+
+**The duck the exit gate quotes is not a shape that exists in this tree, and the row did not invent one to match.**
+`01_sequence.md` words the request as `{ bus: "sfx", gain: 0.25, holdSec: 0.35 }`, but `bus` is a member of
+`PlayOptions` in `packages/shared/src/audio.ts`, not of any duck — so `duckMusic()` takes depth and hold, the only two
+things a duck can actually ask for, and the question is flagged as **N-7** instead of answered with a new field. Nor
+does the duck move the `music` **bus** fader: a bed builds its own `GainNode` (`music/scheduler.ts:140`) and hangs it
+off `BusGraph`'s node, so `duckMusic()` moves the layer and the authored `AUDIO_LEVELS.music` level stays exactly where
+the mixer put it. That is **DEV-2**, `audio-buses.ts` stays untouched, and the split is asserted from both sides —
+`scheduler.test.ts › takes the layer to a quarter of rest and leaves the authored bus fader alone` and the adapter's
+matching case — because two of these cases were *written against the bus fader first and passed for the wrong reason*.
+Reading did not catch that; running did. Overlapping requests extend the deepest single hold instead of nesting, so
+three barks inside one bar duck the bed once, and a restore on an already-restored layer is a no-op rather than a
+negative.
+
+**Where the duck listens turned out to be a gap in someone else's row.** The director subscribes to exactly four
+events, but `audio.sfx` has **no non-test emitter anywhere in the tree**: `apps/web/src/prank-audio-wiring.ts:91-111`
+calls `playCue` / `playBark` directly and never emits the event. Rather than add an emit into a file this row does not
+own, it ships two duck paths — the director's event path, and the adapter pulling its own bed back for the length of a
+cue — because that pair is what makes ALIVE-8 true *today*, and flags the missing emitter as **N-2** for the lead to
+place: BARK-001 gap, Wave-4 gap, or deliberate.
+
+**Gate measurements on the final tree.** Re-measured on the committed tree rather than carried over from an earlier
+draft: `pnpm lint` (`eslint .`) exit 0 · `pnpm typecheck` exit 0 (16 projects + `tsconfig.tests.json`) · unit **89
+files / 2,020 tests** (+2 files / +59 tests: `music/scheduler.test.ts` 20 new, `audio-adapter.test.ts` 32 (+6),
+`music-director.test.ts` 27 new, `boot.test.ts` 93) · `pnpm test:integration` **20 files / 136 tests**, unchanged —
+audio has no integration seam to add one to (**F-6**) · `pnpm content:validate` **15 files / 472 records / 0 errors**
+with the same three pre-existing dangling-reference warnings `main` carries, and `pnpm assets:validate` **1 manifest /
+2 entries / 0 errors / 0 warnings**, both exit 0 and both identical to main: no `assets/audio/`, no audio row, which
+*is* D-760's last clause · `pnpm build` exit
+0, `index` **1,015.44 kB (gzip 275.40)** against ANIM-002's 997.87, `three.webgpu` and `rapier` untouched. **Not run**:
+`pnpm test:e2e` and the human listen (no Chrome or Playwright browsers here — CI must show it, and the exit gate's
+*sound* is a human's: first click brings bed and hallway up together, a prank key steps the bed back and returns it,
+`AudioPanel` mute drops everything at once, `F1 → Copy report` contains `music: playing (tempo 92, key Dm)`) and
+`pnpm docker:build` (no docker CLI; no deploy file touched). **One acceptance row is a gap, not a green line**: row 8's
+*"nothing touches the network"* has no request-counter assertion (**F-5**) — `makeRig()`'s fetch fake is unreachable
+from the cases — so it rests on a static grep that returns three lines, all of them prose in file headers.
+
+
+**Deviations, declared not tidied — six, in the packet file.** **DEV-1** is the one a reviewer should look at first:
+`packages/audio/src/webaudio-types.ts` is not on this row's owned paths and *was* edited — additive only, every new
+member optional (`createOscillator?`, `createBiquadFilter?`, `createBuffer?`, three `AudioParam` ramps) so every fake
+already in the suite still satisfies it, on the strength of that file's own header telling a later packet to declare
+what it is missing as optional and degrade; the alternative was a quiet `any` cast at every node creation. **DEV-3** is
+the second time this repo has paid for `eslint.config.js`'s `SHARED_ONLY` rule with a duplicated type: the director is
+supposed to map events *to the adapter* and cannot import `@rbr2/audio`, so `MusicBedPort` declares the members it
+needs and `boot.ts` hands it the real adapter — the `InteractionStartPort` pattern. **DEV-4**: the `music:` fact is its
+own boot-report line, one frame after `audio-setup.ts` (not owned) writes `audio-gate: running`. **DEV-5**: the four
+test files the Deliverable named are one 483-line `scheduler.test.ts` plus the adapter file's `the generated beds`
+block — every acceptance row is asserted somewhere in those two, the layout is not what was promised, and splitting it
+is a follow-up rather than a rewrite. **DEV-6**: the beds are built when the shell asks, not inside `unlock()`, with a
+`pendingBedStarts` queue that replays a pre-gesture request when the gate opens — which keeps *"nothing is scheduled
+before the gesture"* literally true for a shell that asks too early.
+
+**Findings worth carrying.** **F-1**: the audio barrel exports `GainNodeLike` / `AudioContextLike` but not the four
+synth node/type shapes, so a test inside the package must import them from `./webaudio-types` and anything outside the
+package cannot type a host double at all — that cost two red typecheck rounds before it was found. **F-2**: there are
+now **three** hand-built doubles of the same WebAudio surface (`audio-adapter.test.ts`'s `FakeContext`,
+`music/scheduler.test.ts`'s rig, and `boot.test.ts`'s mirror, which is a mirror precisely because an app test may not
+name `@rbr2/audio`); a shared fake module is a small follow-up packet, and until it exists every music case has to be
+written twice — and it is also what would close **F-5** in one case per bed. **F-4**: `pendingBedStarts` is the
+adapter's first *intent-before-the-graph-exists* memory; mute, separation and levels already replay theirs, and a third
+one wants its own type rather than one more pair of booleans on a 970-line adapter.
+
+**What this changes for `main`.** `@rbr2/audio` gains a music seam (`startMusicBed` / `startAmbienceBed` / `duckMusic`
+/ `tickMusic` / `musicStatus` / `isMusicBedControls`) that is **additive on top of an unchanged `IAudio`** — `MockAudio`
+and every existing caller compile untouched, and the composition root probes for the seam instead of assuming it.
+`@rbr2/game-core` gains `MusicDirector` behind two structural ports and never names `@rbr2/audio`. The overlay has a
+`music:` slot ahead of `input:` that goes quiet rather than claim a bed, and `GameHandle.music` puts the director on
+the handle so `dispose()` releases it before the adapter it talks to. Nothing is fetched, decoded or licensed: no
+`assets/**` byte, no manifest row, no `packages/shared/**` change, no content record. Open for the lead: **N-2**'s
+missing `audio.sfx` emitter, **N-7**'s duck shape, **F-3**'s frame-loop clock under tab-blur, and whether tempo and key
+should stay in code (**N-6**) or become a record.
+
