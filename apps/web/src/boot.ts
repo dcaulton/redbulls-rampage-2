@@ -33,6 +33,7 @@ import {
   GameEventBus,
   createCrowdSystem,
   crowdIdPrefixFor,
+  crowdVariantSeedFor,
   createFixedLoop,
   createHeatSystem,
   createInteractionPromptSystem,
@@ -85,8 +86,10 @@ import {
   bootActiveZones,
   characterFeetY,
   crowdAssetIdFor,
+  crowdBodiesFor,
   crowdBlockForActiveZone,
   crowdCharacterEntities,
+  crowdHeightScaleRangeFor,
   createRendererAdapter,
   DEFAULT_BOOT_ZONE_ID,
   hallwayFallbackStub,
@@ -1426,8 +1429,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   /** The zone the boot line names when the pack populates none — the boot zone, by boot's own decision. */
   const crowdZoneLabel =
     crowdSource?.zoneId ?? bootZones.find((zone) => zone.weight === 1)?.zoneId ?? DEFAULT_BOOT_ZONE_ID;
-  /** The `char.*` id the students are drawn as; `null` is the capsule fallback {@link crowdAssetIdFor} explains. */
+  /** The `char.*` ids the students may wear, in pack order, and the seed that deals them (CRWD-002 / CR-5-5). */
+  const crowdBodyIds = crowdBodiesFor(contentCharacters);
+  /** The head of that pool — the fallback for a member the sim gave no body to. */
   const crowdAssetId = crowdAssetIdFor(contentCharacters);
+  /** D-761: the zone id hashed, so a reload is the same crowd and a renamed zone is a different one. */
+  const crowdVariantSeed = crowdVariantSeedFor(crowdZoneLabel);
+  const crowdHeightScaleRange = crowdHeightScaleRangeFor(contentCharacters);
   const crowdWindowSeconds = crowdSource?.block.arrivalWindowSeconds ?? null;
   const crowd = createCrowdSystem({
     targetCount: crowdSource?.block.targetCount ?? 0,
@@ -1435,6 +1443,14 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     priority: crowdSource?.block.priority ?? "normal",
     route: crowdSource?.block.routes ?? [],
     idPrefix: crowdIdPrefixFor(crowdZoneLabel),
+    // CRWD-002 (D-761) — "lanes + three bodies + seed; twins are seed twice". The pool and the seed are all the
+    // shell adds; the lane pattern, the dealing and the twin pairing are the system's, and reading them off the
+    // pack is what lets Content add a fourth body without a code change. An empty pool is legal and means capsule
+    // fallback, not no crowd: the crowd still walks, it just has no authored body to wear.
+    variantPool: crowdBodyIds,
+    variantSeed: crowdVariantSeed,
+    // Content's `prefab.variation.heightScaleRange` when a crowd record authors one; the tuning default otherwise.
+    ...(crowdHeightScaleRange === null ? {} : { heightScaleRange: crowdHeightScaleRange }),
   });
   // Said once, on the stage that reads the pack, the way `character-binding:` reports a pack with no player:
   // D-723's rule is that what a pack holds is visible on the panel. An absent crowd is not a fault — plenty of
@@ -1447,7 +1463,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       : `crowd: ${crowdSource.block.targetCount} in ${crowdSource.zoneId}` +
         ` over ${crowdWindowSeconds ?? "default"} s · priority ${crowdSource.block.priority}` +
         ` · route ${crowdSource.block.routes.length} waypoints` +
-        ` · asset ${crowdAssetId ?? "capsule fallback (no crowd-tagged character record)"}`,
+        // CRWD-002: the pool, not one id. Saying the whole list is the point — the line is the evidence that
+        // Content's three bodies reached the shell, and the fallback text names the degradation (D-735).
+        ` · bodies ${crowdBodyIds.length > 0 ? crowdBodyIds.join(", ") : "capsule fallback (no crowd-tagged character record)"}`,
   );
 
   /**
@@ -1770,10 +1788,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // segment appended after it would be swallowed by the tail (the rule `withContentSegment` exists for).
     const crowdFrame = crowd.snapshot();
     if (crowdFrame.target > 0) {
+      // CRWD-002: the body count rides along, because six students in two bodies is not the crowd D-761 asked
+      // for and nobody watching the lane pattern would notice from the count alone. It is the system's
+      // `distinctBodyCount`, not a shell-side recount, and it is omitted at zero — a pack with crowd numbers and
+      // no crowd bodies has no bodies to report, and `· 0 bodies` would read as a broken counter rather than the
+      // labelled capsule fallback the boot line already names.
       overlayText = withOverlaySegment(
         overlayText,
         "crowd:",
-        `crowd: ${crowdFrame.live} of ${crowdFrame.target}`,
+        `crowd: ${crowdFrame.live} of ${crowdFrame.target}` +
+          (crowdFrame.distinctBodyCount > 0 ? ` · ${crowdFrame.distinctBodyCount} bodies` : ""),
       );
     }
     // AUTH-001 (exit gate 5): the `authorities:` slot, from the patrol's own report — this is the one line in the

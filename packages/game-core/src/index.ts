@@ -269,6 +269,7 @@ export {
   CROWD_INITIAL_BATCH,
   CROWD_WALK_SPEED_MPS,
   crowdArrivalTimesSeconds,
+  crowdVariantSeedFor,
   type CrowdPriority,
 } from "./crowd/tuning";
 

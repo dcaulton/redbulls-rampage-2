@@ -1,5 +1,5 @@
 {
-  "$comment": "CHAR-004: the generic student crowd as data. 02:34 is the entire roster row this transcribes (\"Generic students / Human / Teen / Ambient crowd, reactions / No / Generic\") and D-211 (02:17) settles who it covers: \"Students are generic for now. Named students can be added later, possibly as quest characters.\" The file name is 07:276's. One record, because in this tier individuality is a runtime draw and not a file: `variation` is the menu (docs/ws2/05_parameter_schema.md's `prefabVariation`) and 06:193 asks for \"simple, shared skeletons\". Its `proportions`, `slots`, `attachments`, `stance`, `movementSet` and `animationClips` are byte-identical to the authorities in characters/generic_authorities.json — one body, one .glb for the whole tier, which is how 06:386's 24 animated skinned NPCs per zone stays affordable. `heightScaleRange` stops at 1.05 because 02:34 makes the crowd teens against 02:30-33's adults, and `maxVariants` 12 is the tier's largest menu because this is the only role that can approach that cap; `backpack` enters its `attachSets` because students, and only students, carry one. No reaction clip is declared: 06:193 wants \"low-cost reactions\" and names none, and 02:529 forbids inventing names — the beat is noted as an open item in docs/packets/CHAR-004.md rather than guessed at here.",
+  "$comment": "CHAR-004: the generic student crowd as data. 02:34 is the entire roster row this transcribes (\"Generic students / Human / Teen / Ambient crowd, reactions / No / Generic\") and D-211 (02:17) settles who it covers: \"Students are generic for now. Named students can be added later, possibly as quest characters.\" The file name is 07:276's. CHAR-004 authored one record, because in this tier individuality was a runtime draw and not a file: `variation` is the menu (docs/ws2/05_parameter_schema.md's `prefabVariation`) and 06:193 asks for \"simple, shared skeletons\". The first record's `proportions`, `slots`, `attachments`, `stance`, `movementSet` and `animationClips` are byte-identical to the authorities in characters/generic_authorities.json — it still shares their body and their one .glb, which is how 06:386's 24 animated skinned NPCs per zone stays affordable. `heightScaleRange` stops at 1.05 because 02:34 makes the crowd teens against 02:30-33's adults, and `maxVariants` 12 is the tier's largest menu because this is the only role that can approach that cap; `backpack` enters its `attachSets` because students, and only students, carry one. No reaction clip is declared: 06:193 wants \"low-cost reactions\" and names none, and 02:529 forbids inventing names — the beat is noted as an open item in docs/packets/CHAR-004.md rather than guessed at here. CRWD-002 adds the three crowd bodies CR-5-5 requests: `char.generic_student_a|b|c`, each `tier: generic` on the one `biped_v1` rig, each tagged [generic, student, crowd], each with `maxVariants: 1` because a record is now one authored body rather than a menu, and each with the tier's unchanged [0.85, 1.05] height menu (02:34's teens). Only `proportions` differ: 1.68 m stocky, 1.70 m tall-slim, 1.62 m short-broad, each the exact sum of its parts, each inside the shared 0.35 m capsule and D-761's population-mean rule ((1.68 + 1.70 + 1.62) / 3 = 1.667 m against the 1.66 m target). `char.generic_student` loses the `crowd` tag — the crowd now selects three records, and this one stays in the pack as the speaker of the three barks in barks/prank_reactions.json, which is the only edge a non-character record draws on it (pack.test.ts's authorised-edge allowlist). Consequence for the asset pipeline: the three student bodies are three distinct `genericBaseKey`s, so `tools/charpipe` emits one `.glb` each and the authority trio plus `char.generic_student` keep sharing `char.generic_hall_monitor`'s byte-identical body.",
   "characters": [
     {
       "id": "char.generic_student",
@@ -111,6 +111,431 @@
             ]
           ],
           "maxVariants": 12
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "student"
+      ]
+    },
+    {
+      "id": "char.generic_student_a",
+      "displayName": "Generic Student A",
+      "debugLabel": "GENERIC_STUDENT_A",
+      "species": "human",
+      "role": "Ambient crowd, reactions (generic cast — stocky build)",
+      "playerCharacter": false,
+      "authority": false,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.68,
+          "shoulderWidthMetres": 0.46,
+          "hipWidthMetres": 0.36,
+          "torsoHeightMetres": 0.5,
+          "torsoDepthMetres": 0.26,
+          "headRadiusMetres": 0.16,
+          "armUpperMetres": 0.28,
+          "armLowerMetres": 0.27,
+          "armRadiusMetres": 0.07,
+          "legUpperMetres": 0.44,
+          "legLowerMetres": 0.42,
+          "legRadiusMetres": 0.05,
+          "footLengthMetres": 0.27,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.85,
+            1.05
+          ],
+          "girthRange": [
+            0,
+            0.1
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ],
+            [
+              "cap"
+            ],
+            [
+              "cap",
+              "backpack"
+            ]
+          ],
+          "maxVariants": 1
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "student",
+        "crowd"
+      ]
+    },
+    {
+      "id": "char.generic_student_b",
+      "displayName": "Generic Student B",
+      "debugLabel": "GENERIC_STUDENT_B",
+      "species": "human",
+      "role": "Ambient crowd, reactions (generic cast — tall, slim build)",
+      "playerCharacter": false,
+      "authority": false,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.7,
+          "shoulderWidthMetres": 0.38,
+          "hipWidthMetres": 0.3,
+          "torsoHeightMetres": 0.52,
+          "torsoDepthMetres": 0.22,
+          "headRadiusMetres": 0.14,
+          "armUpperMetres": 0.31,
+          "armLowerMetres": 0.29,
+          "armRadiusMetres": 0.055,
+          "legUpperMetres": 0.46,
+          "legLowerMetres": 0.44,
+          "legRadiusMetres": 0.04,
+          "footLengthMetres": 0.27,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.85,
+            1.05
+          ],
+          "girthRange": [
+            0,
+            0.1
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ],
+            [
+              "cap"
+            ],
+            [
+              "cap",
+              "backpack"
+            ]
+          ],
+          "maxVariants": 1
+        }
+      },
+      "movementSet": [
+        "walk",
+        "run"
+      ],
+      "animationClips": {
+        "idle": {
+          "states": [
+            "idle"
+          ],
+          "loop": true
+        },
+        "walk": {
+          "states": [
+            "walk"
+          ],
+          "loop": true
+        },
+        "run": {
+          "states": [
+            "run"
+          ],
+          "loop": true
+        }
+      },
+      "tags": [
+        "generic",
+        "student",
+        "crowd"
+      ]
+    },
+    {
+      "id": "char.generic_student_c",
+      "displayName": "Generic Student C",
+      "debugLabel": "GENERIC_STUDENT_C",
+      "species": "human",
+      "role": "Ambient crowd, reactions (generic cast — short, broad build)",
+      "playerCharacter": false,
+      "authority": false,
+      "modelStage": "placeholder",
+      "stance": {
+        "capsuleRadiusMetres": 0.35,
+        "capsuleHalfHeightMetres": 0.5,
+        "massKg": 1.8
+      },
+      "prefab": {
+        "version": 1,
+        "tier": "generic",
+        "rig": "biped_v1",
+        "proportions": {
+          "heightMetres": 1.62,
+          "shoulderWidthMetres": 0.44,
+          "hipWidthMetres": 0.34,
+          "torsoHeightMetres": 0.48,
+          "torsoDepthMetres": 0.25,
+          "headRadiusMetres": 0.17,
+          "armUpperMetres": 0.26,
+          "armLowerMetres": 0.25,
+          "armRadiusMetres": 0.07,
+          "legUpperMetres": 0.41,
+          "legLowerMetres": 0.39,
+          "legRadiusMetres": 0.05,
+          "footLengthMetres": 0.25,
+          "bellyMetres": 0
+        },
+        "slots": [
+          {
+            "name": "skin",
+            "color": "#9A9A9A"
+          },
+          {
+            "name": "hair",
+            "color": "#4F4F4F"
+          },
+          {
+            "name": "jersey",
+            "color": "#7C7C7C"
+          },
+          {
+            "name": "cap",
+            "color": "#3C3C3C"
+          },
+          {
+            "name": "shoe",
+            "color": "#2B2B2B"
+          },
+          {
+            "name": "backpack",
+            "color": "#5E5E5E"
+          }
+        ],
+        "attachments": [
+          {
+            "piece": "hair",
+            "part": "head",
+            "socket": "top",
+            "slot": "hair",
+            "visible": false
+          },
+          {
+            "piece": "cap",
+            "part": "head",
+            "socket": "top",
+            "slot": "cap",
+            "visible": false
+          },
+          {
+            "piece": "backpack",
+            "part": "torso",
+            "socket": "back",
+            "slot": "backpack",
+            "visible": false
+          }
+        ],
+        "variation": {
+          "heightScaleRange": [
+            0.85,
+            1.05
+          ],
+          "girthRange": [
+            0,
+            0.1
+          ],
+          "varySlots": [
+            "hair",
+            "jersey",
+            "shoe"
+          ],
+          "attachSets": [
+            [
+              "hair"
+            ],
+            [
+              "cap"
+            ],
+            [
+              "cap",
+              "backpack"
+            ]
+          ],
+          "maxVariants": 1
         }
       },
       "movementSet": [

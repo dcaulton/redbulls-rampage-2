@@ -306,6 +306,11 @@ export interface RunReport {
   /** Committed asset files no record produces any more. */
   stale: string[];
   issues: Issue[];
+  /**
+   * `06:81`'s shared-body notices: generic records that ship their own body. Reported,
+   * built, and never fatal (CRWD-002 / **CR-5-5**).
+   */
+  warnings: Issue[];
   problems: string[];
 }
 
@@ -357,6 +362,7 @@ export function runCli(args: Args): RunReport {
     drift: [],
     stale: [],
     issues,
+    warnings: [],
     problems,
   };
 
@@ -390,10 +396,13 @@ export function runCli(args: Args): RunReport {
   }
 
   // `06:81`'s one generic body is a pack-level rule, so it lives in `validate.ts`
-  // rather than in this loop: a record whose rig, proportions or slots diverge from the
-  // shared body is an error, and it is dropped rather than given a second `.glb`.
+  // rather than in this loop. Since CRWD-002 / **CR-5-5** a record whose rig, proportions
+  // or slots diverge from the shared body is a *warning*, and it does get its own `.glb` —
+  // the crowd is three authored student bodies now. The grouping below therefore sees more
+  // than one generic key, and the warning is what keeps that extra asset un-spent quietly.
   const resolution = resolveGenericBases(candidates);
   issues.push(...resolution.issues);
+  report.warnings.push(...resolution.warnings);
 
   const groups = new Map<string, Candidate[]>();
   for (const entry of resolution.buildable) {
@@ -528,6 +537,12 @@ export function formatReport(report: RunReport): string {
     for (const entry of report.drift) lines.push(`  ${verb} ${formatDrift(entry)}`);
   }
   if (report.stale.length > 0) lines.push(`  stale: ${report.stale.join(', ')}`);
+  // Notices, not failures: `06:81`'s shared-body rule, demoted by CRWD-002 so the crowd can
+  // ship three student bodies. Printed every run — the audit trail for spending a `.glb` of
+  // the budget `06:386` sized for one generic body per zone.
+  for (const warning of report.warnings) {
+    lines.push(`  WARN ${warning.record}${warning.path === '' ? '' : `:${warning.path}`}: ${warning.message}`);
+  }
   for (const issue of report.issues) {
     lines.push(`  ERROR ${issue.record}${issue.path === '' ? '' : `:${issue.path}`}: ${issue.message}`);
   }
@@ -539,6 +554,7 @@ export function formatReport(report: RunReport): string {
       (report.mode === 'check'
         ? `, ${String(report.drift.length)} file(s) drifted, ${String(report.stale.length)} stale`
         : '') +
+      (report.warnings.length > 0 ? `, ${String(report.warnings.length)} warning(s)` : '') +
       (failed === 0 ? ' — OK' : ` — exit ${String(exit)}`),
   );
   return lines.join('\n');
@@ -572,6 +588,8 @@ export interface JsonSummary {
   drift: Drift[];
   stale: string[];
   issues: Issue[];
+  /** `06:81` shared-body notices — reported, built, never fatal (CRWD-002 / CR-5-5). */
+  warnings: Issue[];
   problems: string[];
 }
 
@@ -596,6 +614,7 @@ export function jsonSummary(report: RunReport): JsonSummary {
     drift: report.drift,
     stale: report.stale,
     issues: report.issues,
+    warnings: report.warnings,
     problems: report.problems,
   };
 }

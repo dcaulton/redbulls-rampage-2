@@ -28,10 +28,22 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { Vector3 } from "@rbr2/shared";
-import { createCrowdSystem, crowdIdPrefixFor, type CrowdSystem } from "./crowd-system.js";
 import {
+  createCrowdSystem,
+  crowdIdPrefixFor,
+  type CrowdMember,
+  type CrowdSystem,
+} from "./crowd-system.js";
+import {
+  CROWD_HEIGHT_SCALE_RANGE,
+  CROWD_LANE_HALF_WIDTH_METRES,
+  CROWD_LANE_PATTERN,
   CROWD_WALK_SPEED_MPS,
   crowdArrivalTimesSeconds,
+  crowdLaneOffsetMetresFor,
+  crowdTwinStartIndex,
+  crowdVariantIndexFor,
+  crowdVariantSeedFor,
   usableRoute,
   type CrowdPriority,
 } from "./tuning.js";
@@ -108,6 +120,9 @@ interface Overrides {
   readonly route?: readonly Vector3[];
   readonly speedMps?: number;
   readonly idPrefix?: string;
+  readonly variantPool?: readonly string[];
+  readonly variantSeed?: number;
+  readonly heightScaleRange?: readonly [number, number];
 }
 
 function crowd(options: Overrides = {}): CrowdSystem {
@@ -411,6 +426,289 @@ describe("V-3: each member despawns at the end of its route and re-enters at the
     const ids = system.entityIds();
     expect(ids).toEqual([`${prefix}.0`, `${prefix}.1`]);
     expect(ids.every((id) => !id.startsWith("char."))).toBe(true);
+  });
+});
+
+/* --------------------------------------------------------------------------------------------
+ * CRWD-002 — lanes, three bodies, one twin pair (D-761 / CR-5-5).
+ *
+ * The specification is `docs/ws5/00_decisions.md` **D-761** read with the order-5 exit gate
+ * (`docs/ws5/01_sequence.md`), which names four of these assertions literally: the lanes of six members over
+ * the one shipped polyline are `[0, +1, -1, 0, +1, -1]`; two constructions with the same seed return the same
+ * three ids; "the twin pair is adjacent and shares one variant id and one height scale"; and "a `targetCount`
+ * of 1 produces lane 0 and no twin". The bodies themselves are CR-5-5's three records — here they are a pool
+ * of id strings, because game-core is content-blind and the pack half of that contract is
+ * `tools/content-validate/src/pack.test.ts`.
+ * -------------------------------------------------------------------------------------------- */
+
+/** CR-5-5's three crowd bodies, as the shell would hand them over (`crowdBodiesFor` in `apps/web`). */
+const BODIES = ["char.generic_student_a", "char.generic_student_b", "char.generic_student_c"];
+/** D-761's "seeded off the zone id" — the same derivation `apps/web/src/boot.ts` performs. */
+const SEED = crowdVariantSeedFor(HALLWAY.zoneId);
+
+/**
+ * The hallway crowd, fully released: `boot` priority puts all six on the first tick, so the snapshot's order is
+ * the authored slot order the lanes, the deal and the twin are indexed by. Override anything by keyword.
+ */
+function house(overrides: Overrides = {}): readonly CrowdMember[] {
+  const system = crowd({ priority: "boot", variantPool: BODIES, variantSeed: SEED, ...overrides });
+  system.tick(TICK);
+  return system.snapshot().members;
+}
+
+describe("V-6: lanes fan a crowd off the authored polyline (D-761)", () => {
+  it("gives the shipped six the gate's [0, +1, -1, 0, +1, -1]", () => {
+    const members = house();
+    expect(members).toHaveLength(HALLWAY.targetCount);
+    expect(members.map((member) => member.lane)).toEqual([0, 1, -1, 0, 1, -1]);
+    // The pattern is the gate's, and the width is the one that clears a 0.9 m body and a 1.5 m spacing.
+    expect([...CROWD_LANE_PATTERN]).toEqual([0, 1, -1]);
+    expect(CROWD_LANE_HALF_WIDTH_METRES).toBeCloseTo(0.45, 12);
+    for (const member of members) {
+      expect(member.laneOffsetMetres).toBeCloseTo(member.lane * CROWD_LANE_HALF_WIDTH_METRES, 12);
+    }
+    // Three abreast occupy three lanes — the point of the pattern is that nobody walks inside anybody.
+    expect(new Set(members.slice(0, 3).map((member) => member.lane))).toEqual(new Set([0, 1, -1]));
+  });
+
+  it("holds `position` on the authored route and puts the whole offset in `lanePosition`", () => {
+    const [start] = HALLWAY.route;
+    for (const member of house()) {
+      // Both shipped routes are straight lines along x = 0, so the authored polyline is checkable exactly.
+      expect(member.position.x).toBe(start!.x);
+      expect(member.position.y).toBe(start!.y);
+      // The lane is lateral only: it moves a student sideways, never up the route or off the ground plane.
+      expect(member.lanePosition.z).toBe(member.position.z);
+      expect(member.lanePosition.y).toBe(member.position.y);
+      expect(member.lanePosition.x - member.position.x).toBeCloseTo(
+        crowdLaneOffsetMetresFor(member.index),
+        12,
+      );
+    }
+    // In half-width units rather than metres, so a tuning change reads as a pattern change, not a green test.
+    expect(
+      house().map((member) =>
+        Math.round((member.lanePosition.x - member.position.x) / CROWD_LANE_HALF_WIDTH_METRES),
+      ),
+    ).toEqual([0, 1, -1, 0, 1, -1]);
+  });
+
+  it("walks due north in lane, so the heading is still the route's", () => {
+    for (const member of house()) {
+      expect(member.yawRadians).toBeCloseTo(0, 12);
+      expect(Math.abs(member.lanePosition.x)).toBeLessThanOrEqual(
+        CROWD_LANE_HALF_WIDTH_METRES + 1e-12,
+      );
+    }
+  });
+
+  it("keeps a student in its lane, its body and its height across a lap", () => {
+    // Past the first retirement, on the authored stagger: a re-admitted student is the same index, and CRWD-002
+    // assigns all three looks from the index alone, so a lap must not redeal them.
+    const system = crowd({ variantPool: BODIES, variantSeed: SEED });
+    const seen = new Map<string, readonly [number, string | null, number]>();
+    let laps = 0;
+    for (let tick = 0; tick < ticksFor(700); tick += 1) {
+      system.tick(TICK);
+      for (const member of system.snapshot().members) {
+        laps = Math.max(laps, member.lap);
+        const now = [member.lane, member.bodyAssetId, member.heightScale] as const;
+        const before = seen.get(member.id);
+        if (before !== undefined) expect(now).toEqual(before);
+        seen.set(member.id, now);
+      }
+    }
+    expect(laps).toBeGreaterThanOrEqual(1); // the lap actually happened
+    expect(seen.size).toBe(HALLWAY.targetCount);
+  });
+
+  it("indexes the lane by slot, so any crowd of six reads the same way", () => {
+    for (const index of [0, 1, 2, 3, 4, 5]) {
+      expect(crowdLaneOffsetMetresFor(index)).toBeCloseTo(
+        [0, 1, -1, 0, 1, -1][index]! * CROWD_LANE_HALF_WIDTH_METRES,
+        12,
+      );
+    }
+    // The pattern tiles, so the twelve-student entrance queue fans the same three lanes four times over.
+    const entrance = crowd({ ...ENTRANCE, priority: "boot", variantPool: BODIES, variantSeed: SEED });
+    entrance.tick(TICK);
+    expect(entrance.snapshot().members.map((member) => member.lane)).toEqual([
+      0, 1, -1, 0, 1, -1, 0, 1, -1, 0, 1, -1,
+    ]);
+  });
+});
+
+describe("V-7: bodies and heights are dealt from the pool, deterministically (D-761)", () => {
+  it("puts every authored body on the route, with one deliberate pair dressed alike", () => {
+    const members = house();
+    expect(new Set(members.map((member) => member.bodyAssetId))).toEqual(new Set(BODIES));
+    const counts = BODIES.map(
+      (body) => members.filter((member) => member.bodyAssetId === body).length,
+    );
+    expect(counts.reduce((total, count) => total + count, 0)).toBe(HALLWAY.targetCount);
+    // A perfectly dealt crowd would be 2 / 2 / 2; the twin override (V-8) tips one body up and another down.
+    expect(Math.min(...counts)).toBeGreaterThanOrEqual(1);
+  });
+
+  it("returns the same ids and heights from the same seed across two constructions", () => {
+    const signature = (members: readonly CrowdMember[]) =>
+      members.map((member) => [member.id, member.bodyAssetId, member.heightScale, member.twinId]);
+    expect(signature(house())).toEqual(signature(house()));
+    expect(signature(house({ idPrefix: "hallway" }))).toEqual(
+      signature(house({ idPrefix: "hallway" })),
+    );
+  });
+
+  it("seeds the deal off the zone, so another zone's crowd is dressed differently", () => {
+    const entranceSeed = crowdVariantSeedFor(ENTRANCE.zoneId);
+    expect(entranceSeed).not.toBe(SEED);
+    const here = house().map((member) => member.bodyAssetId);
+    const there = house({ variantSeed: entranceSeed, idPrefix: "entrance" }).map(
+      (member) => member.bodyAssetId,
+    );
+    expect(there).not.toEqual(here);
+  });
+
+  it("deals a permutation of the pool inside every block of three", () => {
+    // The property behind "the next three students are not all dressed alike": within a block of `poolSize` every
+    // body is dealt exactly once. The twin pair is the one duplicate the design asks for.
+    for (const seed of [0, 1, 4242, SEED]) {
+      for (const block of [0, 1, 2, 3]) {
+        const dealt = [0, 1, 2].map((slot) =>
+          crowdVariantIndexFor({ seed, memberIndex: block * 3 + slot, poolSize: BODIES.length }),
+        );
+        expect(new Set(dealt)).toEqual(new Set([0, 1, 2]));
+      }
+    }
+  });
+
+  it("reports `3 bodies` once the zone is full and fewer while it fills", () => {
+    const filling = crowd({ variantPool: BODIES, variantSeed: SEED });
+    filling.tick(TICK);
+    expect(filling.snapshot().live).toBe(2); // D-749's first batch
+    expect(filling.snapshot().distinctBodyCount).toBe(2);
+
+    const full = crowd({ variantPool: BODIES, variantSeed: SEED });
+    for (let tick = 0; tick < ticksFor(101); tick += 1) full.tick(TICK);
+    const snapshot = full.snapshot();
+    expect(snapshot.live).toBe(HALLWAY.targetCount);
+    expect(snapshot.distinctBodyCount).toBe(BODIES.length); // the `· 3 bodies` of `crowd: 6 of 6 · 3 bodies`
+  });
+
+  it("reports no body at all when the pack offers none, and still lanes and heights", () => {
+    // The capsule fallback's sim half: `bodyAssetId: null` is the shell's cue to degrade loudly (D-735). The lane
+    // work is a routing property rather than a rendering one, so it does not depend on there being a body.
+    const system = crowd({ variantPool: [], variantSeed: SEED });
+    system.tick(TICK);
+    const snapshot = system.snapshot();
+    expect(snapshot.members.length).toBeGreaterThan(0);
+    for (const member of snapshot.members) {
+      expect(member.bodyAssetId).toBeNull();
+      expect(member.lane).not.toBeUndefined();
+      expect(member.heightScale).toBeGreaterThanOrEqual(CROWD_HEIGHT_SCALE_RANGE[0]);
+      expect(member.heightScale).toBeLessThanOrEqual(CROWD_HEIGHT_SCALE_RANGE[1]);
+    }
+    expect(snapshot.distinctBodyCount).toBe(0); // the overlay's cue to leave the suffix off
+  });
+
+  it("draws every height inside the menu, the record's or the default", () => {
+    const members = house();
+    for (const member of members) {
+      expect(member.heightScale).toBeGreaterThanOrEqual(CROWD_HEIGHT_SCALE_RANGE[0]);
+      expect(member.heightScale).toBeLessThanOrEqual(CROWD_HEIGHT_SCALE_RANGE[1]);
+      expect(member.heightScale * 100).toBeCloseTo(Math.round(member.heightScale * 100), 9);
+    }
+    // A crowd of clones is the bug this row exists to catch.
+    expect(new Set(members.map((member) => member.heightScale)).size).toBeGreaterThan(1);
+    // And the menu is the record's, not the sim's: an authored range beats the shipped one.
+    for (const member of house({ heightScaleRange: [1.4, 1.6] })) {
+      expect(member.heightScale).toBeGreaterThanOrEqual(1.4);
+      expect(member.heightScale).toBeLessThanOrEqual(1.6);
+    }
+  });
+});
+
+describe("V-8: one adjacent twin pair per zone (D-761)", () => {
+  it("dresses two adjacent members in one body at one height under one twin id", () => {
+    const zonePrefix = crowdIdPrefixFor(HALLWAY.zoneId);
+    const members = house({ idPrefix: zonePrefix });
+    const pair = members.filter((member) => member.twinId !== null);
+    expect(pair).toHaveLength(2);
+    const [first, second] = pair as [CrowdMember, CrowdMember];
+    expect(second.index - first.index).toBe(1); // adjacent in release order
+    expect(second.twinId).toBe(first.twinId);
+    expect(second.bodyAssetId).toBe(first.bodyAssetId); // one variant id
+    expect(second.heightScale).toBe(first.heightScale); // one height scale
+    expect(first.twinId).toBe(
+      `${zonePrefix}.twin.${crowdTwinStartIndex({ seed: SEED, targetCount: HALLWAY.targetCount })}`,
+    );
+    // The pair is picked where the two stand shoulder to shoulder — half a width apart, not a full one.
+    expect(Math.abs(second.laneOffsetMetres - first.laneOffsetMetres)).toBeCloseTo(
+      CROWD_LANE_HALF_WIDTH_METRES,
+      12,
+    );
+    // Everyone else is their own student.
+    expect(members.filter((member) => member.twinId === null)).toHaveLength(
+      HALLWAY.targetCount - 2,
+    );
+  });
+
+  it("gives a crowd of one lane 0 and no twin", () => {
+    const system = crowd({
+      targetCount: 1,
+      priority: "boot",
+      variantPool: BODIES,
+      variantSeed: SEED,
+    });
+    system.tick(TICK);
+    const snapshot = system.snapshot();
+    expect(snapshot.target).toBe(1);
+    expect(snapshot.live).toBe(1);
+    const [member] = snapshot.members;
+    expect(member!.lane).toBe(0);
+    expect(member!.laneOffsetMetres).toBe(0);
+    expect(member!.lanePosition).toEqual(member!.position);
+    expect(member!.twinId).toBeNull();
+    expect(member!.bodyAssetId).not.toBeNull();
+    expect(snapshot.distinctBodyCount).toBe(1);
+    expect(crowdTwinStartIndex({ seed: SEED, targetCount: 1 })).toBeNull();
+    expect(crowdTwinStartIndex({ seed: SEED, targetCount: 0 })).toBeNull();
+  });
+
+  it("never pairs a second couple while the zone fills, empties and refills", () => {
+    const system = crowd({ variantPool: BODIES, variantSeed: SEED });
+    let widest = 0;
+    for (let tick = 0; tick < ticksFor(700); tick += 1) {
+      system.tick(TICK);
+      widest = Math.max(
+        widest,
+        system.snapshot().members.filter((member) => member.twinId !== null).length,
+      );
+    }
+    expect(widest).toBe(2);
+  });
+
+  it("only ever starts a pair where the two lanes are half a width apart", () => {
+    for (const seed of [0, 1, 7, 4242, SEED, 0xfffffff]) {
+      for (const targetCount of [2, 3, 6, 12]) {
+        const start = crowdTwinStartIndex({ seed, targetCount });
+        expect(start).not.toBeNull();
+        expect(
+          Math.abs(crowdLaneOffsetMetresFor(start! + 1) - crowdLaneOffsetMetresFor(start!)),
+        ).toBeCloseTo(CROWD_LANE_HALF_WIDTH_METRES, 12);
+      }
+      expect(crowdTwinStartIndex({ seed, targetCount: 1 })).toBeNull();
+    }
+  });
+
+  it("still pairs the twins when the pack has no bodies to dress them in", () => {
+    // The twin is a routing fact about the zone, not a rendering one: an empty pool must not lose the pair, or the
+    // capsule fallback would show a crowd the authored seed never asked for.
+    const pair = house({ variantPool: [] }).filter((member) => member.twinId !== null);
+    expect(pair).toHaveLength(2);
+    expect(pair[1]!.bodyAssetId).toBeNull();
+    expect(pair[1]!.twinId).toBe(pair[0]!.twinId);
+    expect(pair[1]!.heightScale).toBe(pair[0]!.heightScale);
   });
 });
 

@@ -107,9 +107,10 @@ describe("CHARACTER_TIER_BUDGET", () => {
     expect(CHARACTER_TIER_BUDGET.low.updateHz).toBe(30);
   });
 
-  it("keeps the distinct-asset column equal to what CHRP-003 actually committed", () => {
+  it("keeps the distinct-asset column equal to what the asset tree actually committed", () => {
     const committed = shippedAssetCount();
-    expect(committed).toBe(2);
+    // roger + the shared authority body + CRWD-002's three crowd bodies (D-761, CR-5-5).
+    expect(committed).toBe(5);
     for (const tier of TIERS) {
       expect(CHARACTER_TIER_BUDGET[tier].maxDistinctAssets).toBeGreaterThanOrEqual(committed);
     }

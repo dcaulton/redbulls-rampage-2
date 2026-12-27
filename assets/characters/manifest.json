@@ -5,6 +5,18 @@
       "path": "generic_hall_monitor/generic_hall_monitor_body_base.glb"
     },
     {
+      "id": "char.generic_student_a",
+      "path": "generic_student_a/generic_student_a_body_base.glb"
+    },
+    {
+      "id": "char.generic_student_b",
+      "path": "generic_student_b/generic_student_b_body_base.glb"
+    },
+    {
+      "id": "char.generic_student_c",
+      "path": "generic_student_c/generic_student_c_body_base.glb"
+    },
+    {
       "id": "char.roger",
       "path": "roger/roger_body_base.glb"
     }

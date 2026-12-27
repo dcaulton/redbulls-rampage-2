@@ -193,16 +193,15 @@ function packCrowdBlock(zoneId: string): Record<string, unknown> {
   return crowd as Record<string, unknown>;
 }
 
-/** The crowd-tagged character record the pack offers, or `undefined` when it offers none (decision D2). */
-function crowdTaggedCharacterId(characters: readonly ContentRecord[]): string | undefined {
-  const record = characters.find(
-    (candidate) => Array.isArray(candidate.tags) && (candidate.tags as unknown[]).includes("crowd"),
-  );
-  return record === undefined ? undefined : String(record.id);
+/** Every crowd-tagged character record the pack offers, in pack order — the pool the variants are dealt from. */
+function crowdTaggedCharacterIds(characters: readonly ContentRecord[]): string[] {
+  return characters
+    .filter((candidate) => Array.isArray(candidate.tags) && (candidate.tags as unknown[]).includes("crowd"))
+    .map((candidate) => String(candidate.id));
 }
 
 describe("CRWD-001 — boot draws the shipped crowd", () => {
-  it("creates one entity per released student, keyed off the sim and wearing the crowd-tagged character", async () => {
+  it("creates one entity per released student, keyed off the sim and wearing its dealt body", async () => {
     const rig = await bootPack(SHIPPED);
     rig.frame();
 
@@ -220,22 +219,29 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     expect(ids.every((id) => id.startsWith(`${prefix}.`))).toBe(true);
     expect(ids.every((id) => !id.startsWith("char."))).toBe(true);
 
-    // The look comes from the pack's `tags`, not from a hardcoded id (decision D2): the crowd-tagged record is
-    // what a student is, and pack order decides which record that is.
-    const assetId = crowdTaggedCharacterId(SHIPPED_CHARACTERS);
-    expect(assetId).toBeDefined();
-    const first = rig.renderer.calls.entities.find((entity) => entity.entityId === ids[0]);
-    expect(first?.primitive).toEqual({ kind: "mesh", meshId: assetId });
-
-    // And the transform is the sim's position, unchanged: a route waypoint is a ground point, so there is no body
-    // height for the shell to subtract and no magic number in `apps/web` (decision D4).
+    // CRWD-002: the body a student wears is the one the zone's seed dealt it, so the assertion reads the member
+    // rather than assuming one id fits all. The pack's crowd-tagged records (CR-5-5's three, chosen by `tags` and
+    // not by a hardcoded string — CRWD-001's decision D2) are the pool it came from.
+    const pool = crowdTaggedCharacterIds(SHIPPED_CHARACTERS);
+    expect(pool.length).toBeGreaterThan(0);
     const member = rig.handle.crowd.snapshot().members.find((candidate) => candidate.id === ids[0]);
     expect(member).toBeDefined();
+    const first = rig.renderer.calls.entities.find((entity) => entity.entityId === ids[0]);
+    expect(first?.primitive).toEqual({ kind: "mesh", meshId: member?.bodyAssetId });
+    expect(pool).toContain(member?.bodyAssetId);
+
+    // And the transform is the sim's `lanePosition` (D-761): the member's point on the authored polyline, shifted
+    // sideways into its lane. Everything else about it passes through unchanged — a route waypoint is a ground
+    // point, so there is no body height for the shell to subtract and no magic number in `apps/web` (decision D4).
     expect(first?.transform.position).toEqual({
-      x: member?.position.x,
-      y: member?.position.y,
-      z: member?.position.z,
+      x: member?.lanePosition.x,
+      y: member?.lanePosition.y,
+      z: member?.lanePosition.z,
     });
+    // The opening batch stands in different lanes rather than inside one another, which is the complaint D-761
+    // exists to settle. The axis the spread lands on is the route's business, so the check is on the lanes.
+    const released = rig.handle.crowd.snapshot().members;
+    expect(new Set(released.map((candidate) => candidate.lane)).size).toBeGreaterThan(1);
   });
 
   it("staggers the release, and prints the same number on the panel as the renderer is drawing", async () => {
@@ -263,15 +269,27 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     expect(openingBatch).toBe(2);
     expect(visible).toBe(openingBatch);
     // The number the panel prints is the sim's own `live`, and the renderer has been shown exactly that many.
-    expect(rig.handle.crowd.snapshot().live).toBe(visible);
-    expect(crowdSegment(rig.overlay)).toBe(`crowd: ${visible - crowdRemovedIds(rig.renderer).length} of ${target}`);
+    const releasedSnapshot = rig.handle.crowd.snapshot();
+    expect(releasedSnapshot.live).toBe(visible);
+    // CRWD-002 adds the variety to the same row: `crowd: 6 of 6 · 3 bodies`. The count is the system's own
+    // `distinctBodyCount` — bodies the live members are actually wearing, not the size of the pool — so a crowd
+    // three-quarters released cannot claim more variety than the player can see.
+    expect(releasedSnapshot.distinctBodyCount).toBeGreaterThan(0);
+    expect(releasedSnapshot.distinctBodyCount).toBeLessThanOrEqual(
+      crowdTaggedCharacterIds(SHIPPED_CHARACTERS).length,
+    );
+    expect(crowdSegment(rig.overlay)).toBe(
+      `crowd: ${visible - crowdRemovedIds(rig.renderer).length} of ${target}` +
+        ` · ${String(releasedSnapshot.distinctBodyCount)} bodies`,
+    );
 
     // And the boot line reports what the pack asked for, once, on the stage that read it.
     const line = rig.handle.report.messages.find((message) => message.startsWith("crowd: ")) ?? "";
     expect(line).toContain(`${target} in ${zoneId}`);
     expect(line).toContain(`priority ${String(block.priority)}`);
     expect(line).toContain(`route ${(block.routes as readonly unknown[]).length} waypoints`);
-    expect(line).toContain(`asset ${String(crowdTaggedCharacterId(SHIPPED_CHARACTERS))}`);
+    // The whole pool, named: this is the line that shows Content's three bodies reached the shell.
+    expect(line).toContain(`bodies ${crowdTaggedCharacterIds(SHIPPED_CHARACTERS).join(", ")}`);
   });
 
   it("retires a student at the last waypoint, tells the renderer, and re-admits it a frame later", async () => {
@@ -325,6 +343,10 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     const snapshot = rig.handle.crowd.snapshot();
     expect(snapshot.live).toBe(1);
     expect(snapshot.members.find((member) => member.id === student)?.lap).toBe(1);
+    // CRWD-002's zero case: this fabricated stage authors no `characters` at all, so the system dealt no bodies
+    // and the row keeps the suffix off rather than printing `· 0 bodies` — `crowd: 0 of 0`'s reason again. The
+    // body drawn for such a student is the labelled capsule; `renderer-setup.test.ts` pins that shape.
+    expect(snapshot.distinctBodyCount).toBe(0);
     expect(crowdSegment(rig.overlay)).toBe("crowd: 1 of 1");
   });
 

@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { ActiveZone, RendererCapability, Transform } from "@rbr2/shared";
-import { createPatrolRouteSystem, type PatrolRouteSnapshot } from "@rbr2/game-core";
+import {
+  createCrowdSystem,
+  createPatrolRouteSystem,
+  crowdIdPrefixFor,
+  type CrowdMember,
+  type PatrolRouteSnapshot,
+} from "@rbr2/game-core";
 import {
   characterFeetY,
   createRendererAdapter,
+  crowdAssetIdFor,
+  crowdBodiesFor,
+  crowdCharacterEntities,
+  crowdHeightScaleRangeFor,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
   patrolAuthorityFor,
@@ -871,6 +881,123 @@ describe("authority patrol reads (AUTH-001)", () => {
       const entity = patrolCharacterRenderEntity(snapshot, { assetId: "char.generic_hall_monitor" });
       expect(entity.transform.position).not.toBe(snapshot.position);
     });
+  });
+});
+
+// --- CRWD-002: the crowd's bodies and lanes at the renderer seam ------------------------------------ //
+
+/**
+ * The live members of a fabricated crowd, one tick into a 20 m leg pointing +X.
+ *
+ * The heading is chosen, not arbitrary: game-core's `laneShifted` shifts by `(cos yaw, −sin yaw)`, so walking +X
+ * puts the lanes on z and the assertions below read real metres instead of a rotated guess. Everything else is the
+ * system's own — shipped lane pattern, shipped dealing — because what this seam is tested for is that the shell
+ * draws what the system reported. A fixture that hand-rolled `CrowdMember` literals would have tested this file's
+ * arithmetic instead of the contract between the two packages.
+ */
+function crowdMembersAt(
+  targetCount: number,
+  variantPool: readonly string[],
+  variantSeed = 7,
+): readonly CrowdMember[] {
+  const crowd = createCrowdSystem({
+    targetCount,
+    arrivalWindowSeconds: 0,
+    priority: "boot",
+    route: [
+      { x: 0, y: 0, z: 0 },
+      { x: 20, y: 0, z: 0 },
+    ],
+    idPrefix: crowdIdPrefixFor("zone.renderer_stage"),
+    variantPool,
+    variantSeed,
+  });
+  crowd.tick(1 / 60);
+  return crowd.snapshot().members;
+}
+
+describe("crowd bodies and lanes at the renderer seam (CRWD-002)", () => {
+  it("reads the whole crowd-tagged pool off the pack, in pack order, with its height menu", () => {
+    const pack = [
+      { id: "char.athena_park", tags: ["hero", "crowd-adjacent"], prefab: {} },
+      {
+        id: "char.generic_student_c",
+        tags: ["generic", "student", "crowd"],
+        prefab: { variation: { heightScaleRange: [0.9, 1.0] } },
+      },
+      // Second in the pack, so second in the pool: the dealing walks this order, and a sorted copy of the pool
+      // would be a different crowd on the same seed.
+      {
+        id: "char.generic_student_a",
+        tags: ["generic", "student", "crowd"],
+        prefab: { variation: { heightScaleRange: [0.85, 1.05] } },
+      },
+      // Tagged `crowd` and not a character: `characterIdOf` is the gate, so a prop cannot join the pool.
+      { id: "prop.crowd_barrier", tags: ["crowd"], prefab: {} },
+    ];
+
+    expect(crowdBodiesFor(pack)).toEqual(["char.generic_student_c", "char.generic_student_a"]);
+    // The pool's head is what CRWD-001's single-asset wiring still sees, so the old call keeps its meaning.
+    expect(crowdAssetIdFor(pack)).toBe("char.generic_student_c");
+    // The height menu comes off the first crowd record that authors one — content's ruling, not a literal here.
+    expect(crowdHeightScaleRangeFor(pack)).toEqual([0.9, 1.0]);
+
+    // And the degradations stay readable rather than throwing: no records, no records at all, no menu.
+    expect(crowdBodiesFor([])).toEqual([]);
+    expect(crowdAssetIdFor(undefined)).toBeNull();
+    expect(crowdHeightScaleRangeFor(undefined)).toBeNull();
+    expect(crowdHeightScaleRangeFor([{ id: "char.solo", tags: ["crowd"] }])).toBeNull();
+  });
+
+  it("places a student at its lane position rather than on the authored polyline", () => {
+    const members = crowdMembersAt(3, ["char.a", "char.b", "char.c"]);
+    const entities = crowdCharacterEntities(members, { assetId: null });
+
+    // Keyed and ordered by the sim, one descriptor per member — unchanged from CRWD-001.
+    expect(entities.map((entity) => entity.entityId)).toEqual(members.map((member) => member.id));
+    expect(members.map((member) => member.lane)).toEqual([0, 1, -1]);
+
+    // The six-member pattern's first three: centre, then one each side, at `lane × 0.45 m` (D-761). Walking +X,
+    // `laneShifted` puts `+1` toward −z, so the crowd is three abreast across z.
+    expect(entities.map((entity) => entity.transform.position.z)).toEqual([0, -0.45, 0.45]);
+    // Every member is drawn at its `lanePosition`, and the unshifted polyline is left to the tests that read it.
+    expect(entities.map((entity) => entity.transform.position)).toEqual(
+      members.map((member) => member.lanePosition),
+    );
+    expect(members.map((member) => member.position.z)).toEqual([0, 0, 0]);
+    // The yaw, and so the facing, is still the system's (CRWD-001 D4): the lane moves a body, not its heading.
+    expect(entities.map((entity) => entity.transform.rotation.y)).toEqual(
+      members.map((member) => Math.sin(member.yawRadians / 2)),
+    );
+  });
+
+  it("draws each student in the body the seed dealt it, and keeps both labelled fallbacks", () => {
+    const pool = ["char.generic_student_a", "char.generic_student_b", "char.generic_student_c"];
+    const members = crowdMembersAt(6, pool);
+    const entities = crowdCharacterEntities(members, { assetId: pool[0] ?? null });
+
+    // One mesh per member, and the mesh is *that member's* dealt body — the fix for the CRWD-001 shape, where one
+    // `assetId` decided all six and the whole crowd wore a single student.
+    expect(entities.map((entity) => entity.primitive)).toEqual(
+      members.map((member) => ({ kind: "mesh", meshId: member.bodyAssetId })),
+    );
+    // The shell neither invents variety nor collapses the system's: what the seed dealt is what gets drawn.
+    expect(new Set(members.map((member) => member.bodyAssetId)).size).toBe(pool.length);
+    expect(new Set(entities.map((entity) => JSON.stringify(entity.primitive))).size).toBe(pool.length);
+
+    // Fallback one: a member the sim gave no body to — a system built with an empty pool — wears the pack's head.
+    const unassigned = crowdMembersAt(2, []);
+    expect(unassigned.map((member) => member.bodyAssetId)).toEqual([null, null]);
+    expect(crowdCharacterEntities(unassigned, { assetId: pool[0] ?? null })[0]?.primitive).toEqual({
+      kind: "mesh",
+      meshId: "char.generic_student_a",
+    });
+    // Fallback two: nothing dealt and nothing authored is the labelled capsule, not a guessed id (D-735).
+    expect(crowdCharacterEntities(unassigned, { assetId: null })[0]?.primitive?.kind).toBe("capsule");
+    // Lanes and bodies are independent decisions: a bodyless crowd still walks three abreast.
+    expect(
+      crowdCharacterEntities(unassigned, { assetId: null }).map((entity) => entity.transform.position.z),
+    ).toEqual([0, -0.45]);
   });
 });
 

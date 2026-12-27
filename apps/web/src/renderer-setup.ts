@@ -413,25 +413,72 @@ export function crowdBlockForActiveZone(
 }
 
 /**
- * The `char.*` id the crowd is drawn as, read off the pack (CRWD-001, decision D2).
+ * Every `char.*` id the crowd may wear, in pack order (CRWD-002 / D-761: the pool the variants are dealt from).
  *
- * Not a hardcoded `char.generic_student`: P5-1's rule is that the pack says who is on screen, and D2's reason
- * for reading `tags` rather than the sim's mind is that `tags` is the only place a student is *called* a student
- * — `generic_students.json` carries `["generic","student","crowd"]` and no other shipped record carries it. Pack
- * order decides, first match wins.
+ * Not a hardcoded list of three: P5-1's rule is that the pack says who is on screen, and `tags` is the only place
+ * a student is *called* a student. CR-5-5 (`docs/ws5/02_change_requests.md`) authors `char.generic_student_a|b|c`
+ * with `["generic","student","crowd"]` and takes the `crowd` tag off CHAR-004's original record, so the shipped
+ * pool is those three. Order is the pack's and not a sorted copy, because the sim deals the pool in blocks of
+ * `poolSize` and the zone's seed only decides how each block is rotated — a re-sorted pool is a different crowd
+ * on the same seed.
  *
- * `null` means the pack has crowd numbers and no crowd body. Nothing here promotes a record to fill the gap:
+ * `[]` means the pack has crowd numbers and no crowd bodies. Nothing here promotes a record to fill the gap:
  * `boot.ts` says so on its boot line and draws the students as capsules, which is D-735's labelled degradation
  * rather than a guess at a look.
  */
-export function crowdAssetIdFor(
+export function crowdBodiesFor(
   contentCharacters: readonly Record<string, unknown>[] | undefined,
-): string | null {
+): string[] {
+  const ids: string[] = [];
   for (const record of contentCharacters ?? []) {
     const id = characterIdOf(record);
     if (id === null) continue;
     const tags = record.tags;
-    if (Array.isArray(tags) && (tags as unknown[]).includes("crowd")) return id;
+    if (Array.isArray(tags) && (tags as unknown[]).includes("crowd")) ids.push(id);
+  }
+  return ids;
+}
+
+/**
+ * The first crowd-tagged record, or `null` when the pack has none (CRWD-001, decision D2).
+ *
+ * Since CRWD-002 the pool is what matters and this is its head: {@link crowdCharacterEntities} uses it only for a
+ * member the sim gave no body to — the wiring that hands the system no `variantPool` — so CRWD-001's shape keeps
+ * working while a member with a body of its own wears that body.
+ */
+export function crowdAssetIdFor(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+): string | null {
+  return crowdBodiesFor(contentCharacters)[0] ?? null;
+}
+
+/**
+ * The height menu the crowd is drawn from: the first crowd-tagged record that authors one (CRWD-002).
+ *
+ * `prefab.variation.heightScaleRange` is content's, and `tools/content-validate/src/pack.test.ts` pins it at
+ * `[0.85, 1.05]` because "02:34's crowd is teens, so it stops short of the adults". Handing it to the sim is what
+ * keeps that ruling in the pack: `CROWD_HEIGHT_SCALE_RANGE` in game-core is the same pair as a default, so a
+ * record that changes its menu moves the crowd with it rather than leaving the sim behind.
+ *
+ * `null` when no crowd record authors one, which lets `boot.ts` omit the option and take the default.
+ */
+export function crowdHeightScaleRangeFor(
+  contentCharacters: readonly Record<string, unknown>[] | undefined,
+): readonly [number, number] | null {
+  for (const record of contentCharacters ?? []) {
+    if (characterIdOf(record) === null) continue;
+    const tags = record.tags;
+    if (!Array.isArray(tags) || !(tags as unknown[]).includes("crowd")) continue;
+    const prefab = record.prefab;
+    if (typeof prefab !== "object" || prefab === null) continue;
+    const variation = (prefab as Record<string, unknown>).variation;
+    if (typeof variation !== "object" || variation === null) continue;
+    const range = (variation as Record<string, unknown>).heightScaleRange;
+    if (!Array.isArray(range) || range.length !== 2) continue;
+    const [low, high] = range as [unknown, unknown];
+    if (typeof low !== "number" || typeof high !== "number") continue;
+    if (!Number.isFinite(low) || !Number.isFinite(high) || low > high) continue;
+    return [low, high];
   }
   return null;
 }
@@ -445,37 +492,48 @@ export function crowdAssetIdFor(
  * from `crowdIdPrefixFor`), and it is not a `char.*` id, because six students share one character *record* —
  * D-734's "`char.*` id is its entity id" is a rule about records, not about instances of one.
  *
- * Positions pass through unchanged: a route waypoint is a ground point (`y = 0` in both shipped routes), which
- * is the convention the asset already obeys (P5-3), so there is no body height to subtract and no magic number
- * in `apps/web`. The yaw is the same +Y rotation {@link yawQuaternion} builds for a placement, so a student
+ * Two fields of the member are CRWD-002's, and both are the sim's answer rather than the shell's. **Which body**:
+ * `member.bodyAssetId` is the record the zone's seed dealt this student, so six students spread over CR-5-5's three
+ * bodies instead of wearing one. **Where**: `member.lanePosition` is the member's position shifted sideways into
+ * its lane, which is what stops three students abreast standing inside each other — `member.position` stays on the
+ * authored polyline, and drawing that is what left the CRWD-001 crowd walking in single file.
+ *
+ * Positions pass through otherwise unchanged: a route waypoint is a ground point (`y = 0` in both shipped routes),
+ * which is the convention the asset already obeys (P5-3), so there is no body height to subtract and no magic
+ * number in `apps/web`. The yaw is the same +Y rotation {@link yawQuaternion} builds for a placement, so a student
  * faces the way PLY-004's convention says it is facing, and `boot.ts`'s F-3 comment above the frame callback
  * stays the repository's only statement of that convention.
  *
- * With no crowd-tagged record the primitive is a capsule of the player's stand-in size — not because a student
- * is player-sized, but because nothing in the pack authors a crowd body and `playerRenderEntity`'s capsule is
- * the one "no asset yet" shape the repository has. `boot.ts` names that fallback on the boot line.
+ * `member.heightScale` is deliberately **not** applied here: `@rbr2/shared`'s `RenderEntity` / `Transform` carry no
+ * scale channel and `packages/shared` is Architecture-owned — the request is filed in this packet's PR.
+ *
+ * With no body to wear — neither dealt nor authored — the primitive is a capsule of the player's stand-in size.
+ * Not because a student is player-sized, but because nothing in the pack authors that body and
+ * `playerRenderEntity`'s capsule is the one "no asset yet" shape the repository has. `boot.ts` names that fallback
+ * on the boot line.
  */
 export function crowdCharacterEntities(
   members: readonly CrowdMember[],
   options: { readonly assetId: string | null },
 ): RenderEntity[] {
-  const primitive: RenderPrimitive =
-    options.assetId === null
-      ? {
-          kind: "capsule",
-          radius: PLAYER_CAPSULE.radius,
-          height: 2 * (PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius),
-        }
-      : { kind: "mesh", meshId: options.assetId };
-  return members.map((member) => ({
-    entityId: member.id,
-    primitive,
-    transform: {
-      position: { x: member.position.x, y: member.position.y, z: member.position.z },
-      rotation: yawQuaternion(member.yawRadians),
-    },
-    debugLabel: member.id,
-  }));
+  const capsule: RenderPrimitive = {
+    kind: "capsule",
+    radius: PLAYER_CAPSULE.radius,
+    height: 2 * (PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius),
+  };
+  return members.map((member) => {
+    // The dealt body wins, the pack's first crowd record is the fallback, and neither is the labelled capsule.
+    const meshId = member.bodyAssetId ?? options.assetId;
+    return {
+      entityId: member.id,
+      primitive: meshId === null ? capsule : { kind: "mesh", meshId },
+      transform: {
+        position: { x: member.lanePosition.x, y: member.lanePosition.y, z: member.lanePosition.z },
+        rotation: yawQuaternion(member.yawRadians),
+      },
+      debugLabel: member.id,
+    };
+  });
 }
 
 /**

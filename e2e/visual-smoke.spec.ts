@@ -220,11 +220,13 @@ function boundCharacterIds(): string[] {
  * The characters the crowd wears — CRWD-001 SC-6's `tags: ["crowd"]` selection, read off the pack the same way
  * {@link boundCharacterIds} reads its own claim.
  *
- * A booted page has bound the students since [CRWD-001](../docs/packets/CRWD-001.md): each live member is an entity
- * wearing `char.generic_student`, whose bundle `assets/characters/manifest.json` does not ship (**F-2**). So the
- * entities that fall back are no longer one-per-bound-record: they are one per bound record **plus one per live
- * student**, and students arrive and retire on D-749's schedule while a case runs. The two fallback cases below
- * therefore assert the distinct asset ids and each entry's own fields, never a count derived from the pack.
+ * A booted page has bound the students since [CRWD-001](../docs/packets/CRWD-001.md), and CRWD-002 (D-761, CR-5-5)
+ * gave each one a body with bytes behind it — `char.generic_student_a|b|c`, every one of which
+ * `assets/characters/manifest.json` ships. So the entities that fall back here are one per bound record **plus one
+ * per live student**, and both how many students are live and which of the three bodies each wears move on D-749's
+ * schedule while a case runs. The two fallback cases below therefore read the crowd off the live page rather than
+ * sizing it from the pack, and assert distinct asset ids and each entry's own fields, never a count. What this read
+ * still gates is the ceiling: no page, live or starved, may name a fallback outside the bound records plus these ids.
  */
 function crowdTaggedCharacterIds(): string[] {
   const charactersDir = join(REPO_ROOT, "packages", "content", "json", "characters");
@@ -301,6 +303,17 @@ interface Rbr2Handle {
     getCameraState?(): CameraState | undefined;
     characterVisualReport?(): CharacterVisualReport | undefined;
   };
+  /**
+   * CRWD-002: the zone's crowd, narrowed to the one read these cases need — which body each live student wears
+   * (`CrowdMember.bodyAssetId`, `packages/game-core/src/crowd/crowd-system.ts:92`). Students are renderer entities
+   * now, so the characters a page can fall back for are the bound records plus these, not the pack's crowd pool.
+   */
+  readonly crowd: {
+    snapshot(): {
+      readonly members: readonly { readonly id: string; readonly bodyAssetId: string | null }[];
+    };
+  } | null;
+
   readonly physics: {
     readonly world: {
       getTransform(id: string): {
@@ -384,22 +397,47 @@ async function ticksAdvanceWithin(page: Page, target: number, budgetMs: number):
   }
 }
 
-const readCharacterReport = (page: Page) =>
+/** The renderer's character report, plus who the crowd has on the route in the same tick. */
+interface CharacterScene {
+  readonly report: CharacterVisualReport | null;
+  /** The body every live crowd member wears — one entry per student, repeats kept because they are the point. */
+  readonly bodies: string[];
+}
+
+/**
+ * The adapter's character report and the crowd's live bodies, read in one tick of the page.
+ *
+ * One `evaluate` for both, because CRWD-002 made the two co-dependent: students are admitted and retire on D-749's
+ * schedule, so a fallback list read from the report and a crowd read from a separate round-trip can differ by exactly
+ * one student, and the page then looks like a panel that miscounts. The crowd half is `snapshot().members` — one entry
+ * per student currently walking, each carrying the body the zone's seed dealt it (`CrowdMember.bodyAssetId`,
+ * `packages/game-core/src/crowd/crowd-system.ts:92`). A member whose body is `null` — a pack with no crowd-tagged
+ * record — drops out, since the shell draws those with its labelled capsule rather than a `char.*` nothing declared.
+ */
+const readCharacterScene = (page: Page): Promise<CharacterScene> =>
   page.evaluate(() => {
-    const renderer = (globalThis as unknown as WithHandle).__rbr2__?.renderer;
-    const report = renderer?.characterVisualReport?.();
-    if (report === undefined) return null;
+    const handle = (globalThis as unknown as WithHandle).__rbr2__;
+    const bodies =
+      handle?.crowd
+        ?.snapshot()
+        .members.map((member) => member.bodyAssetId)
+        .filter((bodyAssetId): bodyAssetId is string => typeof bodyAssetId === "string") ?? [];
+    const report = handle?.renderer?.characterVisualReport?.();
+    if (report === undefined) return { report: null, bodies };
     return {
-      source: report.source,
-      placement: report.placement,
-      instances: report.instances,
-      rigInstanceCount: report.rigInstanceCount,
-      fallbacks: report.fallbacks.map((fallback) => ({
-        entityId: fallback.entityId,
-        assetId: fallback.assetId,
-        reason: fallback.reason,
-        detail: fallback.detail,
-      })),
+      report: {
+        source: report.source,
+        placement: report.placement,
+        instances: report.instances,
+        rigInstanceCount: report.rigInstanceCount,
+        fallbacks: report.fallbacks.map((fallback) => ({
+          entityId: fallback.entityId,
+          assetId: fallback.assetId,
+          reason: fallback.reason,
+          detail: fallback.detail,
+        })),
+      },
+      bodies,
     };
   });
 
@@ -725,39 +763,62 @@ test("a page that cannot fetch the character models loses those pixels, and keep
   expect(ticksAtCheck).toBeGreaterThanOrEqual(MIN_SETTLED_TICKS);
   await waitTicks(page, ticksAtCheck + 60);
 
-  const visual = await readCharacterReport(page);
+  const bound = [...boundCharacterIds()].sort();
+  const pool = crowdTaggedCharacterIds();
+  // Distinct asset ids and per-entry fields, rather than one list the pack sizes. Since CRWD-001 every live student is
+  // its own fallback entry, and CRWD-002 (D-761, CR-5-5) gave those entries three real bodies to wear — so both how
+  // many students are live and which body each wears move while this case runs. The crowd half of the expectation is
+  // therefore read off the page, one entry per live student, and what the case asserts is a floor and a ceiling: every
+  // character the page holds is named, and nothing outside the bound records plus the crowd pool is. A body no student
+  // is wearing right now has had no bytes refused for it, so demanding its name here would assert the pool rather than
+  // the page — the pack-sized claim this case used to make off `crowdTaggedCharacterIds()` alone.
+  await expect
+    .poll(
+      async () => {
+        const scene = await readCharacterScene(page);
+        if (scene.report === null) return "the renderer answered characterVisualReport() with nothing";
+        const named = [...new Set(fallbackAssetIds(scene.report))].sort();
+        const owed = [...new Set([...bound, ...scene.bodies])].sort();
+        const missing = owed.filter((assetId) => !named.includes(assetId));
+        if (missing.length > 0) {
+          return `not named as a fallback yet: ${missing.join(", ")} (named so far: ${named.join(", ") || "none"})`;
+        }
+        const stranger = named.filter((assetId) => !bound.includes(assetId) && !pool.includes(assetId));
+        if (stranger.length > 0) {
+          return `named a fallback no content pack offered: ${[...new Set(stranger)].join(", ")}`;
+        }
+        // And nothing was built: the box fallback draws the descriptor, it does not produce character instances. That
+        // has to hold *with* a crowd on the route — the half CRWD-001 could never exercise, because its students were
+        // one record with no bytes of their own and so never had a crowd fetch refused at all.
+        if (scene.report.instances > 0 || scene.report.rigInstanceCount > 0) {
+          return `${String(scene.report.instances)} instances / ${String(scene.report.rigInstanceCount)} rig instances survived a refused model tree`;
+        }
+        if (!scene.report.source) return "the page lost its character asset source rather than its model bytes";
+        return "models-refused";
+      },
+      { timeout: 30_000 },
+    )
+    .toBe("models-refused");
+
+  const scene = await readCharacterScene(page);
+  const visual = scene.report;
   if (visual === null) {
     throw new Error(
       "renderer.characterVisualReport() is missing from the seam — the read this gate is built on is gone",
     );
   }
-  const bound = [...boundCharacterIds()].sort();
-  // Distinct asset ids, and per-entry reasons, rather than one list the pack sizes: since CRWD-001 every live student
-  // is its own fallback entry wearing one shared record, and how many are live moves while this case runs. The stable
-  // claim is that the characters the page binds — placed, player, and crowd — are all named.
-  const expectedAssetIds = [...new Set([...bound, ...crowdTaggedCharacterIds()])].sort();
-  expect(
-    {
-      instances: visual.instances,
-      rigInstanceCount: visual.rigInstanceCount,
-      assetIds: [...new Set(fallbackAssetIds(visual))].sort(),
-      source: visual.source,
-      bound,
-    },
-    // The whole report goes in the message: when this fails, the counts and reasons *are* the diagnosis.
-    `expected no instances and one named fallback for every character the page binds (${expectedAssetIds.join(
-      ", ",
-    )}); saw ${JSON.stringify(visual)}`,
-  ).toEqual({
-    instances: 0,
-    rigInstanceCount: 0,
-    assetIds: expectedAssetIds,
-    source: true,
-    bound,
+  const owedAssetIds = [...new Set([...bound, ...scene.bodies])].sort();
+  test.info().annotations.push({
+    type: "note",
+    description:
+      `Every .glb under ${SERVED_BASE_URL} refused; live crowd bodies ${scene.bodies.join(", ") || "none"}; ` +
+      `named fallbacks ${owedAssetIds.join(", ")} across ${String(visual.fallbacks.length)} entries, ` +
+      `${String(visual.instances)} instances.`,
   });
-  // At least one entry per named asset, each with the adapter's own taxonomy: `"load"` is
+
+  // At least one entry per character the page holds, each with the adapter's own taxonomy: `"load"` is
   // `character-visuals.ts:65`'s reason for a fetch that failed — which is what an aborted route is.
-  expect(visual.fallbacks.length, JSON.stringify(visual)).toBeGreaterThanOrEqual(expectedAssetIds.length);
+  expect(visual.fallbacks.length, JSON.stringify(visual)).toBeGreaterThanOrEqual(owedAssetIds.length);
   for (const fallback of visual.fallbacks) {
     expect(fallback.reason, JSON.stringify(fallback)).toBe("load");
     expect(fallback.detail, JSON.stringify(fallback)).not.toBe("");
@@ -785,11 +846,12 @@ test("the fallback is named on screen, not merely counted", async ({ page }) => 
     .poll(segment, { timeout: 30_000 })
     .toMatch(/chars: 0 rigs · 0 instances · \d+ fallbacks \(/);
 
-  const { count: fallbackCount, named } = await readNamedPair(page, segment);
+  const { count: fallbackCount, named, bodies } = await readNamedPair(page, segment);
   const bound = [...boundCharacterIds()].sort();
-  // Every character the page binds, and so every character the panel has to name: the placed and player records, plus
-  // the crowd-tagged record CRWD-001 binds for the students.
-  const expectedIds = [...new Set([...bound, ...crowdTaggedCharacterIds()])].sort();
+  // Every character the page holds, and so every character the panel can be asked to name: the placed and player
+  // records, plus one body per student walking at the tick the panel was read. Not the pack's pool of three — a body no
+  // student is wearing has no fallback entry, and the panel that does not name it is telling the truth (CRWD-002, D-761).
+  const expectedIds = [...new Set([...bound, ...bodies])].sort();
   // The same plural rule `boot.ts:1047 counted()` applies, so the expected text is derived, not typed in.
   const counted = (count: number, noun: string): string =>
     `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
@@ -822,17 +884,22 @@ test("the fallback is named on screen, not merely counted", async ({ page }) => 
 });
 
 /**
- * The panel's fallback count and the segment it is printed in, read as one pair.
+ * The panel's fallback count, the segment it is printed in, and the crowd the count covers — read as one triple.
  *
  * Since CRWD-001 the count is per *entity* — one per bound record plus one per live student — and students arrive and
  * retire on D-749's schedule while a case runs. Reading the report and the segment separately would let a student
- * admitted in between look like a panel that miscounts, so both come from the same poll turn.
+ * admitted in between look like a panel that miscounts, so both come from the same poll turn; since CRWD-002 the
+ * student half of the count is also a set of bodies the caller needs in order to check the panel's list, so the crowd
+ * read rides along in that same turn rather than arriving from a later one.
  */
-async function readNamedPair(page: Page, segment: () => Promise<string>): Promise<{ count: number; named: string }> {
+async function readNamedPair(
+  page: Page,
+  segment: () => Promise<string>,
+): Promise<{ count: number; named: string; bodies: string[] }> {
   const countedIn = (count: number, noun: string): string => `${String(count)} ${noun}${count === 1 ? "" : "s"}`;
-  const pair = async (): Promise<{ count: number; named: string }> => {
-    const report = await readCharacterReport(page);
-    return { count: report?.fallbacks.length ?? 0, named: await segment() };
+  const pair = async (): Promise<{ count: number; named: string; bodies: string[] }> => {
+    const scene = await readCharacterScene(page);
+    return { count: scene.report?.fallbacks.length ?? 0, named: await segment(), bodies: scene.bodies };
   };
   await expect
     .poll(

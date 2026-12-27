@@ -1,5 +1,5 @@
 /**
- * Crowd system (CRWD-001).
+ * Crowd system (CRWD-001, extended by CRWD-002).
  *
  * Canon — `docs/ws4/00_decisions.md` **D-749** ("The crowd is spawned up to target, walks authored
  * routes, and despawns"), and `docs/ws4/01_sequence.md:108-124`'s order-4 exit gate. D-749 states the
@@ -28,6 +28,14 @@
  * content record and still does not — the shell parses `zone.crowd` (`crowdBlockOf` in
  * `apps/web/src/renderer-setup.ts`) and hands plain numbers to `createCrowdSystem`, the boundary
  * PRNK-002 DEV-1 recorded.
+ *
+ * **CRWD-002** adds the crowd's *who* and *where across the corridor* on the same boundary, per
+ * `docs/ws5/00_decisions.md` **D-761** ("The crowd is lanes, three bodies and a seed; twins are the seed
+ * twice"): a signed lateral lane offset per member (`crowd/tuning.ts`, three lanes round-robin over the one
+ * authored polyline), a body id dealt out of a pool the shell hands in under a per-zone seed, a height scale
+ * from the record's authored menu, and one adjacent twin pair per zone that shares both. The three additions
+ * arrive as state on the member and one count on the snapshot; the shell reads them and nothing else changes,
+ * which is why D-749's five clauses above still describe this file's tick.
  */
 
 import type { Vector3 } from "@rbr2/shared";
@@ -35,6 +43,11 @@ import type { FixedLoopSystem } from "../core/fixed-loop";
 import { distanceBetween, moveToward } from "../authorities/movement";
 import {
   crowdArrivalTimesSeconds,
+  crowdHeightScaleFor,
+  crowdLaneFor,
+  crowdLaneOffsetMetresFor,
+  crowdTwinStartIndex,
+  crowdVariantIndexFor,
   usableCount,
   usableRoute,
   usableSpeedMps,
@@ -52,11 +65,40 @@ export interface CrowdMember {
   readonly index: number;
   /** How many routes this student has already completed; 0 on its first. */
   readonly lap: number;
+  /**
+   * Where the student is **on its authored polyline**, unshifted by its lane.
+   *
+   * D-749's clause 2 is about the route, and CRWD-001's corridor test reads this field to prove the system
+   * never invents a route of its own; the lane is an offset *from* it, reported beside it rather than folded
+   * into it. Draw {@link lanePosition}.
+   */
   readonly position: Vector3;
   /** Facing, `atan2(x, z)` — PLY-004's convention (`player/movement.ts:243-249`), so a heading here is comparable with Roger's. */
   readonly yawRadians: number;
   /** Index of the waypoint this student walked *from*; `route.length - 1` marks one standing at the end. */
   readonly waypointIndex: number;
+  /** Which of the three lanes this student owns: `0`, `+1` or `-1` (D-761, `CROWD_LANE_PATTERN`). */
+  readonly lane: number;
+  /** `lane` in metres — the signed lateral offset from `position` that {@link lanePosition} applies. */
+  readonly laneOffsetMetres: number;
+  /** `position` shifted sideways by {@link laneOffsetMetres} — the point the shell places the entity at. */
+  readonly lanePosition: Vector3;
+  /**
+   * The `char.*` record this student is drawn as, dealt from the shell's `variantPool`.
+   *
+   * `null` when the pack offered no crowd body: the shell then draws its labelled capsule fallback rather
+   * than inventing an id nothing declares (D-735).
+   */
+  readonly bodyAssetId: string | null;
+  /**
+   * Height multiplier inside the record's authored `heightScaleRange`, for the student's look.
+   *
+   * Sim state only for now: `@rbr2/shared`'s `RenderEntity`/`Transform` have no scale channel, and
+   * `packages/shared` is Architecture-owned — see this packet's PR. `CRWD-003` sizes colliders from it.
+   */
+  readonly heightScale: number;
+  /** The id shared by the zone's one twin pair, or `null` for a student standing on its own (D-761). */
+  readonly twinId: string | null;
 }
 
 export interface CrowdSnapshot {
@@ -64,6 +106,14 @@ export interface CrowdSnapshot {
   readonly target: number;
   /** How many are on the route right now — the number the `crowd:` overlay prints. */
   readonly live: number;
+  /**
+   * How many distinct bodies the live members are wearing — the `· 3 bodies` of `crowd: 6 of 6 · 3 bodies`.
+   *
+   * Counted off the members rather than the pool, so a zone three-quarters released reports the variety the
+   * player can actually see, and a crowd with no authored bodies reports `0` — which is the shell's cue to
+   * leave the suffix off rather than claim "0 bodies" on screen.
+   */
+  readonly distinctBodyCount: number;
   readonly elapsedSeconds: number;
   readonly members: readonly CrowdMember[];
   /** Entity ids retired by the tick that produced this snapshot: the shell's cue for `IRenderer.removeEntity`. */
@@ -81,6 +131,19 @@ export interface CrowdSystemOptions {
   readonly route: readonly Vector3[];
   /** Overrides `CROWD_WALK_SPEED_MPS`; F-1 records why the default is not authored. */
   readonly speedMps?: number;
+  /**
+   * The bodies the crowd may wear — `char.*` ids, in the order the character pack declares them.
+   *
+   * CRWD-002: the shell builds this by filtering `charPack.characters` for `tags` containing `crowd`
+   * (`crowdBodiesFor` in `apps/web/src/renderer-setup.ts`); the sim only sees strings and stays
+   * content-blind. Empty means the pack has no crowd body: every member then reports
+   * `bodyAssetId: null` and the shell draws its capsule fallback.
+   */
+  readonly variantPool?: readonly string[];
+  /** Seed the bodies and height scales are dealt from — `crowdVariantSeedFor(zone.id)` (D-761). */
+  readonly variantSeed?: number;
+  /** The record's authored `variation.heightScaleRange`; omitted means {@link CROWD_HEIGHT_SCALE_RANGE}. */
+  readonly heightScaleRange?: readonly [number, number];
   /** Entity-id prefix; `boot` passes one carrying the zone id so a draw-call dump says which zone a student belongs to. */
   readonly idPrefix?: string;
   /** Zone-active flag (SC-5). `false` stops re-admissions; students already walking finish their route. */
@@ -95,18 +158,43 @@ export interface CrowdSystem extends FixedLoopSystem {
   /** Set zone activity without dropping the system — N-4's seam for a future zone transition. */
   setActive(active: boolean): void;
 }
+
 interface Student {
   index: number;
   lap: number;
   waypointIndex: number;
   position: Vector3;
   yawRadians: number;
+  /* --- assigned once, at admission, from the index alone: lane, body, height, twin (D-761). --- */
+  lane: number;
+  laneOffsetMetres: number;
+  bodyAssetId: string | null;
+  heightScale: number;
+  twinId: string | null;
   /** Set on the tick the student reaches the last waypoint; retired at the start of the next. */
   arrived: boolean;
 }
 
 function copyVector(v: Vector3): Vector3 {
   return { x: v.x, y: v.y, z: v.z };
+}
+
+/**
+ * `position` moved sideways across the direction of travel — the lane, in world space.
+ *
+ * Facing is `atan2(x, z)`, so forward is `(sin yaw, 0, cos yaw)` and the unit normal `(cos yaw, 0, −sin yaw)`
+ * is orthogonal to it in the ground plane. Concretely: a student walking due north (`yaw = 0`, `+z`) with a
+ * `+0.45 m` offset stands at `x = +0.45`, i.e. the lane to the east of the polyline. The authored `y` is
+ * carried through untouched — lanes are a ground-plane idea, and D-749's clause 2 says this system never
+ * invents a height.
+ */
+function laneShifted(position: Vector3, yawRadians: number, offsetMetres: number): Vector3 {
+  if (offsetMetres === 0) return copyVector(position);
+  return {
+    x: position.x + Math.cos(yawRadians) * offsetMetres,
+    y: position.y,
+    z: position.z - Math.sin(yawRadians) * offsetMetres,
+  };
 }
 
 /**
@@ -155,6 +243,42 @@ export function createCrowdSystem(options: CrowdSystemOptions): CrowdSystem {
     priority: options.priority,
   });
   const idPrefix = typeof options.idPrefix === "string" && options.idPrefix.length > 0 ? options.idPrefix : "crowd";
+
+  /* --- CRWD-002: who wears what, and where across the corridor. All of it is (index, seed) — no RNG. --- */
+  const seed = Number.isFinite(options.variantSeed) ? (options.variantSeed as number) >>> 0 : 0;
+  const variantPool = (options.variantPool ?? []).filter(
+    (bodyId) => typeof bodyId === "string" && bodyId.length > 0,
+  );
+  // One pair per zone, at a lane-adjacent start the seed picks; `null` for a crowd too small to pair.
+  const twinStart = crowdTwinStartIndex({ seed, targetCount: target });
+  const twinId = twinStart === null ? null : `${idPrefix}.twin.${twinStart}`;
+
+  /**
+   * The release slot whose body and height a member wears — the second twin wears the first twin's.
+   *
+   * D-761's "twins are the seed twice" is this one line: the seed picks the pair, and the second half of it
+   * draws from the first half's slot instead of its own. Nothing else about the two differs — same lane
+   * maths, same lap behaviour, two entities.
+   */
+  function appearanceSlotFor(index: number): number {
+    return twinStart !== null && index === twinStart + 1 ? twinStart : index;
+  }
+
+  /** The body a release slot wears; `null` when the pack offered nothing for the crowd to wear. */
+  function bodyFor(index: number): string | null {
+    if (variantPool.length === 0) return null;
+    const slot = appearanceSlotFor(index);
+    return variantPool[crowdVariantIndexFor({ seed, memberIndex: slot, poolSize: variantPool.length })] ?? null;
+  }
+
+  /** The height scale a release slot gets — drawn from the same slot, so a pair shares body *and* height. */
+  function heightFor(index: number): number {
+    return crowdHeightScaleFor({
+      seed,
+      memberIndex: appearanceSlotFor(index),
+      range: options.heightScaleRange,
+    });
+  }
   // A one-point route has no direction to face, so the system ticks, reports zero members and stays inert
   // rather than placing students at a point with a made-up heading.
   const walkable = route.length >= 2;
@@ -212,6 +336,13 @@ export function createCrowdSystem(options: CrowdSystemOptions): CrowdSystem {
       waypointIndex: 0,
       position: copyVector(first),
       yawRadians: yawTowards(first, route[1] as Vector3, 0),
+      // CRWD-002: lane, body, height and twin come from the slot alone, so a student that laps and returns
+      // is wearing the same body in the same lane — the crowd is stable across laps, not redrawn each time.
+      lane: crowdLaneFor(index),
+      laneOffsetMetres: crowdLaneOffsetMetresFor(index),
+      bodyAssetId: bodyFor(index),
+      heightScale: heightFor(index),
+      twinId: twinStart !== null && (index === twinStart || index === twinStart + 1) ? twinId : null,
       arrived: false,
     };
   }
@@ -274,8 +405,10 @@ export function createCrowdSystem(options: CrowdSystemOptions): CrowdSystem {
 
     snapshot(): CrowdSnapshot {
       const members: CrowdMember[] = [];
+      const bodies = new Set<string>();
       for (const student of students) {
         if (student === null) continue;
+        if (student.bodyAssetId !== null) bodies.add(student.bodyAssetId);
         members.push({
           id: idFor(student.index),
           index: student.index,
@@ -283,9 +416,22 @@ export function createCrowdSystem(options: CrowdSystemOptions): CrowdSystem {
           position: copyVector(student.position),
           yawRadians: student.yawRadians,
           waypointIndex: student.waypointIndex,
+          lane: student.lane,
+          laneOffsetMetres: student.laneOffsetMetres,
+          lanePosition: laneShifted(student.position, student.yawRadians, student.laneOffsetMetres),
+          bodyAssetId: student.bodyAssetId,
+          heightScale: student.heightScale,
+          twinId: student.twinId,
         });
       }
-      return { target, live: members.length, elapsedSeconds, members, removed: [...removedThisTick] };
+      return {
+        target,
+        live: members.length,
+        distinctBodyCount: bodies.size,
+        elapsedSeconds,
+        members,
+        removed: [...removedThisTick],
+      };
     },
 
     entityIds(): string[] {

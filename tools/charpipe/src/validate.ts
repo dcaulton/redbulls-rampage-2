@@ -8,9 +8,12 @@
  * that decides, for a whole pack, whether a record may be built at all — and the two
  * rules that are invisible from inside a single record:
  *
- * - `06:81`'s shared body. One `.glb` serves the whole generic tier, so two generic
- *   records that disagree about `rig`, proportions or slots are a content error, not
- *   a licence to emit a second asset.
+ * - `06:81`'s shared body. One `.glb` is meant to serve the whole generic tier, so two
+ *   generic records that disagree about `rig`, proportions or slots are reported. As of
+ *   `CRWD-002` (`docs/ws5/02_change_requests.md` **CR-5-5**) that report is a *warning*
+ *   and the second body is built: the crowd needs three authored student bodies, which is
+ *   three records, which is three base keys. The rule still earns its keep as the line the
+ *   pipeline prints when the tier starts costing more `.glb` files than canon planned.
  * - `06:64-65`'s closed node vocabulary, asserted on the emitted hierarchy rather than
  *   assumed from the builder's fixed order.
  *
@@ -175,23 +178,40 @@ export interface Candidate {
 
 export interface GenericResolution {
   issues: Issue[];
-  /** What the run may build: every named record, plus one generic body. */
+  /**
+   * Generic bodies that diverge from the tier's shared one — reported, and built.
+   *
+   * `CRWD-002` / **CR-5-5**: the crowd is three authored student records, so a pack is now
+   * allowed to hold more than one generic base. These lines are how the run says so out
+   * loud instead of quietly spending the `.glb` budget `06:386` sized for one.
+   */
+  warnings: Issue[];
+  /** What the run may build: every named record, plus every generic body. */
   buildable: Candidate[];
 }
 
 /**
- * `06:81`: the generic tier is one body, so only one generic base may exist.
+ * `06:81`: the generic tier is meant to be one body, so a pack with a second generic base
+ * is asked to notice.
  *
  * `genericBaseKey` is the identity of a body — `rig`, the fourteen proportions and
- * the slot table, never the variation menu — so two keys means two `.glb` files, and
- * a second file would need a second sidecar for the same cast. CHRP-001 grouped
- * generics by key and quietly emitted one asset per group; from here the second
- * group is an error naming the record that owns the body, because the fix belongs in
- * the record that diverged, not in the converter.
+ * the slot table, never the variation menu — so two keys means two `.glb` files, and a
+ * second file needs a second sidecar for the same cast. CHRP-001 grouped generics by key
+ * and quietly emitted one asset per group; CHRP-002 made the second group an error naming
+ * the record that owns the shared body, because the fix usually belongs in the record that
+ * diverged, not in the converter.
  *
- * The owner is the group the *lowest content id* sits in: ids are stable strings
- * (`07:312`) and lowest-id is the tie-break already used for `sourceRecords`, so the
- * choice does not depend on file walk order.
+ * `CRWD-002` relaxes the *refusal*, not the rule. `docs/ws5/02_change_requests.md`
+ * **CR-5-5** asks Content for `char.generic_student_a|b|c` — three students whose bodies
+ * differ in proportions, which is precisely what the rule used to forbid — and the crowd
+ * renderer looks a `.glb` up per member. So a divergent base is a warning naming the
+ * shared body's owner, and the record ships its own asset. Pack-level authority to diverge
+ * is the pack's, not the converter's: nothing here *encourages* a second body, and the
+ * line printed at every run is the audit trail.
+ *
+ * The owner of the shared body stays the group the *lowest content id* sits in: ids are
+ * stable strings (`07:312`) and lowest-id is the tie-break already used for
+ * `sourceRecords`, so the choice does not depend on file walk order.
  */
 export function resolveGenericBases(candidates: readonly Candidate[]): GenericResolution {
   const named = candidates.filter((entry) => entry.prefab.tier !== 'generic');
@@ -199,6 +219,7 @@ export function resolveGenericBases(candidates: readonly Candidate[]): GenericRe
     .filter((entry) => entry.prefab.tier === 'generic')
     .sort((left, right) => left.record.id.localeCompare(right.record.id));
   const issues: Issue[] = [];
+  const warnings: Issue[] = [];
   const buildable: Candidate[] = [];
   if (generics.length > 0) {
     const owner = generics[0] as Candidate;
@@ -208,18 +229,21 @@ export function resolveGenericBases(candidates: readonly Candidate[]): GenericRe
         buildable.push(entry);
         continue;
       }
-      issues.push(
+      warnings.push(
         issue(
           entry.record.id,
           'proportions',
           `is generic, but its rig, proportions or slots differ from the shared body owned by ` +
-            `${owner.record.id} — the generic tier is one .glb (06:81)`,
+            `${owner.record.id}, so it ships a second generic .glb — 06:81 wants the generic ` +
+            `tier to be one body (CRWD-002 / CR-5-5)`,
         ),
       );
+      buildable.push(entry);
     }
   }
   return {
     issues,
+    warnings,
     buildable: [...named, ...buildable].sort((left, right) => left.record.id.localeCompare(right.record.id)),
   };
 }
