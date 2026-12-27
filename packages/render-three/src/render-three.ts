@@ -138,6 +138,7 @@ import { DEFAULT_BACKEND_LOADERS } from "./three-backends";
 import { createPooledMarker, VfxLedger } from "./vfx-ledger";
 import { emptyPropGeometryReport, type PropGeometryReport, type ZonePropGeometrySource } from "./prop-geometry";
 import { ZoneRoots, type ZoneStubBuilder } from "./zone-roots";
+import { FireAlarmLamp, type FireAlarmLampStatus } from "./props/fire-alarm-lamp";
 
 /** Scene background while the palette work (06 "color palette") is unowned. */
 export const SCENE_BACKGROUND_COLOR = 0x1b2130;
@@ -344,6 +345,12 @@ export class ThreeRenderer implements IRenderer {
   private readonly entities = new Map<EntityId, EntityVisual>();
   private readonly labels = new Map<EntityId, string>();
   private readonly zones: ZoneRoots;
+  /**
+   * The fire alarm's blinking lamp (PRNK-003, D-764) — render-side prop state painted on
+   * `prop.fire_alarm.basic`, deliberately not a `VfxLedger` marker: it has an authored length, it belongs to a
+   * prop rather than a cue, and it costs no pooled resource.
+   */
+  private readonly fireAlarmLamp: FireAlarmLamp;
   /** The zone prop counts `stats.propGeometry` reports; never re-derived from the graph. */
   private readonly propGeometrySource: Pick<ZonePropGeometrySource, "totalReport"> | undefined;
   private readonly vfx: VfxLedger;
@@ -469,6 +476,9 @@ export class ThreeRenderer implements IRenderer {
     this.scene.add(this.zoneRoot, this.entityRoot, this.vfxRoot, hemisphere, key, this.camera);
 
     this.zones = new ZoneRoots(this.zoneRoot, options.zoneStubFor ?? DEFAULT_ZONE_STUB_FOR, this.ledger, warn);
+    // PRNK-003: the lamp looks for the alarm's prop parts under the whole zone root rather than one zone, because
+    // `ZoneRoots` streams zones in and out and a prop list cached here would go stale the moment the hallway left.
+    this.fireAlarmLamp = new FireAlarmLamp(() => [this.zoneRoot], { warn });
     // Reporting only: the geometry reached this adapter through `zoneStubFor`. A caller that hands in
     // `zonePropStubBuilder(...)` without this option still renders correctly and reports nothing, which
     // is why `apps/web` passes the same object twice rather than this reading the builder (WRLD-004 D1).
@@ -580,6 +590,10 @@ export class ThreeRenderer implements IRenderer {
     // the character walking.
     this.locomotion.startFrame();
     this.stepCamera(frame, true);
+    // PRNK-003: the blink is measured against the camera's game clock (`cameraClockMs` — ms advanced by
+    // `frame.tick`/`frame.alpha`, never wall time), so a paused game holds the lamp on its phase instead of
+    // letting the light out-run the ten seconds the alarm was authored to last.
+    this.fireAlarmLamp.update(this.cameraClockMs);
 
     for (const [entityId, entry] of this.entities) {
       // `entry.object` can be a character instance rather than a mesh; both go through the one
@@ -614,6 +628,28 @@ export class ThreeRenderer implements IRenderer {
     this.framesRendered += 1;
   }
 
+  /**
+   * Switches the fire alarm's lamp — PRNK-003's seam, the one `apps/web`'s alarm timer drives.
+   *
+   * It is a method on the adapter rather than a member of `IRenderer` because `packages/shared/**` is
+   * Architecture-owned, and `docs/ws5/02_change_requests.md` files no request for a lamp: D-764 settled that the
+   * alarm is *prop state*, and prop state is this adapter's business. `apps/web` therefore reaches it with a
+   * structural probe, exactly as it reaches `@rbr2/audio`'s `LoopingCuePlayer`, so a shell that never had a
+   * `ThreeRenderer` (a headless boot, a fake renderer in a test) simply lights nothing.
+   *
+   * Safe to call twice with the same answer, and safe to call before any zone holds the prop: an alarm pulled at
+   * the far end of the hallway should start flashing when its zone streams in, not be lost because the player
+   * could not see it yet.
+   */
+  setFireAlarmLamp(active: boolean): void {
+    this.fireAlarmLamp.setBlinking(active);
+  }
+
+  /** Whether the lamp is armed and whether it is lit right now — for a test or a panel, never for gameplay. */
+  get fireAlarmLampStatus(): FireAlarmLampStatus {
+    return this.fireAlarmLamp.status;
+  }
+
   onDeviceLost(handler: () => void): void {
     this.deviceLostHandler = handler;
   }
@@ -630,6 +666,9 @@ export class ThreeRenderer implements IRenderer {
     if (this.disposed) return;
     this.disposed = true;
 
+    // PRNK-003: the lamp borrows the alarm prop's materials, so it hands them back before the zone subtrees that
+    // hold those meshes are disposed — after this point the meshes are gone and a restore would be pointless.
+    this.fireAlarmLamp.dispose();
     this.zones.dispose();
     this.vfx.clear();
     // Detach from whichever root actually holds the node: under `"camera-rig"` a resolved instance is a

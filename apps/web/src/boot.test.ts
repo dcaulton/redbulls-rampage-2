@@ -1025,12 +1025,14 @@ describe("debug overlay", () => {
     // subscribes to `prank.effect` *and* `prank.reacted` so the same beats reach the audio adapter (D-753),
     // BARK-002's bark director subscribes to `prank.effect` for the nearest-member panic (D-763 — its bump
     // listener is a `CrowdSystem.onBump` port, not a bus subscription, and its dev key is a DOM listener, so
-    // neither moves this count), and
+    // neither moves this count), PRNK-003's fire-alarm wiring subscribes to `prank.effect` for the lamp ring and the
+    // witnessed-heat window (its loop seam is a direct call from BARK-001's dispatcher, and its lamp drive is a frame
+    // callback, so neither is a subscription), and
     // AUD-002's music director subscribes to all four of `audio.sfx` / `audio.music` / `prank.effect` /
-    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — six subsystem listeners plus the director's four, which is why the
-    // count is ten. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
+    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — seven subsystem listeners plus the director's four, which is why the
+    // count is eleven. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
     // the frame pump, not from events.
-    expect(bootRig.panel()).toContain("listeners 10");
+    expect(bootRig.panel()).toContain("listeners 11");
     bootRig.stop();
     bootRig.handle.dispose();
   });

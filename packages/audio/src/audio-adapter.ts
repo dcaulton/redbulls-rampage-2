@@ -184,13 +184,59 @@ export function isMusicBedControls(audio: object): audio is MusicBedControls {
 }
 
 /**
+ * A voice this adapter started and can silence again (PRNK-003).
+ *
+ * `IAudio.playCue` returns `void`, so a voice that has begun had no off switch — `CR-5-4` asks Architecture for
+ * `PlayOptions.loop` plus a handle on the interface itself. Until that lands the handle is what this class offers
+ * through {@link LoopingCuePlayer}, and it is the shape `CR-5-4`'s snippet proposes, so the day the interface grows
+ * the member nothing here has to be rethought.
+ */
+export interface AudioVoiceHandle {
+  /**
+   * Silence the voice, or cancel it if the asset has not arrived yet.
+   *
+   * Idempotent, and it never throws: a handle whose cue was dropped (no graph, missing asset, an adapter since
+   * disposed) has nothing to stop, and saying so by returning quietly is the whole point of a handle.
+   */
+  stop(): void;
+}
+
+/**
+ * The looping-cue seam {@link AudioAdapter} adds on top of `IAudio` (PRNK-003).
+ *
+ * Same reasoning as {@link MusicBedControls}: `IAudio` is Architecture-owned, so the capability lives on the class
+ * and the composition root probes for it. That probe is what lets `apps/web` keep `IAudio` as the type it passes
+ * around — `resolveAudio()` may hand back `MockAudio`, which has no looping seam at all, and a shell holding one has
+ * to be able to tell "the bell is a one-shot here" from "the bell is broken".
+ */
+export interface LoopingCuePlayer {
+  /**
+   * Start `cueId` sustaining — its buffer end to end, forever — and hand back the thing that stops it.
+   *
+   * Nothing about the request throws: every failure this class already logs for `playCue` (no graph yet, unknown
+   * bus, missing asset) is reported the same way here, and the handle comes back inert rather than absent.
+   */
+  playLoopingCue(cueId: AudioCueId, options?: PlayOptions): AudioVoiceHandle;
+}
+
+/**
+ * Whether the `IAudio` in hand can sustain a cue — the runtime form of "this is the adapter, not a fake".
+ *
+ * One member, not a suite: unlike the beds there is no status to lie about. A handle that stops nothing is still a
+ * handle, and the caller's fallback (play the cue once) is available whether or not the probe passes.
+ */
+export function isLoopingCuePlayer(audio: object): audio is LoopingCuePlayer {
+  return typeof (audio as Partial<LoopingCuePlayer>).playLoopingCue === "function";
+}
+
+/**
  * The `IAudio` the shipped game runs on.
  *
  * The class also exposes the read-only counters the boot overlay and the tests need — `requestedUrls`,
  * `missingAssetIds`, `activeVoices` — because "it logs it once, including the request it tried" is an acceptance
  * criterion, and a criterion nobody can observe is not one.
  */
-export class AudioAdapter implements IAudio, MusicBedControls {
+export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer {
   private readonly contextFactory: AudioContextFactory;
   private readonly loader: AudioAssetLoader;
   private readonly logger: AudioLogger;
@@ -401,6 +447,19 @@ export class AudioAdapter implements IAudio, MusicBedControls {
   }
 
   /**
+   * **PRNK-003** — the cue keeps ringing until the handle is stopped, which is what `cue.fire_bell_loop` asks for.
+   *
+   * `packages/content/json/cues/prank_effects.json` authors `"loop": true` on that record; `prank-audio-wiring`
+   * reads the flag and routes the cue here instead of `playCue` when the host supports it. The bus is still the
+   * record's own choice — `cue.fire_bell_loop` is authored onto `ambience`, and this method does not overrule it.
+   * Like every loop in this class it does **not** duck the music beds: `duckBedsFor` excludes loops, because a
+   * sustained alarm would otherwise hold the score down for as long as it played.
+   */
+  playLoopingCue(cueId: AudioCueId, options: PlayOptions = {}): AudioVoiceHandle {
+    return this.startVoice(cueId, options, DEFAULT_CUE_BUS, true);
+  }
+
+  /**
    * One-shot on the `bark` bus — never the generic one, because 06:231 gives barks their own bus precisely so the
    * mix can move them apart from footsteps without either following the other.
    *
@@ -491,7 +550,40 @@ export class AudioAdapter implements IAudio, MusicBedControls {
    * `note` exists only for the missing-asset sentence (a bark names its speaker); it never reaches the URL.
    */
   private play(id: string, options: PlayOptions, defaultBus: AudioBus, loop: boolean, note = ""): void {
-    if (this.disposed) return;
+    this.startVoice(id, options, defaultBus, loop, note);
+  }
+
+  /**
+   * `play`, keeping the voice.
+   *
+   * The handle is filled in when the asset arrives, because that is when a voice exists — and that gap is the case
+   * it has to survive: an alarm that ends at ten seconds while the bell's bytes arrive at eleven. A `stop()` before
+   * the buffer lands therefore cancels the voice instead of starting one only to silence it, and a handle from a
+   * request this class dropped (no graph yet, unknown bus, missing asset, adapter since disposed) is inert from
+   * birth rather than absent, so the caller never has to branch on `undefined`.
+   */
+  private startVoice(
+    id: string,
+    options: PlayOptions,
+    defaultBus: AudioBus,
+    loop: boolean,
+    note = "",
+  ): AudioVoiceHandle {
+    let voice: Voice | null = null;
+    let stopRequested = false;
+    const handle: AudioVoiceHandle = {
+      stop: (): void => {
+        stopRequested = true;
+        const started = voice;
+        if (started === null) return;
+        voice = null;
+        // Left off the active set here rather than waiting for `onended`, which a looping source never reports
+        // while it plays: `activeVoices` is the number the boot overlay and the dispose tests read.
+        this.active.delete(started);
+        stopVoice(started);
+      },
+    };
+    if (this.disposed) return handle;
     const context = this.context;
     const buses = this.buses;
     if (context === null || buses === null) {
@@ -503,13 +595,13 @@ export class AudioAdapter implements IAudio, MusicBedControls {
         `audio is not unlocked yet, so "${id}" was dropped; the gate installed by boot opens it on the first ` +
           "pointer or key press",
       );
-      return;
+      return handle;
     }
     const bus = options.bus ?? defaultBus;
     const target = buses.node(bus);
     if (target === undefined) {
       this.logger.warn(`"${id}" asked for the audio bus "${bus}", which does not exist; nothing was played`);
-      return;
+      return handle;
     }
     void this.loader
       .load(id, context)
@@ -520,6 +612,9 @@ export class AudioAdapter implements IAudio, MusicBedControls {
         }
         // The asset can arrive after the game has been torn down; either way this voice has nowhere to go.
         if (this.disposed || this.context !== context) return;
+        // Or the caller stopped the handle while it was still downloading — the ten-second alarm ending before
+        // the bell's bytes landed. Starting the voice here would hand back a loop nobody holds a stop for.
+        if (stopRequested) return;
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.loop = loop;
@@ -528,6 +623,7 @@ export class AudioAdapter implements IAudio, MusicBedControls {
         this.wireVoice(context, source, options, target);
         source.start();
         this.track(source);
+        voice = source;
         // AUD-002: a one-shot holds the beds down for its own length. `MusicDirector` ducks for the prank events on
         // the bus, but a footstep or a card flip reaches this class without ever touching one, and 06:193's problem
         // ("a prank SFX would otherwise punch through the music bed") does not care who asked. Loops are excluded —
@@ -539,6 +635,7 @@ export class AudioAdapter implements IAudio, MusicBedControls {
         // a cue throw at the gameplay code that asked for it.
         this.logger.warn(`playing "${id}" failed unexpectedly`, error);
       });
+    return handle;
   }
 
   /** source → [panner] → [voice gain] → bus, skipping whichever of the two extras this call does not need. */
