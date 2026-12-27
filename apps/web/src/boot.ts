@@ -37,6 +37,7 @@ import {
   createHeatSystem,
   createInteractionPromptSystem,
   createLocalSaveStore,
+  createMusicDirector,
   createPatrolRouteSystem,
   createPlayerMovementSystem,
   createPrankExecutor,
@@ -51,6 +52,7 @@ import {
   type FixedLoopSystem,
   type HeatSystem,
   type InteractionPromptSystem,
+  type MusicDirector,
   type PatrolRouteSystem,
   type PlayerMovementSystem,
   type PrankRegistry,
@@ -59,7 +61,7 @@ import {
   type StorageLike,
 } from "@rbr2/game-core";
 import { createKeyboardMouseInput, type KeyboardMouseInput } from "@rbr2/input";
-import { AUDIO_PACKAGE, AudioAdapter } from "@rbr2/audio";
+import { AUDIO_PACKAGE, AudioAdapter, isMusicBedControls, type AudioMusicStatus } from "@rbr2/audio";
 import { PHYSICS_BACKEND, PLAYER_CAPSULE, createPhysics } from "@rbr2/physics-rapier";
 import type {
   BackendLoaderMap,
@@ -227,6 +229,16 @@ export interface GameHandle {
    * unlocks behind the player's back is how a tab ends up with an autoplay warning.
    */
   readonly audio: IAudio;
+  /**
+   * AUD-002 (**ALIVE-8**): the one director that ducks the two synthesised beds under the game's own events, and the
+   * only music path this shell has. It is on the handle for the same two reasons `audio` is: {@link GameHandle.dispose}
+   * releases its four bus subscriptions *before* disposing the adapter it talks to (UI-001's listener ordering), and a
+   * test — or the F1 panel — can read {@link MusicDirector.snapshot} to see the duck depths the director last asked
+   * for instead of inferring them from four emits. Starting and stopping the beds stays the frame path's job below;
+   * nothing outside this file may call `start()` on it, because a bed started behind the player's gesture is the
+   * thing this row's exit gate exists to catch.
+   */
+  readonly music: MusicDirector;
   readonly report: BootReport;
   /** The fixed loop, or null until `start()` — starting the loop is what starts frames. */
   readonly loop: FixedLoop | null;
@@ -500,6 +512,20 @@ const defaultPhysicsBinding = (): PhysicsBinding => ({
   world: createPhysics(),
 });
 
+/**
+ * The `music:` fact, worded once for both places the shell says it: the boot-report line and the debug line
+ * (AUD-002 deliverable 7, `docs/ws5/01_sequence.md:117-120`).
+ *
+ * Every field comes off `AudioAdapter.musicStatus()` rather than this file — the tempo and key live in
+ * `packages/audio/src/music/tables.ts` (**N-6**), and a shell that printed its own `92`/`Dm` would still be passing
+ * its tests the day the table changes. The word is `playing` or `stopped` because that is the pair the adapter's own
+ * status carries; callers that suppress the line entirely (`renderOverlay`'s `music:` slot) check
+ * {@link AudioMusicStatus.playing} themselves, so a bed that cannot start never gets a claim here.
+ */
+export function musicFact(status: AudioMusicStatus): string {
+  return `music: ${status.playing ? "playing" : "stopped"} (tempo ${String(status.tempoBpm)}, key ${status.keyLabel})`;
+}
+
 export async function boot(deps: BootOptions): Promise<GameHandle> {
   const messages: string[] = [];
   // 07 "Event bus": systems are decoupled over exactly one bus instance, so it is
@@ -640,6 +666,64 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       ? `${audio.status().contextState} — no host to listen on, so ${AUDIO_PACKAGE} was never asked for a context`
       : `${audio.status().contextState}, awaiting gesture — listening for ${audioGate.attached.join(", ")}`,
   );
+
+  // AUD-002 (**D-760** / **ALIVE-8**): the one director for the two synthesised beds. It is a game-core system on a
+  // *declared* port (**DEV-3**) — `packages/**` may not import `@rbr2/audio` — so the composition root is the only
+  // place the two meet: `bus` for the four events, the adapter for the beds. `isMusicBedControls` is the probe that
+  // answers whether the `IAudio` in hand can run beds at all; a `MockAudio` host (`?audio=mock`, and the node test
+  // project's doubles) has none, and every music path below goes inert instead of throwing (AUD-001 D5). Nothing is
+  // started here: the gate above has not opened yet, and this row's exit gate is "nothing is scheduled before the
+  // gesture".
+  const musicBeds = isMusicBedControls(audio) ? audio : null;
+  const musicDirector = createMusicDirector({
+    bus,
+    ...(musicBeds === null ? {} : { beds: musicBeds }),
+    // A port that throws is a degradation, and it is said *once*: the pump below runs every frame, so a `beds`
+    // implementation that throws forever would bury the boot report the way PLY-004's movement notes would have.
+    logger: {
+      warn: (message?: unknown): void =>
+        reportDegradation(`port-threw:${String(message)}`, `music: ${String(message)}`),
+    },
+  });
+  /** Whether the frame path has got the beds up — the "starts once … never twice" half of deliverable 7. */
+  let musicRequested = false;
+  /** Whether the `music:` boot-report line has been pushed. One-shot, like every other line of the report. */
+  let musicReported = false;
+
+  /**
+   * The frame's music work: bring the beds up once the graph is *running*, report that once, then advance their
+   * lookahead.
+   *
+   * Three rules give it this shape.
+   *
+   *  - **Not before the gesture.** `unlock()` can resolve with a context the browser still hands back `suspended`, and
+   *    a bed started into one places its first bar on a clock that never arrives — so this waits on
+   *    {@link IAudio.status}'s `contextState === "running"` rather than on the gate's promise. (`tickMusic` refuses a
+   *    suspended context too; the wait is so the *report* cannot lie.)
+   *  - **Not twice.** The latch is what lets this run every frame; the director's own `start()` is idempotent behind it.
+   *  - **One pump per rendered frame**, on the context clock the adapter reads for itself. Its consequence — a stopped
+   *    render loop starves the beds' one-bar lookahead, so the score goes quiet on tab-blur — is **N-4**, flagged in
+   *    the packet rather than papered over with the `setTimeout` that would also make this untestable.
+   *
+   * The status read is per frame until the first "playing" (the same `status()`-per-frame cost `audio:` already pays in
+   * `renderOverlay`), and it stops once the line exists: a bed that never comes up must not allocate forever either.
+   */
+  const pumpMusic = (): void => {
+    if (musicBeds === null) return;
+    if (!musicRequested && audio.status().contextState === "running") {
+      musicRequested = musicDirector.start();
+    }
+    if (!musicReported) {
+      const status = musicBeds.musicStatus();
+      if (status.playing) {
+        musicReported = true;
+        // **DEV-4**: a line of its own, one frame after `audio-setup.ts` writes `audio-gate: running @ …` from inside
+        // its own unlock callback. That file is not this row's to edit; the report carries both facts.
+        messages.push(musicFact(status));
+      }
+    }
+    musicBeds.tickMusic();
+  };
 
   // 6. Init renderer (WebGPU -> WebGL2) and content.
   //
@@ -1711,6 +1795,15 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // through the same per-segment swap WRLD-001 generalised — never a regex sweep over the line.
     // AUD-001: swapped in ahead of `input:` because INP-001 reads its own segment *to the end of the line* — a
     // segment appended after that call would land inside `input:`'s slice and disappear from the assertion.
+    // AUD-002 (deliverable 7): the `music:` slot, read from the adapter's own `musicStatus()` — the tempo and the key
+    // are `music/tables.ts`'s, not this file's, so the panel cannot drift from what is actually being scheduled.
+    // Suppressed rather than printed as `music: stopped`: a slot that names a bed which is not there is the misleading
+    // version of an empty one, for `crowd:`'s and `colliders:`' reason. Ahead of `audio:` and `input:` for INP-001's
+    // reason — that assertion reads its own segment to the end of the line.
+    const musicFrame = musicBeds?.musicStatus() ?? null;
+    if (musicFrame !== null && musicFrame.playing) {
+      overlayText = withOverlaySegment(overlayText, "music:", musicFact(musicFrame));
+    }
     overlayText = withOverlaySegment(overlayText, "audio:", audioOverlaySegment(audio));
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
     // RNDR-005 (R5-5): `chars:` is suppressed when the renderer cannot answer (see `characterVisualReport`)
@@ -1755,6 +1848,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     cutscene,
     input,
     audio,
+    // AUD-002: the director itself, not a copy of its numbers — `boot.test.ts` reads `snapshot()` to prove the four
+    // subscriptions and the one mute path without reaching into the adapter, and it is the object `dispose()` below
+    // releases, which is the plain reason the handle has to hold it.
+    music: musicDirector,
     report: {
       reached,
       backend: capability.backend,
@@ -1808,6 +1905,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // rig at the start of the *next* `renderer.update` (packages/render-three/src/camera-history.ts) —
           // which is the only ordering the camera itself asks for, so nothing here has to race the composite.
           cutscene.advance(info.frameMs);
+          // AUD-002: the two synthesised beds, pumped once per rendered frame. Outside the `recovering` guard below for
+          // the same reason the timeline is: neither the context clock nor the scheduler touches the GPU, so a lost
+          // device is no reason for the score to stop. `pumpMusic` holds the three rules this call obeys.
+          pumpMusic();
           // Then the presentation, in the order its effects depend on the shot. Clearing whenever the manager
           // is not `playing` is what stops a skipped or finished timeline from holding a card up, a veil over
           // the canvas, or the rig parked (packages/cutscene/src/shot.ts rule 2).
@@ -1933,6 +2034,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // Then the adapter itself: `dispose()` closes the `AudioContext`, and a context left open across reloads is a
       // resource the page has no owner for. Both are idempotent and neither throws (D5, D9).
       audioGate.detach();
+      // AUD-002: the director goes with the other bus listeners, before the adapter it talks to — it is a listener that
+      // *calls* `audio` (duck, restore, stop both beds), so a `prank.effect` still in flight after `audio.dispose()`
+      // would ask a closed graph for a bed. `dispose()` releases the duck, stops both beds and drops all four
+      // subscriptions, and is idempotent like the line after it (D5).
+      musicDirector.dispose();
       audio.dispose();
 
       // PLY-004: `playerMovement` gets no line here because it has nothing to release — no listener, timer or

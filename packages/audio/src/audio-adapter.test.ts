@@ -20,6 +20,13 @@ import type { AudioBus, IAudio } from "@rbr2/shared";
 import { AudioAdapter, type AudioLogger } from "./audio-adapter";
 import { AudioAssetLoader, AUDIO_ASSET_SAMPLE_RATE, audioAssetCandidates } from "./audio-assets";
 import { AUDIO_BUSES, MUSIC_DUCK_AT_FULL_SEPARATION } from "./audio-buses";
+import { MUSIC_DUCK_GAIN } from "./music/types";
+import type {
+  BiquadFilterNodeLike,
+  BiquadFilterTypeLike,
+  OscillatorNodeLike,
+  OscillatorTypeLike,
+} from "./webaudio-types";
 import type {
   AudioBufferLike,
   AudioBufferSourceLike,
@@ -56,6 +63,43 @@ class FakeParam implements AudioParamLike {
 
 class FakeGainNode extends FakeNode implements GainNodeLike {
   readonly gain = new FakeParam(1);
+}
+
+/** A param of a synth node: this host has the automation ramps, so voices take the fast path (D-760). */
+class FakeSynthParam extends FakeParam {
+  setValueAtTime(value: number, _when: number): void {
+    this.value = value;
+  }
+  linearRampToValueAtTime(value: number, _when: number): void {
+    this.value = value;
+  }
+  exponentialRampToValueAtTime(value: number, _when: number): void {
+    this.value = Math.max(0, value);
+  }
+}
+
+/** A voice the score scheduler hands a note to — what matters is the `when` it was started at. */
+class FakeOscillatorNode extends FakeNode implements OscillatorNodeLike {
+  type: OscillatorTypeLike = "sine";
+  readonly frequency = new FakeSynthParam(440);
+  readonly detune = new FakeSynthParam();
+  readonly startCalls: (number | undefined)[] = [];
+  readonly stopCalls: (number | undefined)[] = [];
+  start(when?: number): void {
+    this.startCalls.push(when);
+  }
+  stop(when?: number): void {
+    this.stopCalls.push(when);
+  }
+}
+
+/** The band a noise swell is pushed through, and the rumble's low shelf. */
+class FakeBiquadFilterNode extends FakeNode implements BiquadFilterNodeLike {
+  type: BiquadFilterTypeLike = "lowpass";
+  readonly frequency = new FakeSynthParam(350);
+  readonly Q = new FakeSynthParam(1);
+  readonly gain = new FakeSynthParam();
+  readonly detune = new FakeSynthParam();
 }
 
 class FakeSourceNode extends FakeNode implements AudioBufferSourceLike {
@@ -110,21 +154,33 @@ class FakeContext implements AudioContextLike {
   readonly gains: FakeGainNode[] = [];
   readonly sources: FakeSourceNode[] = [];
   readonly panners: FakePannerNode[] = [];
+  /** Synth voices, in creation order — the score and the room are built from these, cue playback is not. */
+  readonly oscillators: FakeOscillatorNode[] = [];
+  readonly filters: FakeBiquadFilterNode[] = [];
+  readonly buffers: AudioBufferLike[] = [];
   readonly decoded: ArrayBuffer[] = [];
   resumes = 0;
   closes = 0;
 
   private readonly pannerAvailable: boolean;
+  private readonly synthAvailable: boolean;
   private readonly decodeBehaviour: "ok" | "throws";
   private readonly resumeHangs: boolean;
   private resumeGate: (() => void) | null = null;
 
   constructor(
     sampleRate: number,
-    options: { panner?: boolean; legacyPanner?: boolean; decode?: "ok" | "throws"; hangResume?: boolean } = {},
+    options: {
+      panner?: boolean;
+      legacyPanner?: boolean;
+      decode?: "ok" | "throws";
+      hangResume?: boolean;
+      synth?: boolean;
+    } = {},
   ) {
     this.sampleRate = sampleRate;
     this.pannerAvailable = options.panner ?? true;
+    this.synthAvailable = options.synth ?? true;
     this.decodeBehaviour = options.decode ?? "ok";
     this.resumeHangs = options.hangResume === true;
     if (this.resumeHangs) {
@@ -138,10 +194,38 @@ class FakeContext implements AudioContextLike {
         return node;
       };
     }
+    if (this.synthAvailable) {
+      this.createOscillator = (): OscillatorNodeLike => {
+        const node = new FakeOscillatorNode();
+        this.oscillators.push(node);
+        return node;
+      };
+      this.createBiquadFilter = (): BiquadFilterNodeLike => {
+        const node = new FakeBiquadFilterNode();
+        this.filters.push(node);
+        return node;
+      };
+      this.createBuffer = (_numberOfChannels: number, length: number, rate: number): AudioBufferLike => {
+        const buffer: AudioBufferLike = {
+          duration: length / rate,
+          getChannelData: (): Float32Array => new Float32Array(length),
+        };
+        this.buffers.push(buffer);
+        return buffer;
+      };
+    }
   }
 
   /** Absent entirely on a host without panners — the adapter tests `typeof context.createPanner`. */
   createPanner?: () => PannerNodeLike;
+
+  /**
+   * Absent entirely on the `synth: false` host — the D-760 case where a browser can decode bytes but cannot
+   * synthesise, which the beds must count and play around rather than throw on.
+   */
+  createOscillator?: () => OscillatorNodeLike;
+  createBiquadFilter?: () => BiquadFilterNodeLike;
+  createBuffer?: (numberOfChannels: number, length: number, sampleRate: number) => AudioBufferLike;
 
   createGain(): GainNodeLike {
     const node = new FakeGainNode();
@@ -238,6 +322,8 @@ interface RigOptions {
   readonly legacyPanner?: boolean;
   /** The host offers no `AudioContext` whatsoever. */
   readonly noHost?: boolean;
+  /** The host can decode but cannot synthesise (no `createOscillator` / `createBiquadFilter` / `createBuffer`). */
+  readonly synth?: boolean;
   /** Hold `resume()` open until `releaseResume()`: the gap between "a context exists" and "audio is ours". */
   readonly hangResume?: boolean;
   /** Levels to construct the adapter with, which is the shape a settings screen hands over. */
@@ -276,6 +362,7 @@ const makeRig = (options: RigOptions = {}): Rig => {
         legacyPanner: options.legacyPanner,
         decode: options.decode,
         hangResume: options.hangResume,
+        synth: options.synth,
       });
       contexts.push(context);
       return context;
@@ -772,5 +859,135 @@ describe("the loader's own counters", () => {
     // The canonical container is conditional on the context the pack will actually play through (06:239, 06:241).
     expect(audioAssetCandidates(CUE)).toEqual(["/assets/audio/cue.impact.ogg", "/assets/audio/cue.impact.mp3"]);
     expect(audioAssetCandidates(CUE, 44100)).toEqual(["/assets/audio/cue.impact.mp3", "/assets/audio/cue.impact.ogg"]);
+  });
+});
+
+/**
+ * AUD-002's additions to this file — the exit gate's "nothing is scheduled before the gesture and one bar after it;
+ * `duck()` takes the music bus to `0.25` and restores it; mute zeroes master", read at the graph rather than through
+ * a fake engine. The beds are D-760's: generated here, in the package, with no asset behind any of it.
+ */
+describe("the generated beds", () => {
+  it("plays nothing at all when nobody asked for a bed", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    // The beds are opt-in: a game loop pumping a graph with no bed in it stays silent and builds no voice.
+    expect(rig.audio.tickMusic(0)).toBe(0);
+    expect(rig.audio.tickMusic(4)).toBe(0);
+    expect(context.oscillators).toHaveLength(0);
+    expect(rig.audio.musicStatus().playing).toBe(false);
+    rig.audio.dispose();
+  });
+
+  it("asks for no context and schedules no voice before the gesture", () => {
+    const rig = makeRig();
+    // The composition root may ask for the score the moment it exists; the honest answer is "queued", not "playing".
+    expect(rig.audio.startMusicBed()).toBe(false);
+    expect(rig.audio.startAmbienceBed()).toBe(false);
+    expect(rig.audio.tickMusic(0)).toBe(0);
+    expect(rig.audio.duckMusic({ gain: MUSIC_DUCK_GAIN, holdSec: 0.5 })).toBe(false);
+    expect(rig.contexts).toEqual([]);
+    expect(rig.audio.musicStatus()).toMatchObject({
+      playing: false,
+      scorePlaying: false,
+      ambiencePlaying: false,
+      barsPlayed: 0,
+      sourcesActive: 0,
+      outputReady: false,
+    });
+    rig.audio.dispose();
+  });
+
+  it("plays the queued beds once the gate opens, one bar per pump, inside one bar of the clock", async () => {
+    const rig = makeRig();
+    expect(rig.audio.startMusicBed()).toBe(false); // queued behind the gate, exactly as above
+    await rig.audio.unlock();
+    const context = built(rig);
+
+    // The gate opening replays the request; it does not schedule a note by itself.
+    expect(rig.audio.musicStatus()).toMatchObject({ scorePlaying: true, ambiencePlaying: false, barsPlayed: 0 });
+    expect(context.oscillators).toHaveLength(0);
+
+    expect(rig.audio.tickMusic(context.currentTime)).toBeGreaterThan(0);
+    const onsets = context.oscillators
+      .map((oscillator) => oscillator.startCalls[0])
+      .filter((when): when is number => when !== undefined);
+    expect(onsets.length).toBeGreaterThan(0);
+    for (const onset of onsets) {
+      // One bar of 4/4 at 92 BPM is 4 / (92 / 60) ≈ 2.609 s, and nothing is placed past it (06:231's grid).
+      expect(onset).toBeGreaterThanOrEqual(0);
+      expect(onset).toBeLessThan(2.61);
+    }
+    expect(rig.audio.musicStatus().barsPlayed).toBeGreaterThan(0);
+    rig.audio.dispose();
+  });
+
+  it("ducks the layer the score owns and puts the authored number back on the same turn", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startMusicBed()).toBe(true);
+    // The bed hangs its own fader off the `music` bus, so the duck never touches an authored bus level (AUD-001's
+    // mixer rules) and never edits the master either: it is a layer the music owns.
+    const layer = context.gains[AUDIO_BUSES.length];
+    expect(layer?.connections).toContain(context.nodeOf("music"));
+    const authored = layer?.gain.value ?? 0;
+    const busLevel = context.gainOf("music");
+    const master = context.gainOf("master");
+    expect(authored).toBeGreaterThan(0);
+
+    expect(rig.audio.duckMusic({ gain: MUSIC_DUCK_GAIN, holdSec: 1 })).toBe(true);
+    expect(layer?.gain.value).toBeCloseTo(authored * MUSIC_DUCK_GAIN, 6);
+    expect(rig.audio.musicStatus()).toMatchObject({ ducked: true, duckGain: MUSIC_DUCK_GAIN, playing: true });
+
+    // A second cue inside the hold extends it and cannot dig a deeper hole than the deepest ask.
+    expect(rig.audio.duckMusic({ gain: 0.4, holdSec: 1 })).toBe(true);
+    expect(layer?.gain.value).toBeCloseTo(authored * MUSIC_DUCK_GAIN, 6);
+
+    rig.audio.restoreMusic();
+    expect(layer?.gain.value).toBeCloseTo(authored, 6);
+    expect(rig.audio.musicStatus().ducked).toBe(false);
+    // Restoring a bed that is already up is a no-op, not a second lift.
+    rig.audio.restoreMusic();
+    expect(layer?.gain.value).toBeCloseTo(authored, 6);
+    // Neither the bus the layer hangs on nor the master above it were part of the duck.
+    expect(context.gainOf("music")).toBeCloseTo(busLevel ?? 1, 6);
+    expect(context.gainOf("master")).toBeCloseTo(master ?? 1, 6);
+    rig.audio.dispose();
+  });
+
+  it("keeps mute one path: master goes to zero and the bed keeps its level under it", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    rig.audio.startMusicBed();
+    const layer = context.gains[AUDIO_BUSES.length];
+    const authored = layer?.gain.value ?? 0;
+
+    rig.audio.setMasterMuted(true);
+    expect(context.gainOf("master")).toBe(0);
+    expect(layer?.gain.value).toBeCloseTo(authored, 6);
+
+    rig.audio.setMasterMuted(false);
+    expect(context.gainOf("master")).toBeGreaterThan(0);
+    expect(layer?.gain.value).toBeCloseTo(authored, 6);
+    rig.audio.dispose();
+  });
+
+  it("counts the synthesis a host cannot offer and keeps playing what it can", async () => {
+    const rig = makeRig({ synth: false });
+    await rig.audio.unlock();
+    const context = built(rig);
+
+    expect(rig.audio.startMusicBed()).toBe(true);
+    expect(() => rig.audio.tickMusic(0)).not.toThrow();
+
+    expect(context.oscillators).toHaveLength(0);
+    expect(rig.audio.musicStatus()).toMatchObject({ scorePlaying: true, sourcesActive: 0 });
+    expect(rig.audio.musicStatus().fallbacks).toHaveProperty("oscillator");
+    // The game loop is unaffected: the pump still answers with a number, and the status still answers honestly.
+    expect(rig.audio.tickMusic(1)).toBe(0);
+    rig.audio.dispose();
   });
 });

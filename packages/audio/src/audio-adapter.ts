@@ -45,8 +45,20 @@ import type {
   AudioContextLike,
   AudioNodeLike,
   AudioParamLike,
+  GainNodeLike,
   PannerNodeLike,
 } from "./webaudio-types";
+import { createAmbienceBed } from "./music/ambience";
+import { MusicBed } from "./music/scheduler";
+import type {
+  AudioMusicStatus,
+  MusicDuckRequest,
+  MusicBedStartOptions,
+  MusicLayerKind,
+  MusicLayerStatus,
+  MusicLogger,
+} from "./music/types";
+import { barForLoop, SCORE_TABLE, secondsPerBar } from "./music/tables";
 
 /** The bus `playCue` lands on when the caller does not say. */
 const DEFAULT_CUE_BUS: AudioBus = "sfx";
@@ -54,6 +66,25 @@ const DEFAULT_CUE_BUS: AudioBus = "sfx";
 const DEFAULT_BARK_BUS: AudioBus = "bark";
 /** The bus `setMusic` loops on. */
 const DEFAULT_MUSIC_BUS: AudioBus = "music";
+
+/**
+ * How much longer than its own length a one-shot holds the music bed down (AUD-002).
+ *
+ * The duck is measured from the moment the buffer is in hand, and a sound's decay is the part that still occupies the
+ * mix; the cap inside the bed (`MUSIC_DUCK_MAX_SEC`) is what stops a long sting from burying the score.
+ */
+const CUE_DUCK_TAIL_SEC = 0.15;
+
+/**
+ * Which authored fader a bed sits behind (AUD-002).
+ *
+ * The generated score takes the `music` fader — `AudioBus` in `@rbr2/shared` has no `score` entry, and the score is
+ * what that fader is for — while the room takes `ambience`. Neither is the master, and neither is the other.
+ */
+const BED_BUS: Record<MusicLayerKind, AudioBus> = {
+  score: DEFAULT_MUSIC_BUS,
+  ambience: "ambience",
+};
 
 /**
  * A stand-in for `console.warn` — injectable so the "logs it once" assertions never touch the real console, and a
@@ -104,13 +135,62 @@ type Voice = AudioNodeLike & {
 };
 
 /**
+ * The music seam {@link AudioAdapter} adds on top of `IAudio` (AUD-002).
+ *
+ * `IAudio` is Architecture-owned and unchanged, so the two beds are **additive** members on this class — which makes
+ * them invisible to anything typed as `IAudio`, and `apps/web`'s composition root has an `IAudio`: `resolveAudio()`
+ * may hand back `MockAudio`. This interface is what that probe has a name, and what {@link isMusicBedControls}
+ * narrows to. `MusicDirector`'s `MusicBedPort` in `@rbr2/game-core` declares the same members structurally — that
+ * package may not import this one (AUD-002 DEV-3) — and narrowing through the guard is what bridges the two: the
+ * port's members are all optional, and a structural type with no required member rejects an unrelated object.
+ */
+export interface MusicBedControls {
+  /** Start the score bed on the `music` fader; `false` when there is no graph to start it into. */
+  startMusicBed(options?: MusicBedStartOptions): boolean;
+  stopMusicBed(): void;
+  /** Start the room bed on the `ambience` fader; same unlock rule as the score. */
+  startAmbienceBed(options?: MusicBedStartOptions): boolean;
+  stopAmbienceBed(): void;
+  /** Pull both beds down; returns whether anything was ducked. */
+  duckMusic(request?: MusicDuckRequest): boolean;
+  /** Bring both beds back now. */
+  restoreMusic(): void;
+  /** Advance the beds' lookahead on the **context clock** — once per rendered frame, from the composition root. */
+  tickMusic(now?: number): number;
+  /** What is playing, at what tempo, at what level. */
+  musicStatus(): AudioMusicStatus;
+}
+
+/**
+ * Whether the `IAudio` in hand can run beds — the runtime form of "this is the adapter, not a fake".
+ *
+ * Checks all eight members rather than the first: a half-built fake that could start a bed but not report one would
+ * let the boot debug line claim a bed it cannot describe, and the reason this seam is probed at all is so the shell
+ * can tell "quiet" from "broken". `MockAudio` fails it and the shell's music path goes inert — no throw, no
+ * pretending, per AUD-001 D5.
+ */
+export function isMusicBedControls(audio: object): audio is MusicBedControls {
+  const candidate = audio as Partial<MusicBedControls>;
+  return (
+    typeof candidate.startMusicBed === "function" &&
+    typeof candidate.stopMusicBed === "function" &&
+    typeof candidate.startAmbienceBed === "function" &&
+    typeof candidate.stopAmbienceBed === "function" &&
+    typeof candidate.duckMusic === "function" &&
+    typeof candidate.restoreMusic === "function" &&
+    typeof candidate.tickMusic === "function" &&
+    typeof candidate.musicStatus === "function"
+  );
+}
+
+/**
  * The `IAudio` the shipped game runs on.
  *
  * The class also exposes the read-only counters the boot overlay and the tests need — `requestedUrls`,
  * `missingAssetIds`, `activeVoices` — because "it logs it once, including the request it tried" is an acceptance
  * criterion, and a criterion nobody can observe is not one.
  */
-export class AudioAdapter implements IAudio {
+export class AudioAdapter implements IAudio, MusicBedControls {
   private readonly contextFactory: AudioContextFactory;
   private readonly loader: AudioAssetLoader;
   private readonly logger: AudioLogger;
@@ -131,6 +211,32 @@ export class AudioAdapter implements IAudio {
   private musicVoice: Voice | null = null;
   private musicId: AudioCueId | null = null;
   private pendingMusic: PendingMusic | null = null;
+
+  /**
+   * The two runtime beds (AUD-002), each hanging its own fader off the bus it belongs to. `null` means "never started
+   * since the last unlock"; a bed the game stopped stays built and silent, so restarting it cannot double the graph.
+   */
+  private scoreBed: MusicBed | null = null;
+  private ambienceBed: MusicBed | null = null;
+  /** Beds asked for before unlock, started when the graph arrives — the {@link setMusic} rule, applied to the beds. */
+  private pendingBeds: Partial<Record<MusicLayerKind, boolean>> = {};
+  /** Host capabilities the beds' synths were missing, by name, counted across both layers. */
+  private readonly musicFallbacks = new Map<string, number>();
+
+  /**
+   * The adapter's one-method logger, widened to what a bed asks for.
+   *
+   * Both halves route to `warn`, because in this class every line means something did not work. The beds' running
+   * commentary — a loop turning around — arrives through `log`, which is why the two are separate methods.
+   */
+  private readonly musicLogger: MusicLogger = {
+    log: (message: string, ...args: unknown[]): void => {
+      this.logger.warn(message, args[0]);
+    },
+    warn: (message: string, ...args: unknown[]): void => {
+      this.logger.warn(message, args[0]);
+    },
+  };
 
   /** Every one-shot voice still running, so `dispose()` can silence them. */
   private readonly active = new Set<Voice>();
@@ -173,6 +279,7 @@ export class AudioAdapter implements IAudio {
     if (existing !== null) {
       await this.resume(existing);
       this.startPendingMusic();
+      this.startPendingBeds();
       return;
     }
     if (this.unsupported) return;
@@ -205,6 +312,7 @@ export class AudioAdapter implements IAudio {
     this.buses.setSeparation(this.separation);
     await this.resume(context);
     this.startPendingMusic();
+    this.startPendingBeds();
   }
 
   /** The counters the audio UI reads — see `AudioStatus` in `@rbr2/shared`. */
@@ -334,6 +442,7 @@ export class AudioAdapter implements IAudio {
     if (this.disposed) return;
     this.disposed = true;
     this.stopMusic();
+    this.stopBeds();
     for (const voice of [...this.active]) stopVoice(voice);
     this.active.clear();
     this.pendingMusic = null;
@@ -414,10 +523,16 @@ export class AudioAdapter implements IAudio {
         const source = context.createBufferSource();
         source.buffer = buffer;
         source.loop = loop;
-        source.playbackRate.value = playbackRateOf(options);
+        const rate = playbackRateOf(options);
+        source.playbackRate.value = rate;
         this.wireVoice(context, source, options, target);
         source.start();
         this.track(source);
+        // AUD-002: a one-shot holds the beds down for its own length. `MusicDirector` ducks for the prank events on
+        // the bus, but a footstep or a card flip reaches this class without ever touching one, and 06:193's problem
+        // ("a prank SFX would otherwise punch through the music bed") does not care who asked. Loops are excluded —
+        // an ambience loop would hold the score down forever — and the hold is capped inside the bed.
+        if (!loop) this.duckBedsFor(CUE_DUCK_TAIL_SEC + buffer.duration / rate);
       })
       .catch((error: unknown) => {
         // `load` is built not to reject, so arriving here means a seam misbehaved; that is still no reason to let
@@ -596,6 +711,230 @@ export class AudioAdapter implements IAudio {
     this.logged.add(key);
     this.logger.warn(message, error);
   }
+
+  // ---------------------------------------------------------------------------
+  // Runtime music beds (AUD-002)
+  //
+  // The D-760 score and the night's room are synthesised from `./music/tables.ts`; there is no asset behind either of
+  // them and no entry in `AUDIO_CUE_URLS`. Both are additive to `IAudio` — the interface keeps its one looping asset
+  // track (`setMusic`), which is untouched — and both feed the `music` / `ambience` faders of `./audio-buses.ts`
+  // through a gain of their own, never the master and never each other's fader.
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Start the score bed.
+   *
+   * Called before `unlock()` the request is remembered and starts with the graph — the {@link setMusic} rule, and the
+   * reason "starts only after the first gesture unlock" is a property of this class rather than of the caller's
+   * discipline: before the first gesture there is no clock to put a beat on.
+   */
+  startMusicBed(options: MusicBedStartOptions = {}): boolean {
+    return this.startBed("score", options);
+  }
+
+  /** Start the room — sub drone, room tone, one distant rumble every four bars (06:173). Same unlock rule. */
+  startAmbienceBed(options: MusicBedStartOptions = {}): boolean {
+    return this.startBed("ambience", options);
+  }
+
+  /**
+   * Silence the score bed, leaving it ready to start again. Idempotent, including before unlock — and the bed stays
+   * built, so restarting it does not hang a second path off the bus.
+   */
+  stopMusicBed(): void {
+    this.pendingBeds.score = false;
+    this.scoreBed?.stop(this.now());
+  }
+
+  /** Silence the room. Idempotent, including before unlock. */
+  stopAmbienceBed(): void {
+    this.pendingBeds.ambience = false;
+    this.ambienceBed?.stop(this.now());
+  }
+
+  /**
+   * Pull both beds down for `request.holdSec` at `request.gain` — the seam `MusicDirector` plays on when a prank
+   * fires, since 06:193 has it that "a prank SFX would otherwise punch through the music bed".
+   *
+   * Repeated calls extend one hold rather than stack, and the deeper of two requested gains wins the floor; the bed
+   * comes back on its own (`music/scheduler.ts`). Returns whether anything was ducked, so a caller can tell "the
+   * score went quiet" from "there is no score".
+   */
+  duckMusic(request: MusicDuckRequest = {}): boolean {
+    const now = this.now();
+    let ducked = false;
+    if (this.scoreBed !== null && this.scoreBed.duck(request, now)) ducked = true;
+    if (this.ambienceBed !== null && this.ambienceBed.duck(request, now)) ducked = true;
+    return ducked;
+  }
+
+  /** Bring both beds back now rather than at the end of the hold — cutscene over, boss resolved, pause closed. */
+  restoreMusic(): void {
+    const now = this.now();
+    this.scoreBed?.restore(now);
+    this.ambienceBed?.restore(now);
+  }
+
+  /**
+   * Advance the beds, once per rendered frame, with the **context clock** — `tickMusic(ctx.currentTime)`.
+   *
+   * `start(when)` and every `AudioParam` ramp are in that time; a beat placed by a frame clock drifts against the
+   * graph it is scheduling, which is why `playAtTime` refuses other clocks. The pump is bounded — one bar of
+   * lookahead, a capped number of bars per call — so a frame that arrives late gets caught up, not burst.
+   *
+   * Returns the voices handed to the graph. Nothing happens once disposed, before unlock, or while the context is
+   * suspended; the exit gate's "starts only after the first gesture unlock … schedules nothing after" lands here.
+   */
+  tickMusic(now: number = this.now()): number {
+    if (this.disposed) return 0;
+    const context = this.context;
+    if (context === null || context.state !== "running") return 0;
+    let scheduled = 0;
+    if (this.scoreBed !== null) scheduled += this.scoreBed.pump(now);
+    if (this.ambienceBed !== null) scheduled += this.ambienceBed.pump(now);
+    return scheduled;
+  }
+
+  /**
+   * What is playing, at what tempo, at what level — the fact behind `music: playing (tempo 92, key Dm)` on the boot
+   * debug line. It never claims a bed is playing before unlock, after dispose, or after that bed was stopped.
+   */
+  musicStatus(): AudioMusicStatus {
+    const score = this.scoreBed?.status();
+    const ambience = this.ambienceBed?.status();
+    return {
+      scorePlaying: score?.playing ?? false,
+      ambiencePlaying: ambience?.playing ?? false,
+      playing: (score?.playing ?? false) || (ambience?.playing ?? false),
+      ducked: (score?.ducked ?? false) || (ambience?.ducked ?? false),
+      duckGain: duckGainOf(score, ambience),
+      tempoBpm: SCORE_TABLE.tempoBpm,
+      keyLabel: SCORE_TABLE.keyLabel,
+      keyName: SCORE_TABLE.keyName,
+      beatsPerBar: SCORE_TABLE.beatsPerBar,
+      barsPerLoop: SCORE_TABLE.barsPerLoop,
+      secondsPerBar: secondsPerBar(SCORE_TABLE),
+      barsPlayed: (score?.barsScheduled ?? 0) + (ambience?.barsScheduled ?? 0),
+      sourcesActive: (score?.voicesScheduled ?? 0) + (ambience?.voicesScheduled ?? 0),
+      fallbacks: this.musicFallbackCounts,
+      outputReady: !this.disposed && this.context !== null && this.context.state === "running",
+    };
+  }
+
+  /**
+   * Host capabilities the beds were missing, by name — the number behind "synth fallbacks are reported in
+   * `status()`", and the reason a fake context without oscillators is a passing test rather than a crash.
+   */
+  get musicFallbackCounts(): Readonly<Record<string, number>> {
+    const counts: Record<string, number> = {};
+    for (const [name, count] of this.musicFallbacks) counts[name] = count;
+    return counts;
+  }
+
+  /** Whether the score bed is running — the debug line asks, and `musicStatus().playing` is the union of both. */
+  get scoreBedPlaying(): boolean {
+    return this.scoreBed !== null && this.scoreBed.playing;
+  }
+
+  /** Build the bed for a layer on that layer's fader, or queue the request until the graph exists. */
+  private startBed(kind: MusicLayerKind, options: MusicBedStartOptions): boolean {
+    if (this.disposed) return false;
+    const context = this.context;
+    const buses = this.buses;
+    if (context === null || buses === null) {
+      this.pendingBeds[kind] = true;
+      this.logOnce(
+        `bed:${kind}`,
+        `the ${kind} music bed was asked for before unlock, so it is queued for the first gesture; WebAudio cannot ` +
+          "start without one, and the game does not pretend otherwise (D-580)",
+      );
+      return false;
+    }
+    let bed = kind === "score" ? this.scoreBed : this.ambienceBed;
+    if (bed === null) {
+      const bus = BED_BUS[kind];
+      const layerGain = buses.node(bus);
+      if (layerGain === undefined) {
+        this.logger.warn(`there is no "${bus}" audio bus, so the ${kind} music bed cannot play`);
+        return false;
+      }
+      bed = this.buildBed(kind, context, layerGain);
+      if (kind === "score") this.scoreBed = bed;
+      else this.ambienceBed = bed;
+    }
+    const started = bed.start(context.currentTime, options);
+    if (started) this.pendingBeds[kind] = false;
+    return started;
+  }
+
+  /** The only difference between the two beds: which table, and which generator turns a bar index into notes. */
+  private buildBed(kind: MusicLayerKind, context: AudioContextLike, layerGain: GainNodeLike): MusicBed {
+    const onFallback = (name: string): void => {
+      this.musicFallbacks.set(name, (this.musicFallbacks.get(name) ?? 0) + 1);
+    };
+    if (kind === "ambience") {
+      return createAmbienceBed(context, layerGain, { logger: this.musicLogger, onFallback });
+    }
+    return new MusicBed(context, layerGain, {
+      kind: "score",
+      table: SCORE_TABLE,
+      barFor: barForLoop,
+      logger: this.musicLogger,
+      onFallback,
+    });
+  }
+
+  /** Replay any bed asked for before the graph existed. Called from `unlock()`, where the clock finally exists. */
+  private startPendingBeds(): void {
+    for (const kind of ["score", "ambience"] as const) {
+      if (this.pendingBeds[kind] !== true) continue;
+      this.pendingBeds[kind] = false;
+      this.startBed(kind, {});
+    }
+  }
+
+  /** Unplug both beds and forget the queued requests — the teardown half, called from `dispose()`. */
+  private stopBeds(): void {
+    const now = this.now();
+    this.pendingBeds = {};
+    this.scoreBed?.dispose(now);
+    this.ambienceBed?.dispose(now);
+    this.scoreBed = null;
+    this.ambienceBed = null;
+  }
+
+  /**
+   * Hold the beds down for one sound's length, capped inside the bed by `MUSIC_DUCK_MAX_SEC`.
+   *
+   * The director only sees the events on the bus; a footstep or a card flip reaches this adapter without touching
+   * one, and 06:193's problem is the same whoever pressed play. It holds at the default depth so a prank's deeper
+   * request still wins the floor, and never touches a bus fader — mute and bus reporting stay as AUD-001 left them.
+   */
+  private duckBedsFor(holdSec: number): void {
+    const now = this.now();
+    this.scoreBed?.hold(holdSec, now);
+    this.ambienceBed?.hold(holdSec, now);
+  }
+
+  /** The context clock, or 0 when there is no context — which is also the case in which no bed can be pumping. */
+  private now(): number {
+    return this.context?.currentTime ?? 0;
+  }
+}
+
+/**
+ * The deeper of two layers' ducks, or `1` when neither is holding one — `AudioMusicStatus.duckGain`, so the number
+ * means "how far down the bed is right now" rather than "the last depth somebody asked for".
+ */
+function duckGainOf(...layers: readonly (MusicLayerStatus | undefined)[]): number {
+  let gain = 1;
+  let ducked = false;
+  for (const layer of layers) {
+    if (layer === undefined || !layer.ducked) continue;
+    ducked = true;
+    gain = Math.min(gain, layer.duckGain);
+  }
+  return ducked ? gain : 1;
 }
 
 /**

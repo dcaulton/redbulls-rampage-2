@@ -272,4 +272,28 @@ export {
   type CrowdPriority,
 } from "./crowd/tuning";
 
+// AUD-002: the music director (**D-760** / **ALIVE-8**) — the game-core half of the synthesised score. It ducks
+// the two runtime beds under the four events the packet names and owns the one mute path; the score itself, and the
+// `AudioContext` it needs, stay in `@rbr2/audio` (`packages/audio/src/music/`), which is why `MusicBedPort` is
+// declared here instead of imported (**DEV-3**). `createMusicDirector` takes the bus and the adapter, `snapshot()`
+// is what the debug overlay's `music:` slot reads, and the duck table is exported because a reader should be able
+// to interrogate the depths without driving four events through a bus.
+export {
+  createMusicDirector,
+  MUSIC_DIRECTOR_DUCKS,
+  MUSIC_DIRECTOR_EVENTS,
+  type MusicBedPort,
+  type MusicBedStartOptions,
+  type MusicBedStatusPort,
+  type MusicDirector,
+  type MusicDirectorBusPort,
+  type MusicDirectorEventMap,
+  type MusicDirectorEventName,
+  type MusicDirectorLogger,
+  type MusicDirectorOptions,
+  type MusicDirectorSnapshot,
+  type MusicDuckRequest,
+} from "./audio-director/music-director";
+
+
 

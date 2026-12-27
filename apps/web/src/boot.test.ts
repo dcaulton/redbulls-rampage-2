@@ -29,7 +29,18 @@ import type {
   Unsubscribe,
   Vector3,
 } from "@rbr2/shared";
-import { SAVE_STORAGE_KEY, debugOverlayIdentity, GameEventBus, type StorageLike } from "@rbr2/game-core";
+// AUD-002: the director's own types come from `@rbr2/game-core`, which an app test is allowed to name
+// (`eslint.config.js`, the `apps/**/*.test.ts` block). `@rbr2/audio` is not on that list, so the boot double below
+// restates the bed seam structurally rather than importing `MusicBedControls` — see `FakeMusicBedMembers`.
+import {
+  MUSIC_DIRECTOR_DUCKS,
+  SAVE_STORAGE_KEY,
+  debugOverlayIdentity,
+  GameEventBus,
+  type MusicBedStatusPort,
+  type MusicDuckRequest,
+  type StorageLike,
+} from "@rbr2/game-core";
 import { HUD_HIDDEN_CLASS, HUD_STYLE_ID, type HudNode, type HudSurface } from "@rbr2/ui";
 import {
   boot,
@@ -271,6 +282,156 @@ interface FakeRendererOptions {
    * today's `IRenderer` and `packages/testing`'s mock — which is a case in its own right.
    */
   readonly characterVisualReport?: () => FakeCharacterVisualReport;
+}
+
+/**
+ * The zone prop stub builder boot builds per mount and hands `createRenderer` (WRLD-004 **D7**).
+ *
+ * Read off boot's own seam rather than named out of `@rbr2/render-three`: an `apps/web` test may name
+ * `@rbr2/shared`, `@rbr2/testing`, `@rbr2/game-core` and `@rbr2/ui` only (eslint.config.js), and what the
+ * fake has to hold is exactly the argument the composition root declared — never a renderer it built.
+
+/**
+ * The AUD-002 double: the AUD-001 engine plus the eight bed members, so `isMusicBedControls`
+ * (`packages/audio/src/audio-adapter.ts`) accepts it and `boot()`'s music branch runs. `fakeAudioEngine()` on its own
+ * is the `?audio=mock` shape — the inert path AUD-001 D5 — and it has to stay that way.
+ *
+ * The two call logs carry the same entries on purpose. `musicCalls` answers "did the beds start, and once"; `calls`
+ * answers the question the bed log cannot, because {@link GameHandle.dispose} has to stop the beds before it hands the
+ * same object to `audio.dispose()` (UI-001's listener ordering).
+ */
+/**
+ * The status the shell and the director read, restated from game-core's `MusicBedStatusPort` plus the rows the real
+ * `AudioMusicStatus` (`packages/audio/src/music/types.ts:136`) carries on top. The five fields the port declares are
+ * type-checked against game-core; the rest are this double's own bookkeeping, and if one of them drifted the boot
+ * tests would still pass — they are here so the fake answers a status question the way the adapter does.
+ */
+interface FakeMusicStatus extends MusicBedStatusPort {
+  readonly scorePlaying: boolean;
+  readonly ambiencePlaying: boolean;
+  readonly keyName: string;
+  readonly beatsPerBar: number;
+  readonly barsPerLoop: number;
+  readonly secondsPerBar: number;
+  readonly barsPlayed: number;
+  readonly sourcesActive: number;
+  readonly fallbacks: Readonly<Record<string, number>>;
+  readonly outputReady: boolean;
+}
+
+/**
+ * The eight bed members {@link isMusicBedControls} probes (`packages/audio/src/audio-adapter.ts:147`), declared here
+ * instead of imported: an app test may not name `@rbr2/audio`, so the double mirrors the adapter's seam. Required
+ * rather than optional — game-core's `MusicBedPort` makes every member optional because it has to accept an engine
+ * with no beds at all, and this type is the opposite case.
+ *
+ * Nothing type-checks the mirror against the adapter, and that is deliberate: the guard is runtime. If a member name
+ * drifts, `isMusicBedControls` rejects the double, `boot()` takes the inert branch, and every assertion in the
+ * `music beds at the boot seam` block below fails loudly instead of quietly passing.
+ */
+interface FakeMusicBedMembers {
+  startMusicBed(): boolean;
+  stopMusicBed(): void;
+  startAmbienceBed(): boolean;
+  stopAmbienceBed(): void;
+  duckMusic(request?: MusicDuckRequest): boolean;
+  restoreMusic(): void;
+  tickMusic(): number;
+  musicStatus(): FakeMusicStatus;
+}
+
+interface FakeMusicAudioEngine extends FakeAudioEngine, FakeMusicBedMembers {
+  /** Bed calls in order; each one is also in {@link FakeAudioEngine.calls}, so disposal can be ordered against them. */
+  readonly musicCalls: string[];
+}
+
+function fakeMusicAudioEngine(): FakeMusicAudioEngine {
+  const base = fakeAudioEngine();
+  const musicCalls: string[] = [];
+  let score = false;
+  let ambience = false;
+  let ducked = false;
+  let duckGain = 1;
+  const ask = (name: string, then: () => void): void => {
+    base.calls.push(name);
+    musicCalls.push(name);
+    then();
+  };
+  const running = (): boolean => base.status().contextState === "running";
+  return {
+    ...base,
+    // `...base` reads the `unlocked` getter once; keep it live behind the copy.
+    get unlocked(): boolean {
+      return base.unlocked;
+    },
+    musicCalls,
+    // A bed cannot start into a suspended context — the adapter's own rule, restated here because the exit gate
+    // depends on it: a fake that took a start at `suspended` would let a test watch a lie.
+    startMusicBed: (): boolean => {
+      if (!running()) return false;
+      ask("startMusicBed", () => {
+        score = true;
+      });
+      return true;
+    },
+    stopMusicBed: (): void => {
+      ask("stopMusicBed", () => {
+        score = false;
+      });
+    },
+    startAmbienceBed: (): boolean => {
+      if (!running()) return false;
+      ask("startAmbienceBed", () => {
+        ambience = true;
+      });
+      return true;
+    },
+    stopAmbienceBed: (): void => {
+      ask("stopAmbienceBed", () => {
+        ambience = false;
+      });
+    },
+    duckMusic: (request?: MusicDuckRequest): boolean => {
+      // The adapter's answer when no bed is up: there was nothing to pull down, and a director that counted this as a
+      // duck would be reporting a depth the host never applied.
+      if (!score && !ambience) return false;
+      ask("duckMusic", () => {
+        ducked = true;
+        duckGain = request?.gain ?? 1;
+      });
+      return true;
+    },
+    restoreMusic: (): void => {
+      ask("restoreMusic", () => {
+        ducked = false;
+        duckGain = 1;
+      });
+    },
+    // The frame pump's own counter: the boot side calls this once per rendered frame, and the assertion counts calls.
+    tickMusic: (): number => {
+      ask("tickMusic", () => undefined);
+      return 0;
+    },
+    musicStatus: (): FakeMusicStatus => ({
+      scorePlaying: score,
+      ambiencePlaying: ambience,
+      playing: score || ambience,
+      ducked,
+      duckGain,
+      // The tempo and key the overlay prints. They come from `packages/audio/src/music/tables.ts` in the real engine
+      // (**N-6**); the double states its own so a test can assert the shell printed what the host reported.
+      tempoBpm: 92,
+      keyLabel: "Dm",
+      keyName: "D natural minor",
+      beatsPerBar: 4,
+      barsPerLoop: 4,
+      secondsPerBar: (60 / 92) * 4,
+      barsPlayed: 0,
+      sourcesActive: score || ambience ? 1 : 0,
+      fallbacks: {},
+      outputReady: running(),
+    }),
+  };
 }
 
 /**
@@ -857,14 +1018,16 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    // Five bus listeners by the time the loop is running: the cutscene manager subscribes to
+    // Nine bus listeners by the time the loop is running: the cutscene manager subscribes to
     // `cutscene.requested` on construction (07:156's inbound event, CUT-001), CUT-002's BUSTED trigger
     // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts), PRNK-002's VFX sink subscribes to
-    // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744), and BARK-001's audio dispatcher
-    // subscribes to `prank.effect` *and* `prank.reacted` so the same beats reach the audio adapter (D-753).
-    // Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from the frame
-    // pump, not from events, which is why this count is five and not one per cutscene feature.
-    expect(bootRig.panel()).toContain("listeners 5");
+    // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744), BARK-001's audio dispatcher
+    // subscribes to `prank.effect` *and* `prank.reacted` so the same beats reach the audio adapter (D-753), and
+    // AUD-002's music director subscribes to all four of `audio.sfx` / `audio.music` / `prank.effect` /
+    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — five subsystem listeners plus the director's four, which is why the
+    // count is nine. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
+    // the frame pump, not from events.
+    expect(bootRig.panel()).toContain("listeners 9");
     bootRig.stop();
     bootRig.handle.dispose();
   });
@@ -2747,5 +2910,176 @@ describe("audio gesture gate at the boot seam (AUD-001)", () => {
     expect(audio.calls).toEqual(["dispose"]);
   });
 });
+
+describe("music beds at the boot seam (AUD-002)", () => {
+  /** The director's bookkeeping with nothing asked of it — also what a `?audio=mock` boot looks like. */
+  const NO_BEDS = {
+    bedsRequested: false,
+    ducked: false,
+    duckGain: 1,
+    muted: false,
+    ducks: 0,
+    restores: 0,
+    lastDuck: null,
+  };
+  /** Deliverable 7's wording, printed from `musicStatus()` rather than restated by the shell. */
+  const MUSIC_LINE = "music: playing (tempo 92, key Dm)";
+
+  it("starts no bed while the gesture gate is shut, frames or no frames", async () => {
+    // The exit gate: "`startMusicBed()` / `startAmbienceBed()` are called only after the AudioContext is running".
+    // The frame pump is deliberately run so the claim is about the gate rather than about a loop that never turned:
+    // five rendered frames, the scheduler advanced five times, and the one thing the shell never does is ask for a
+    // bed. The
+    // pump also puts the overlay on the page, which is where the last two assertions read from.
+    const audio = fakeMusicAudioEngine();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: fakeGestureHost() } });
+    bootRig.pump(5);
+
+    expect(audio.musicCalls.filter((call) => call === "tickMusic")).toHaveLength(5);
+    expect(audio.musicCalls.filter((call) => call.startsWith("start"))).toEqual([]);
+    expect(audio.calls.filter((call) => call !== "tickMusic")).toEqual([]);
+    expect(bootRig.handle.music.snapshot()).toEqual(NO_BEDS);
+    // And no claim about a tempo the game does not have yet.
+    expect(bootRig.panel()).not.toContain("music:");
+    expect(bootRig.panel()).toContain("audio: locked (suspended) — awaiting gesture");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("asks for the score and the ambience once, on the frame after the context is running", async () => {
+    const audio = fakeMusicAudioEngine();
+    const host = fakeGestureHost();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: host } });
+
+    host.dispatch("pointerdown");
+    await bootRig.settle();
+    bootRig.pump(1);
+    expect(audio.musicCalls).toEqual(["startMusicBed", "startAmbienceBed", "tickMusic"]);
+
+    // The pump is the frame loop's, not a timer's: one `tickMusic` per rendered frame — and the start is never asked
+    // for twice, which is exactly what a frame-driven start is at risk of.
+    bootRig.pump(4);
+    expect(audio.musicCalls.filter((call) => call.startsWith("start"))).toEqual([
+      "startMusicBed",
+      "startAmbienceBed",
+    ]);
+    expect(audio.musicCalls.filter((call) => call === "tickMusic")).toHaveLength(5);
+    expect(bootRig.handle.music.snapshot()).toMatchObject({ bedsRequested: true });
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("says the tempo once, after the unlock fact, and drops the debug line when the beds stop", async () => {
+    const audio = fakeMusicAudioEngine();
+    const host = fakeGestureHost();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: host } });
+
+    host.dispatch("pointerdown");
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    // The boot report: the beds' own line, after the fact that opened the gate, and only once however many frames ask.
+    const messages = bootRig.handle.report.messages;
+    expect(messages).toContain(UNLOCKED);
+    expect(messages).toContain(MUSIC_LINE);
+    expect(messages.indexOf(MUSIC_LINE)).toBeGreaterThan(messages.indexOf(UNLOCKED));
+    bootRig.pump(6);
+    expect(bootRig.handle.report.messages.filter((line) => line.startsWith("music: "))).toHaveLength(1);
+
+    // The debug line, in the slot `docs/ws5/01_sequence.md:117-120` gives it: ahead of `audio:`, behind `content:`.
+    const line = bootRig.panel();
+    expect(line).toContain(MUSIC_LINE);
+    expect(line.indexOf("content:")).toBeLessThan(line.indexOf("music:"));
+    expect(line.indexOf("music:")).toBeLessThan(line.indexOf("audio:"));
+
+    // Stop the beds and the slot goes away rather than holding a stale tempo — the suppression rule, from outside.
+    bootRig.handle.music.stop();
+    bootRig.pump(1);
+    expect(bootRig.panel()).not.toContain("music:");
+    expect(bootRig.panel()).toContain("audio: running @ 48000 Hz · missing 0");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("pulls the bed down when the game says a prank landed", async () => {
+    // The one assertion here that goes through `bus` rather than a direct call: the director is a listener, and a duck
+    // only a director test can trigger is a duck that never happens in the game.
+    const audio = fakeMusicAudioEngine();
+    const host = fakeGestureHost();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: host } });
+
+    host.dispatch("pointerdown");
+    await bootRig.settle();
+    bootRig.pump(1);
+    const before = audio.musicCalls.length;
+
+    bootRig.handle.bus.emit("prank.effect", {
+      prankId: "prank.bull_horn",
+      position: { x: 0, y: 0, z: 0 },
+      noisePriority: 2,
+    });
+
+    expect(audio.musicCalls.slice(before)).toEqual(["duckMusic"]);
+    expect(bootRig.handle.music.snapshot()).toMatchObject({
+      ducks: 1,
+      lastDuck: "prank.effect",
+      duckGain: MUSIC_DIRECTOR_DUCKS["prank.effect"].gain,
+    });
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("stops the beds before it hands the graph to the adapter", async () => {
+    // UI-001's ordering rule, pointed at the new pair: the director writes into the engine it talks to, so its release
+    // calls have to land before `audio.dispose()` takes the graph away.
+    const audio = fakeMusicAudioEngine();
+    const host = fakeGestureHost();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: host } });
+
+    host.dispatch("pointerdown");
+    await bootRig.settle();
+    bootRig.pump(1);
+    bootRig.stop();
+    bootRig.handle.dispose();
+
+    const calls = audio.calls;
+    expect(calls).toContain("restoreMusic");
+    expect(calls.lastIndexOf("stopMusicBed")).toBeLessThan(calls.lastIndexOf("dispose"));
+    expect(calls.lastIndexOf("stopAmbienceBed")).toBeLessThan(calls.lastIndexOf("dispose"));
+  });
+
+  it("leaves a host with no music seam inert: no bed, no line, no complaint", async () => {
+    // AUD-001 D5 at the seam that decides it. `fakeAudioEngine()` is the `IAudio`-only shape `?audio=mock` produces:
+    // no bed members, so `boot()`'s probe declines to build a bed port and the director runs with nothing to speak to.
+    // The probe itself (`isMusicBedControls`, `packages/audio/src/audio-adapter.ts:172`) is gated in the audio pack's
+    // own test — an app test may not name `@rbr2/audio` — so from this side the claim is stated and tested as shape
+    // plus behaviour: an engine with no beds is never asked for one.
+    const audio = fakeAudioEngine();
+    expect(Object.keys(audio)).not.toContain("startMusicBed");
+
+    const host = fakeGestureHost();
+    const bootRig = await rig({ boot: { audio, audioGestureHost: host } });
+    host.dispatch("pointerdown");
+    await bootRig.settle();
+    bootRig.pump(4);
+
+    expect(audio.calls).not.toContain("startMusicBed");
+    expect(bootRig.handle.music.snapshot()).toEqual(NO_BEDS);
+    expect(bootRig.handle.report.messages.filter((line) => line.startsWith("music: "))).toEqual([]);
+    expect(bootRig.panel()).not.toContain("music:");
+    // The gate still did its job — the inertness is the beds', not the engine's.
+    expect(audio.calls).toContain("unlock");
+    expect(bootRig.panel()).toContain("audio: running @ 48000 Hz · missing 0");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+});
+
+
 
 
