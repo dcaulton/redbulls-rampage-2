@@ -275,9 +275,10 @@ Filed after the gates ran; see *Implementation and verification record*.
 | # | What moved | Why | Whose call |
 | --- | --- | --- | --- |
 | **DEV-1** | `test/crowd-boot-render.test.ts` — named on CRWD-001's no-touch list — moved: 2 assertions replaced, 2 cases added | That file's fabricated stage has its route **start at the origin, which is where `boot.ts:1064` puts Roger**, so its `crowd: 1 of 1` row now honestly reads `crowd: 1 of 1 · 1 bumps`. Adding a near-duplicate case beside it would have left a knowingly-wrong expectation standing in the suite. The replacement derives the count from the system rather than typing it twice | This row's; the file's owner should confirm the widened row reads as intended |
-| **DEV-2** | `apps/web/src/renderer-setup.ts` — also on CRWD-001's no-touch list — moved, 47 lines added | The pack's character records have to be read somewhere, and `apps/web` is where that already happens beside `crowdBodiesFor` / `crowdHeightScaleRangeFor`; `@rbr2/game-core` stays content-blind, so the new `crowdStanceFor()` reads the first crowd-tagged record's `stance` and hands the sim two numbers — `massKg` dropped, because a position write has no mass — and returns `null` when nothing authors one so `boot.ts` takes game-core's labelled fallback. `CrowdStance` is game-core's type imported here, so no cycle is created | Render's; declared, not folded in. Two new cases in `renderer-setup.test.ts` cover it |
-| **DEV-3** | `packages/game-core/src/crowd/crowd.test.ts`'s "The panel row, end to end" case widened | That case asserts the whole `crowd:` line, and `bumpCount` is now part of it; leaving it asserting the pre-contact line is DEV-1 again | This row's |
-| **DEV-4** | The packet's note that `packages/shared/src/physics.ts` grows by 15 lines | Those 15 lines are **CRWD-002's `CharacterDesc.stance`**, already on `main` at `2e9cddb`. This row edits no `packages/shared` file: `crowdColliderShape` answers the existing `ColliderShape` | Recorded so the diff is not misread |
+| **DEV-2** | `docs/packets/CRWD-003.md`, this row in `PACKETS.md`, this entry in `docs/packets/LOG.md` | The paperwork AGENTS §3 ships with a packet; the packet declared it when it opened | This row's |
+| **DEV-3** | `apps/web/src/renderer-setup.ts` — also on CRWD-001's no-touch list — moved, 47 lines added | The pack's character records have to be read somewhere, and `apps/web` is where that already happens beside `crowdBodiesFor` / `crowdHeightScaleRangeFor`; `@rbr2/game-core` stays content-blind, so the new `crowdStanceFor()` reads the first crowd-tagged record's `stance` and hands the sim two numbers — `massKg` dropped, because a position write has no mass — and returns `null` when nothing authors one so `boot.ts` takes game-core's labelled fallback. `CrowdStance` is game-core's type imported here, so no cycle is created | Render's; declared, not folded in. Two new cases in `renderer-setup.test.ts` cover it |
+| **DEV-4** | `packages/game-core/src/crowd/crowd.test.ts`'s "The panel row, end to end" case widened | That case asserts the whole `crowd:` line, and `bumpCount` is now part of it; leaving it asserting the pre-contact line is DEV-1 again | This row's |
+| **DEV-5** | The packet's note that `packages/shared/src/physics.ts` grows by 15 lines | Those 15 lines are **CRWD-002's `CharacterDesc.stance`**, already on `main` at `2e9cddb`. This row edits no `packages/shared` file: `crowdColliderShape` answers the existing `ColliderShape` | Recorded so the diff is not misread |
 
 ### Findings filed by this record
 
@@ -299,7 +300,7 @@ Filed after the gates ran; see *Implementation and verification record*.
 - [x] `crowdColliderShape()` answers a `packages/shared` `ColliderShape` of kind `capsule` for an authority stance as well as a student's (acceptance 9).
 - [x] The `crowd:` segment carries `· N bumps` straight off `snapshot().bumpCount`, and omits it at zero (acceptance 10).
 - [x] Same seed, same player path, same positions and bump count — in both suites and in boot's own 300-tick witness.
-- [x] Branch pushed with this record; `PACKETS.md` row 6 updated.
+- [x] Branch pushed with this record; `PACKETS.md` row 6 and `docs/packets/LOG.md` updated (DEV-2).
 - [ ] **PR opened and merged — not done here**: no `gh` CLI, no `GITHUB_TOKEN` (AGENTS §1). The compare link and the finished body are handed over in the same message as this commit.
 - [ ] **A student seen sliding aside — owed to a human** (F-6): no media can be attached from this box.
 
