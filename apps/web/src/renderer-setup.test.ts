@@ -14,6 +14,7 @@ import {
   crowdBodiesFor,
   crowdCharacterEntities,
   crowdHeightScaleRangeFor,
+  crowdStanceFor,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
   patrolAuthorityFor,
@@ -915,6 +916,54 @@ function crowdMembersAt(
   crowd.tick(1 / 60);
   return crowd.snapshot().members;
 }
+
+describe("the contact stance at the renderer seam (CRWD-003)", () => {
+  it("reads the capsule the sim's contact pairs are built from, off the first crowd record that authors one", () => {
+    const pack = [
+      // Not crowd-tagged, and it authors a stance: the tag is the gate, so a hero's body never sizes a student.
+      {
+        id: "char.athena_park",
+        tags: ["hero"],
+        stance: { capsuleRadiusMetres: 0.4, capsuleHalfHeightMetres: 0.8 },
+      },
+      {
+        id: "char.generic_student_c",
+        tags: ["generic", "student", "crowd"],
+        // `massKg` is authored here and deliberately not read: D-762's resolution is a position write, not a solver.
+        stance: { capsuleRadiusMetres: 0.35, capsuleHalfHeightMetres: 0.5, massKg: 62 },
+      },
+      // A second crowd stance, unused: the first match is the answer, same rule as the height menu above.
+      { id: "char.generic_student_a", tags: ["crowd"], stance: { capsuleRadiusMetres: 0.5, capsuleHalfHeightMetres: 0.6 } },
+    ];
+
+    // Field names verbatim off `char.schema.json`, no unit conversion, no third copy of the numbers.
+    expect(crowdStanceFor(pack)).toEqual({ capsuleRadiusMetres: 0.35, capsuleHalfHeightMetres: 0.5 });
+
+    // The pool is searched rather than its head taken, so a stance authored further down still reaches the sim.
+    expect(
+      crowdStanceFor([
+        { id: "char.plain", tags: ["crowd"] },
+        { id: "char.stanced", tags: ["crowd"], stance: { capsuleRadiusMetres: 0.3, capsuleHalfHeightMetres: 0.55 } },
+      ]),
+    ).toEqual({ capsuleRadiusMetres: 0.3, capsuleHalfHeightMetres: 0.55 });
+  });
+
+  it("degrades to null — game-core's labelled fallback — rather than a zero-radius student nobody can bump into", () => {
+    expect(crowdStanceFor(undefined)).toBeNull();
+    expect(crowdStanceFor([])).toBeNull();
+    // A crowd record that authors nothing.
+    expect(crowdStanceFor([{ id: "char.solo", tags: ["crowd"] }])).toBeNull();
+    // A stance of the wrong shape, and a stance of a size that is not a body.
+    expect(crowdStanceFor([{ id: "char.wrong", tags: ["crowd"], stance: { capsuleRadiusMetres: "0.35" } }])).toBeNull();
+    expect(
+      crowdStanceFor([{ id: "char.flat", tags: ["crowd"], stance: { capsuleRadiusMetres: 0, capsuleHalfHeightMetres: 0.5 } }]),
+    ).toBeNull();
+    // A stance on a record that is not a character cannot reach the sim either.
+    expect(
+      crowdStanceFor([{ id: "prop.box", tags: ["crowd"], stance: { capsuleRadiusMetres: 0.4, capsuleHalfHeightMetres: 0.4 } }]),
+    ).toBeNull();
+  });
+});
 
 describe("crowd bodies and lanes at the renderer seam (CRWD-002)", () => {
   it("reads the whole crowd-tagged pool off the pack, in pack order, with its height menu", () => {

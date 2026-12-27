@@ -47,6 +47,8 @@ import {
   debugOverlayIdentity,
   formatDebugOverlay,
   formatDebugOverlayError,
+  type CrowdPlayerPose,
+  type CrowdPlayerSource,
   type CrowdSystem,
   type FixedFrameInfo,
   type FixedLoop,
@@ -90,6 +92,7 @@ import {
   crowdBlockForActiveZone,
   crowdCharacterEntities,
   crowdHeightScaleRangeFor,
+  crowdStanceFor,
   createRendererAdapter,
   DEFAULT_BOOT_ZONE_ID,
   hallwayFallbackStub,
@@ -1437,6 +1440,32 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const crowdVariantSeed = crowdVariantSeedFor(crowdZoneLabel);
   const crowdHeightScaleRange = crowdHeightScaleRangeFor(contentCharacters);
   const crowdWindowSeconds = crowdSource?.block.arrivalWindowSeconds ?? null;
+  // CRWD-003 (D-762): the two bodies contact is resolved between. The crowd's capsule is the pack's own `stance` —
+  // `crowdStanceFor` is the repository's first reader of that field — scaled per member by the height the seed already
+  // dealt it, which is what makes a short variant and a tall one stop an approach at different metres. The player's is
+  // `PLAYER_CHARACTER`, the pair that actually built Rapier's body, because `characterFeetY` — the one centre→ground
+  // conversion in this app — is welded to those same two numbers (decision D3): a capsule measured off `char.roger`
+  // would put the sim's ground point somewhere the drawn body is not standing.
+  //
+  // The pose is read out of the physics world every tick, so a student stops against where Roger's body really is —
+  // after the grounded controller's slope snap and step handling — rather than where his intent asked him to be (D1).
+  // A non-finite read answers `null`, which the system reads as "no player to collide with" (D5): that is what keeps a
+  // mock-world boot test walking its crowd untouched and no `bodyCount` gate moving. Nothing in this block creates a
+  // collider — the crowd has no body in the Rapier world (D1), which is `test/crowd-boot-render.test.ts`'s gate 7.
+  const crowdStance = crowdStanceFor(contentCharacters);
+  const crowdPlayerSource: CrowdPlayerSource = {
+    pose(): CrowdPlayerPose | null {
+      const { position } = physics.world.getTransform(PLAYER_ENTITY_ID);
+      if (!Number.isFinite(position.x) || !Number.isFinite(position.y) || !Number.isFinite(position.z)) {
+        return null;
+      }
+      return {
+        groundPoint: { x: position.x, y: characterFeetY(position.y), z: position.z },
+        radiusMetres: PLAYER_CHARACTER.radius,
+        halfHeightMetres: PLAYER_CHARACTER.halfHeight,
+      };
+    },
+  };
   const crowd = createCrowdSystem({
     targetCount: crowdSource?.block.targetCount ?? 0,
     ...(crowdWindowSeconds === null ? {} : { arrivalWindowSeconds: crowdWindowSeconds }),
@@ -1451,6 +1480,14 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     variantSeed: crowdVariantSeed,
     // Content's `prefab.variation.heightScaleRange` when a crowd record authors one; the tuning default otherwise.
     ...(crowdHeightScaleRange === null ? {} : { heightScaleRange: crowdHeightScaleRange }),
+    // Omitted rather than null, and game-core then sizes the members from `CROWD_STANCE_FALLBACK` — the shipped
+    // student's own numbers, so a pack that authors no stance still gets a crowd of the bodies it draws.
+    ...(crowdStance === null ? {} : { crowdStance }),
+    // **D-762**'s other half: who the members get pushed out of. `onBump` is deliberately *not* wired here — nothing in
+    // this build consumes a bump (`BARK-002`, order 8, is the apology line and is unwritten), the number the overlay
+    // prints is the system's own `snapshot().bumpCount`, and a listener into a counter nothing read would be dead code.
+    // `CrowdSystem.onBump` (decision D8) is on `GameHandle.crowd`, so order 8 attaches without boot's involvement.
+    player: crowdPlayerSource,
   });
   // Said once, on the stage that reads the pack, the way `character-binding:` reports a pack with no player:
   // D-723's rule is that what a pack holds is visible on the panel. An absent crowd is not a fault — plenty of
@@ -1793,11 +1830,18 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // `distinctBodyCount`, not a shell-side recount, and it is omitted at zero — a pack with crowd numbers and
       // no crowd bodies has no bodies to report, and `· 0 bodies` would read as a broken counter rather than the
       // labelled capsule fallback the boot line already names.
+      //
+      // CRWD-003 (**D-762**'s observable half): the running bump count, straight off the same snapshot. It is the only
+      // place a bump reaches the screen — there is no `crowd.bumped` event (D-763 refuses it) and nothing in this build
+      // subscribes — and it is cumulative rather than per-frame for `distinctBodyCount`'s opposite reason: a per-tick
+      // figure would be `0` in every frame but the one a body actually closed, which is unwatchable. Omitted at zero on
+      // the same rule as `bodies`, so a crowd nobody has touched prints no counter.
       overlayText = withOverlaySegment(
         overlayText,
         "crowd:",
         `crowd: ${crowdFrame.live} of ${crowdFrame.target}` +
-          (crowdFrame.distinctBodyCount > 0 ? ` · ${crowdFrame.distinctBodyCount} bodies` : ""),
+          (crowdFrame.distinctBodyCount > 0 ? ` · ${crowdFrame.distinctBodyCount} bodies` : "") +
+          (crowdFrame.bumpCount > 0 ? ` · ${crowdFrame.bumpCount} bumps` : ""),
       );
     }
     // AUTH-001 (exit gate 5): the `authorities:` slot, from the patrol's own report — this is the one line in the
