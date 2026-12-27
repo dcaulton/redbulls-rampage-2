@@ -526,3 +526,13 @@ commit (this file's own SHA cannot name itself) carrying this file, its `PACKETS
 so per AGENTS §1 the hand-over is the compare link,
 `https://github.com/dcaulton/redbulls-rampage-2/compare/main...task/CRWD-002-crowd-lanes-three-bodies-variants-twins?expand=1`,
 plus the finished body, both supplied in the close-out reply rather than left as a template.
+
+**Re-run and close-out completion (2026-12-27).** The nine root gates were re-run on this box against **`97280ee`** with a
+clean working tree — `pnpm typecheck` exit **0**, `pnpm lint` exit **0**, unit **89 files / 2,040 tests**, integration
+**20 files / 136 tests**, `content:validate` **15 files / 526 records / 0 errors / 3 warnings** (`pranks/fire_alarm.json`,
+`pranks/pull_my_finger.json`, `props/hallway_north_1.json` — none of them crowd records), `assets:validate`
+**1 manifest / 5 entries / 0 errors / 0 warnings**, `pnpm build` (bundle in 2.74 s), `pnpm test:e2e` **25 / 25** in 1.7 min
+— every one exit **0**. The code tree has not moved from **`32fdb9c`**; this commit and the one carrying it are docs-only.
+`pnpm docker:build` and `pnpm assets:check` remain **not run** for the reasons in *Gate results* and its note. The PR is
+still **not opened** — no `gh` CLI and no `GITHUB_TOKEN` here — and the title, compare link and filled body are delivered
+in the close-out reply that follows.
