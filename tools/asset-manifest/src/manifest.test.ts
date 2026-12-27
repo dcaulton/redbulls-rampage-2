@@ -253,12 +253,13 @@ const binderPathOf = (glbPath: string): string => glbPath.replace(/_body_base\.g
 describe("the shipped character manifest — assets/characters/manifest.json", () => {
   const report = validateManifestRoot(CHAR_ASSET_ROOT);
 
-  it("is checked rather than skipped, with 2 entries and 0 issues", () => {
-    // The count is the CHRP-003 acceptance number. A third body is supposed to land here as a
-    // failing test that gets updated on purpose, not as a silent third entry.
+  it("is checked rather than skipped, with 5 entries and 0 issues", () => {
+    // The count is what the asset tree commits: roger, the shared authority body, and CRWD-002's three
+    // crowd bodies (D-761, CR-5-5). Another body is supposed to land here as a failing test that gets
+    // updated on purpose, not as a silent entry.
     expect(report.skipped, report.skipReason ?? "not skipped").toBe(false);
     expect(report.manifests).toEqual(["manifest.json"]);
-    expect(report.entryCount).toBe(2);
+    expect(report.entryCount).toBe(5);
     expect(errorsOf(report)).toEqual([]);
   });
 
@@ -282,17 +283,35 @@ describe("the shipped character manifest — assets/characters/manifest.json", (
     }
   });
 
-  it("keeps the generic crowd to one entry whose sidecar carries the sharing", () => {
+  it("keeps the shared generic body one entry whose sidecar carries the sharing", () => {
     const generic = shippedEntries().filter((entry) => entry.id.startsWith("char.generic"));
-    expect(generic).toHaveLength(1);
-    const binder = JSON.parse(readFileSync(join(CHAR_ASSET_ROOT, binderPathOf(generic[0]!.path)), "utf8")) as {
+    // One shared body for the authority tier plus one per crowd body: CRWD-002 (D-761, CR-5-5) asked
+    // Content for `char.generic_student_a|b|c`, and a record with its own proportions is a `.glb`.
+    expect(generic.map((entry) => entry.id).sort()).toEqual([
+      "char.generic_hall_monitor",
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
+    ]);
+    const shared = generic.find((entry) => entry.id === "char.generic_hall_monitor")!;
+    const binder = JSON.parse(readFileSync(join(CHAR_ASSET_ROOT, binderPathOf(shared.path)), "utf8")) as {
       tier: string;
       sourceRecords: string[];
     };
     // 06:193's shared skeletons (CHAR-004's generic tier; note tools/charpipe cites this rule as
-    // 06:81, which CHAR-004's findings record as a mis-citation): the manifest says "one asset",
-    // the sidecar says "four records".
+    // 06:81, which CHAR-004's findings record as a mis-citation): the manifest says "one asset" for
+    // the roles that share a body, the sidecar says "several records".
     expect(binder.tier).toBe("generic");
     expect(binder.sourceRecords.length).toBeGreaterThan(1);
+    // …and each crowd body claims exactly its own record: authored variety, not a runtime draw.
+    for (const entry of generic.filter((candidate) => candidate.id !== "char.generic_hall_monitor")) {
+      const own = JSON.parse(readFileSync(join(CHAR_ASSET_ROOT, binderPathOf(entry.path)), "utf8")) as {
+        tier: string;
+        assetId: string;
+        sourceRecords: string[];
+      };
+      expect(own.tier, `${entry.id} is not a generic body`).toBe("generic");
+      expect(own.sourceRecords, `${entry.id} shares a body it was meant to own`).toEqual([entry.id]);
+    }
   });
 });

@@ -108,3 +108,195 @@ export function usableRoute(route: readonly (Vector3 | null | undefined)[] | und
   }
   return points;
 }
+
+/* ---------------------------------------------------------------------------------------------
+ * CRWD-002 — lanes, the variant seed, and twins (D-761).
+ *
+ * Everything below is a named constant plus a pure function, which is what D-761 asks for: "No schema
+ * field, no validator change: the width is a tuning constant." The zone record still authors one polyline
+ * and one target count; the fan-out, the body each student wears and the sibling pair are derived here from
+ * the member's index and the zone's seed, so two constructions of the same zone are the same crowd. There
+ * is no RNG and no wall-clock read in this file — determinism is the deliverable, and a seeded PRNG would
+ * only add a stream to keep in sync.
+ * --------------------------------------------------------------------------------------------- */
+
+/**
+ * The lanes, in the order members take them: middle, right, left, middle, …
+ *
+ * D-761: "three lanes, assigned round-robin, with the middle lane shared", and `docs/ws5/01_sequence.md`
+ * order 5's exit gate names the resulting array for six members — `[0, +1, -1, 0, +1, -1]`. Lane *indices*
+ * are what the gate asserts, so they are what a member carries; metres are one multiplication away
+ * ({@link crowdLaneOffsetMetresFor}) and are what gets drawn.
+ */
+export const CROWD_LANE_PATTERN = [0, 1, -1] as const;
+
+/**
+ * The lateral distance between neighbouring lanes, in metres — D-761's "`±laneHalfWidth`".
+ *
+ * 0.45 m is half the 0.9 m shoulder box the shared generic proportions author in
+ * `packages/content/json/characters/generic_authorities.json`, so two students in neighbouring lanes stand
+ * shoulder to shoulder without touching, and three lanes span 0.9 m of the hallway rather than its whole
+ * width. Nothing in the pack states a lane width, which is exactly why this is here and not in
+ * `zone.schema.json`'s `crowd` block (that object is `additionalProperties: false`).
+ */
+export const CROWD_LANE_HALF_WIDTH_METRES = 0.45;
+
+/**
+ * The height menu the variants are drawn from, as authored: `[0.85, 1.05]`.
+ *
+ * This is `variation.heightScaleRange` from `packages/content/json/characters/generic_students.json`,
+ * which `tools/content-validate/src/pack.test.ts:1441` pins as "02:34's crowd is teens, so it stops short
+ * of the adults". `apps/web` passes the record's own range when it can read one; this constant is the
+ * default, and it is the same pair of numbers so the sim cannot invent an adult out of a teen.
+ */
+export const CROWD_HEIGHT_SCALE_RANGE: readonly [number, number] = [0.85, 1.05];
+
+/** How finely {@link CROWD_HEIGHT_SCALE_RANGE} is stepped — one centimetre of a ~1.66 m student. */
+export const CROWD_HEIGHT_SCALE_STEPS = 20;
+
+/**
+ * The lane index of member `memberIndex`: round-robin over {@link CROWD_LANE_PATTERN}.
+ *
+ * Index-based rather than occupancy-based on purpose. A lane chosen by "nearest free lane" would make the
+ * layout depend on who arrived first, which puts D-749's release schedule into the look of the crowd; an
+ * index makes it a function of nothing but the member, which is what the gate asserts.
+ */
+export function crowdLaneFor(memberIndex: number): number {
+  if (!Number.isFinite(memberIndex) || memberIndex < 0) return 0;
+  return CROWD_LANE_PATTERN[Math.floor(memberIndex) % CROWD_LANE_PATTERN.length] ?? 0;
+}
+
+/** Member `memberIndex`'s lateral offset in metres: signed, and `0` for the shared middle lane. */
+export function crowdLaneOffsetMetresFor(memberIndex: number): number {
+  return crowdLaneFor(memberIndex) * CROWD_LANE_HALF_WIDTH_METRES;
+}
+
+/**
+ * FNV-1a, 32-bit. A published hash rather than a home-grown one: the seed has to be reproducible by anyone
+ * reading this file, and "some maths I wrote" is not reproducible in that sense.
+ */
+function fnv1a32(text: string): number {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash >>> 0;
+}
+
+/** murmur3's finaliser, so neighbouring inputs do not share their low bits. */
+function mix32(value: number): number {
+  let x = value >>> 0;
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  return (x ^ (x >>> 16)) >>> 0;
+}
+
+/** One integer per (seed, counter) pair, already reduced into `spread`. */
+function draw(seed: number, counter: number, spread: number): number {
+  if (spread <= 1) return 0;
+  const input = ((seed >>> 0) ^ Math.imul(counter + 1, 0x9e3779b9)) >>> 0;
+  return mix32(input) % spread;
+}
+
+/** The seed for one zone's crowd: the zone id's FNV-1a, so a rename is a new crowd and a reload is not. */
+export function crowdVariantSeedFor(zoneId: string): number {
+  const id = typeof zoneId === "string" ? zoneId : "";
+  if (id.length === 0) return 0;
+  return fnv1a32(id);
+}
+
+export interface CrowdVariantDrawOptions {
+  /** {@link crowdVariantSeedFor} for the zone the crowd belongs to. */
+  readonly seed: number;
+  /** The member's release slot — the same index its lane and its twin come from. */
+  readonly memberIndex: number;
+  /** How many bodies the pack offers. Fewer than one is handled upstream, where "no body" means capsule. */
+  readonly poolSize: number;
+}
+
+/**
+ * Which of `poolSize` bodies member `memberIndex` wears, as an index into the pool.
+ *
+ * The pool is dealt, not sampled. Members are walked in blocks of `poolSize`: inside a block every body is
+ * issued exactly once, and the seed decides *how the block is rotated*. Sampling with replacement
+ * (`hash(index) % poolSize`) would let a six-student crowd wear one body four times, which would make the
+ * overlay's `· 3 bodies` a coincidence; dealing makes "three bodies in a six-strong crowd" structural while
+ * leaving the seed in charge of who wears which.
+ */
+export function crowdVariantIndexFor(options: CrowdVariantDrawOptions): number {
+  const pool = Math.max(1, Math.floor(options.poolSize));
+  if (pool === 1) return 0;
+  const memberIndex = Math.max(0, Math.floor(Number.isFinite(options.memberIndex) ? options.memberIndex : 0));
+  const block = Math.floor(memberIndex / pool);
+  const slot = memberIndex % pool;
+  return (slot + draw(options.seed, block, pool)) % pool;
+}
+
+export interface CrowdHeightScaleOptions {
+  /** {@link crowdVariantSeedFor} for the zone. */
+  readonly seed: number;
+  /** The member's release slot. */
+  readonly memberIndex: number;
+  /** The record's authored `heightScaleRange`; anything unusable falls back to the default menu. */
+  readonly range?: readonly [number, number];
+}
+
+/**
+ * Member `memberIndex`'s height scale, inside the record's authored menu, to the centimetre.
+ *
+ * Presentation only, and deliberately still computed here: `@rbr2/shared`'s `RenderEntity` / `Transform`
+ * carry no scale channel today (the shared-interface request is filed in this packet's PR), but `CRWD-003`
+ * sizes colliders from this number, and a twin pair's identity *is* "same body, same height scale".
+ */
+export function crowdHeightScaleFor(options: CrowdHeightScaleOptions): number {
+  const authored = options.range;
+  let low = CROWD_HEIGHT_SCALE_RANGE[0];
+  let high = CROWD_HEIGHT_SCALE_RANGE[1];
+  if (
+    authored !== undefined &&
+    Number.isFinite(authored[0]) &&
+    Number.isFinite(authored[1]) &&
+    authored[0] <= authored[1]
+  ) {
+    low = authored[0] as number;
+    high = authored[1] as number;
+  }
+  const memberIndex = Math.max(0, Math.floor(Number.isFinite(options.memberIndex) ? options.memberIndex : 0));
+  const step = draw(options.seed, 7919 + memberIndex, CROWD_HEIGHT_SCALE_STEPS + 1);
+  const scale = low + ((high - low) * step) / CROWD_HEIGHT_SCALE_STEPS;
+  return Math.round(scale * 100) / 100;
+}
+
+export interface CrowdTwinOptions {
+  /** {@link crowdVariantSeedFor} for the zone — the seed picks where the pair stands. */
+  readonly seed: number;
+  /** The zone's target population. */
+  readonly targetCount: number;
+}
+
+/**
+ * The first member of the zone's one twin pair, or `null` when the crowd is too small to pair.
+ *
+ * D-761: "twins are two adjacent members resolving to the same variant **and** the same height scale", and
+ * order 5's objective is "one adjacent twin pair per zone" — one, so this returns a single start index
+ * instead of pairing the whole crowd. The seed chooses among eligible starts only: those whose two lanes
+ * are actually neighbours. Under `[0, +1, -1]` that rules the `+1 → -1` step out, because the two side
+ * lanes are one *full* width apart and a pair drawn across them would read as two strangers with a gap.
+ *
+ * A target below two has nobody to be adjacent to, and order 5's gate says so: `targetCount` 1 is "lane 0
+ * and no twin".
+ */
+export function crowdTwinStartIndex(options: CrowdTwinOptions): number | null {
+  const target = Math.max(0, Math.floor(Number.isFinite(options.targetCount) ? options.targetCount : 0));
+  if (target < 2) return null;
+  const eligible: number[] = [];
+  for (let index = 0; index + 1 < target; index += 1) {
+    const gap = Math.abs(crowdLaneOffsetMetresFor(index + 1) - crowdLaneOffsetMetresFor(index));
+    if (gap === CROWD_LANE_HALF_WIDTH_METRES) eligible.push(index);
+  }
+  if (eligible.length === 0) return null;
+  return eligible[draw(options.seed, 104729, eligible.length)] ?? null;
+}
+
+

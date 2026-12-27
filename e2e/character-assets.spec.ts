@@ -130,11 +130,14 @@ function boundCharacterIds(): string[] {
  *
  * [CRWD-001](../docs/packets/CRWD-001.md) SC-6 put this selection in `apps/web` (`crowdAssetIdFor` in
  * `renderer-setup.ts`), and this is its mirror read the same way the file reads `boundCharacterIds` — from the pack
- * files, not from the app, since `e2e/**` stays outside the composition root's boundary. It is needed here because a
- * booted page now *binds* the crowd-tagged record as well as the placed and player ones, and
- * `assets/characters/manifest.json` ships two bundles, not three: `char.generic_student` has no bytes
- * (`docs/packets/CRWD-001.md` **F-2**), so the students land on the named box fallback by design. Assertions about a
- * healthy page therefore allow crowd fallbacks and forbid anyone else's.
+ * files, not from the app, since `e2e/**` stays outside the composition root's boundary.
+ *
+ * CRWD-002 (D-761, CR-5-5) changed what the answer *is*: three records — `char.generic_student_a|b|c` — where
+ * CRWD-001 had one, each with its own committed bundle in `assets/characters/manifest.json`. That is the difference
+ * between this set being the list of page characters that fall back (its **F-2**: one crowd record, no bytes) and
+ * being the closed pool the live students are allowed to wear: here it is the second, and case three uses it as the
+ * upper bound on what a booted page may fetch. `char.generic_student` deliberately carries no `crowd` tag — it keeps
+ * the wide variation menu for menu/content callers and shares the authority body, so the renderer never binds it.
  */
 function crowdTaggedCharacterIds(): string[] {
   const charactersDir = join(REPO_ROOT, "packages", "content", "json", "characters");
@@ -181,17 +184,28 @@ async function bootPinned(page: Page): Promise<void> {
 test("every committed character file answers at the app's own base url, byte for byte", async ({
   page,
 }) => {
-  // A gate that walks an empty manifest proves nothing, so the tree under test is pinned to the known two.
+  // A gate that walks an empty manifest proves nothing, so the tree under test is pinned to the known five: the
+  // player, the shared authority body, and the three crowd bodies CRWD-002 (D-761, CR-5-5) authored.
   const assetIds = manifest.assets.map((entry) => entry.id).sort();
   expect(assetIds).toEqual([
     "char.generic_hall_monitor",
+    "char.generic_student_a",
+    "char.generic_student_b",
+    "char.generic_student_c",
     "char.roger",
   ]);
-  // P5-8: the served tree and the bound set are the two halves of one claim. A placed record with no committed
-  // asset is legal in the pack today (its Notes 4 reserve assetless records for the real pipeline) and would
-  // draw a named fallback on the panel; this is the loud version of that. If it fires, either the pack gained a
-  // character boot will bind or WRLD-005's committed asset set shrank.
-  expect(assetIds, "every character boot binds has a committed asset").toEqual(boundCharacterIds());
+  // P5-8's claim, with CRWD-002's second term: the served tree covers every character boot binds — a placed record
+  // with no committed asset is legal in the pack today (its Notes 4 reserve assetless records for the real pipeline)
+  // and would draw a named fallback on the panel — and everything the tree carries *beyond* the bound set is a crowd
+  // body. A sixth committed asset that is neither would be named here rather than discovered in a browser.
+  const bound = boundCharacterIds();
+  expect(assetIds.filter((id) => bound.includes(id)), "every character boot binds has a committed asset").toEqual(
+    bound,
+  );
+  expect(
+    assetIds.filter((id) => !bound.includes(id)),
+    "the only committed assets boot does not bind are the crowd's bodies",
+  ).toEqual(crowdTaggedCharacterIds());
 
   // One navigation puts the page on the origin every url below is resolved against; nothing is rendered.
   await page.goto("/", { waitUntil: "domcontentloaded" });
@@ -216,8 +230,9 @@ test("every committed character file answers at the app's own base url, byte for
     }
     checked.push(asset.url);
   }
-  // Five urls today — manifest, two bodies, two binders — the same five WRLD-005's V-3 counted by hand.
-  expect(checked).toHaveLength(5);
+  // Eleven urls today — the manifest plus a body and a binder for each of the five committed assets. WRLD-005's V-3
+  // counted five by hand; the three crowd bodies CRWD-002 committed are what took it to eleven.
+  expect(checked).toHaveLength(11);
   test.info().annotations.push({
     type: "note",
     description:
@@ -257,77 +272,203 @@ test("a booted page names its character visuals on the debug overlay, at the pin
   //
   // R5-5 measured `0 rigs · 0 instances` and pinned only the shape, because row 13 was open and the numbers
   // were expected to move. [PLY-005](../docs/packets/PLY-005.md) row 13 has now bound the record marked
-  // `playerCharacter` and placed the one carrying a `placement`, so the honest numbers are the pack's bound
-  // count, and they are asserted in the shell's own words — a looser pattern would survive the shell losing the
-  // counts, which is the regression this line exists to catch. The count is both numbers because the two bound
-  // records wear two distinct assets; case three pins that distinction.
-  const bound = boundCharacterIds().length;
+  // `playerCharacter` and placed the one carrying a `placement`, and CRWD-002 (D-761, CR-5-5) added the third term:
+  // the students on the route are renderer entities, each wearing one of `char.generic_student_a|b|c`, arriving
+  // across D-749's window while this case runs. So the honest numbers are the bound count *plus whoever is walking*,
+  // read off the page — `GameHandle.crowd` is published for exactly that (`apps/web/src/boot.ts:183-190`) — and they
+  // are asserted in the shell's own words, because a looser pattern would survive the shell losing the counts, which
+  // is the regression this line exists to catch.
+  const boundAssets = boundCharacterIds();
+  const crowdAssets = crowdTaggedCharacterIds();
   const overlay = page.locator("#debug-root");
   await expect(overlay).toBeVisible();
   // Auto-retrying rather than a single read: the panel is rewritten every frame, and this is the segment
-  // `characterOverlaySegment` appends last.
-  await expect(overlay).toHaveText(
-    new RegExp(`chars: ${String(bound)} rigs · ${String(bound)} instances`),
-  );
-  const text = (await overlay.textContent()) ?? "";
-  // Every bound character's asset is committed and served — case one is the half that makes that true — so no
-  // *bound* character should be claiming a fallback. CRWD-001 changed what "nothing" means: the hallway's students
-  // wear the crowd-tagged record, whose bundle has never been produced (`docs/packets/CRWD-001.md` **F-2**), and the
-  // packet's stop conditions sanction the named box fallback rather than a substitute body. So the exception is named
-  // here instead of the list being assumed empty — red with a stranger's name in it is this line doing its job.
-  const crowdAssets = crowdTaggedCharacterIds();
-  const readFallbacks = () =>
-    page.evaluate(
-      () =>
-        (
-          (globalThis as unknown as { __rbr2__: { renderer: CharacterRendererHandle } }).__rbr2__.renderer
-            .characterVisualReport?.()?.fallbacks ?? []
-        ).map((entry) => ({ entityId: entry.entityId ?? "", assetId: entry.assetId })),
-    );
+  // `characterOverlaySegment` appends last. Panel, report and crowd are read in one tick — see
+  // {@link readCharacterState} — so a student admitted mid-check moves all three together instead of looking like a
+  // panel that miscounts.
   await expect
-    .poll(async () => [...new Set((await readFallbacks()).map((entry) => entry.assetId))].sort(), {
+    .poll(async () => visualVerdict(await readCharacterState(page), boundAssets, crowdAssets), {
       timeout: 30_000,
     })
-    .toEqual(crowdAssets);
-  for (const entry of await readFallbacks()) {
-    // …and each one is a student, not a placed or player record that lost its bytes.
-    expect(entry.entityId, JSON.stringify(entry)).toMatch(/^crowd\./);
+    .toBe(HEALTHY);
+  const state = await readCharacterState(page);
+  // The crowd is walking, and it is walking in the bodies CRWD-002 authored — not the shared authority body, and not
+  // `char.generic_student`, which keeps the wide-menu role and is never bound by the renderer. The verdict above
+  // required both clauses; these two lines are the version that names the bodies it actually saw.
+  expect(state.bodies.length, `live crowd bodies: ${state.bodies.join(", ") || "(none)"}`).toBeGreaterThan(0);
+  for (const body of state.bodies) {
+    expect(crowdAssets, `the page is wearing a body outside the crowd pool: ${body}`).toContain(body);
   }
+  // Every character this page holds has committed bytes behind it — case one is the half that makes that true — so a
+  // healthy page names *nobody*. CRWD-001's sanctioned exception (its **F-2**: one crowd record, no bundle) is the
+  // gap CRWD-002 closed, so a fallback anywhere in this list is a regression, whoever it names.
+  expect(state.report?.fallbacks ?? [], JSON.stringify(state.report ?? {})).toEqual([]);
 
   test.info().annotations.push({
     type: "note",
-    description: `Overlay segment: ${(text.match(/chars:[^|]*/) ?? ["(none)"])[0]?.trim() ?? "(none)"}`,
+    description:
+      `Overlay segment: ${state.overlayChars || "(none)"} · live crowd bodies: ` +
+      `${state.bodies.join(", ") || "(none)"}`,
   });
 
   expect(errors).toEqual([]);
 });
 
 /**
- * The live adapter, as the page holds it.
+ * The character visuals the live adapter holds, as it reports them.
  *
- * `__rbr2__.renderer` is the `GameHandle` getter in `apps/web/src/boot.ts`, which returns the *current* adapter
- * — the same one a D-714 rebuild would swap. Only the report is read here: since PLY-005 row 13 the page names
- * its own characters, so no spec calls `createOrUpdateEntity` any more. `characterVisualReport` deliberately is
- * not on `IRenderer` — it is a `ThreeRenderer` accessor the shell reads structurally, exactly as boot's own
- * character report does, so it is optional here too and a renderer without one reads as `null` rather than as a
- * failure.
+ * `characterVisualReport` deliberately is not on `IRenderer` — it is a `ThreeRenderer` accessor the shell reads
+ * structurally, exactly as boot's own character report does, so it is optional here too and a renderer without one
+ * reads as `null` rather than as a failure.
+ */
+interface CharacterVisualReport {
+  readonly source: boolean;
+  readonly placement: string;
+  readonly instances: number;
+  readonly rigInstanceCount: number;
+  readonly fallbacks: readonly {
+    readonly entityId: string | null;
+    readonly assetId: string;
+    readonly reason: string;
+    readonly detail: string;
+  }[];
+}
+
+/**
+ * The page's own view of its characters: the live adapter, and the crowd.
+ *
+ * Both are on the `GameHandle` that `apps/web/src/boot.ts` publishes — the renderer is the *current* adapter, the
+ * same one a D-714 rebuild would swap (`boot.ts:145` behind the getter at `:1851`), and `crowd` is the `CrowdSystem`
+ * boot registers on the fixed loop (`boot.ts:190`), which is also the object the `crowd:` overlay is built from. Since
+ * CRWD-002 the crowd is the reason the renderer's counts are not the pack's counts, so a page-character gate that
+ * reads one without the other is reading a moving target. Only reads happen here: since PLY-005 row 13 the page names
+ * its own characters, so no spec calls `createOrUpdateEntity` any more.
+ *
+ * The crowd is read through `snapshot()` rather than a per-entity lookup: `CrowdSystem` offers `snapshot()`,
+ * `entityIds()` and `setActive()` (`packages/game-core/src/crowd/crowd-system.ts:153-160`), and the member record
+ * carries the body the zone's seed dealt that student directly, as `bodyAssetId` (`:92`). The renderer's entity table
+ * is not where the seed lives, and reading bodies off visuals would make this check agree with the thing it audits.
  *
  * Read through a cast rather than `smoke.spec.ts`'s `declare global`: that declaration types the handle as the
  * slice *it* reads, and a second `var __rbr2__` in the same program would be a redeclaration, not a widening.
  */
-interface CharacterRendererHandle {
-  characterVisualReport?(): {
-    readonly source: boolean;
-    readonly placement: string;
-    readonly instances: number;
-    readonly rigInstanceCount: number;
-    readonly fallbacks: readonly {
-      readonly entityId: string | null;
-      readonly assetId: string;
-      readonly reason: string;
-      readonly detail: string;
-    }[];
+interface CharacterPageHandle {
+  characterVisualReport?(): CharacterVisualReport | undefined;
+  crowd?: {
+    snapshot(): {
+      readonly members: readonly { readonly id: string; readonly bodyAssetId: string | null }[];
+    };
   };
+}
+
+/** What one tick of the page says about its characters. */
+interface PageCharacterState {
+  /** The adapter's own counts, or `null` when it cannot answer. */
+  readonly report: CharacterVisualReport | null;
+  /** The body every live crowd member is wearing, in member order — repeats kept, since they are the point. */
+  readonly bodies: readonly string[];
+  /** The `chars:` segment of the `?debug=1` overlay, trimmed. */
+  readonly overlayChars: string;
+}
+
+/**
+ * The panel, the adapter's report and the live crowd, read in one tick of the page.
+ *
+ * CRWD-002 made those three move together: students are admitted over D-749's window, so a case that read the
+ * overlay in one call and the report in another was comparing two different crowds. One `evaluate` reads all three,
+ * and the crowd half is `snapshot().members` — one entry per student currently walking, in member order, each
+ * carrying the body the zone's seed dealt it (`crowd-system.ts:85-92`). Members whose body is `null` — a pack with
+ * no crowd-tagged record — are dropped, since the shell renders those with the pack's head rather than a body.
+ */
+function readCharacterState(page: Page): Promise<PageCharacterState> {
+  return page.evaluate(() => {
+    const handle = (
+      globalThis as unknown as {
+        __rbr2__?: { renderer?: CharacterPageHandle; crowd?: CharacterPageHandle["crowd"] };
+      }
+    ).__rbr2__;
+    const panel = document.querySelector("#debug-root")?.textContent ?? "";
+    return {
+      report: handle?.renderer?.characterVisualReport?.() ?? null,
+      bodies: (handle?.crowd?.snapshot().members ?? [])
+        .map((member) => member.bodyAssetId)
+        .filter((bodyAssetId): bodyAssetId is string => typeof bodyAssetId === "string"),
+      overlayChars: /chars:[^|]*/.exec(panel)?.[0]?.trim() ?? "",
+    };
+  });
+}
+
+/** What {@link visualVerdict} returns when the panel, the report and the crowd agree. */
+const HEALTHY = "healthy";
+
+/**
+ * The character visuals a healthy page holds: one instance per bound record plus one per live student, and the same
+ * number riding the camera rig.
+ *
+ * Two counts, not one, because the panel prints two (`characterOverlaySegment` in `apps/web/src/boot.ts` prints
+ * `rigInstanceCount` as "rigs" and `instances` as "instances") even though both count *instances* — the first the ones
+ * attached to the rig anchor, the second every character in the scene graph. Under the camera-rig placement this app
+ * configures, which row 13's own case asserts from the report, every character is attached and the two agree.
+ *
+ * CRWD-002 (D-761, CR-5-5) is why the total is no longer the pack's own count of bound records: the crowd pool is
+ * three bodies and students draw from it, but a shared body saves geometry and draw calls, not attachments. That is
+ * why `crowdBodies` is one entry per live member here rather than a set, and why the distinct-asset claim belongs to
+ * `characterAssetStats().assets` and to `crowd-variant-visuals.test.ts`, not to this count. The bound ids are asset
+ * ids — no pack record overrides `assetId`, and case one pins the bound set to the manifest's ids, which is what makes
+ * counting them as assets honest.
+ */
+function expectedVisualCounts(
+  boundAssetIds: readonly string[],
+  crowdBodies: readonly string[],
+): { rigs: number; instances: number } {
+  const characters = boundAssetIds.length + crowdBodies.length;
+  return { rigs: characters, instances: characters };
+}
+
+/**
+ * Whether one tick of the page tells a consistent story about its characters — `HEALTHY`, or the sentence naming
+ * which of its authorities disagreed.
+ *
+ * A verdict string rather than a boolean, so a timing-out poll says *what* moved — the panel's counts, the adapter's
+ * counts, a body outside the crowd pool, a crowd that never arrived, a fallback nobody was owed — rather than
+ * printing two snapshots of a crowd that was never meant to be pinned as a fixed set.
+ */
+function visualVerdict(
+  state: PageCharacterState,
+  boundAssetIds: readonly string[],
+  crowdAssetIds: readonly string[],
+): string {
+  if (state.report === null) {
+    return "the renderer answered characterVisualReport() with nothing";
+  }
+  if (state.bodies.length === 0) {
+    return "the crowd has admitted nobody yet, so nothing here has exercised the three bodies";
+  }
+  for (const body of state.bodies) {
+    if (!crowdAssetIds.includes(body)) {
+      return `the crowd is wearing ${body}, outside the pack's crowd pool of ${crowdAssetIds.join(", ")}`;
+    }
+  }
+  const counts = expectedVisualCounts(boundAssetIds, state.bodies);
+  const segment = `${String(counts.rigs)} rigs · ${String(counts.instances)} instances`;
+  if (!state.overlayChars.includes(segment)) {
+    return (
+      `the panel says "${state.overlayChars}" where the pack and the live crowd say "chars: ${segment}" ` +
+      `(live bodies: ${state.bodies.join(", ")})`
+    );
+  }
+  if (state.report.rigInstanceCount !== counts.rigs || state.report.instances !== counts.instances) {
+    return (
+      `the renderer holds ${String(state.report.rigInstanceCount)} rigs · ${String(state.report.instances)} ` +
+      `instances where the pack and the live crowd say ${segment} (live bodies: ${state.bodies.join(", ")})`
+    );
+  }
+  if (state.report.fallbacks.length > 0) {
+    return `a character fell back: ${state.report.fallbacks
+      .map((entry) => `${entry.entityId ?? "(unbound)"} -> ${entry.assetId} (${entry.reason})`)
+      .join(", ")}`;
+  }
+  return HEALTHY;
 }
 
 test("a booted page fetches its own characters and builds every one from the served bytes", async ({
@@ -349,78 +490,94 @@ test("a booted page fetches its own characters and builds every one from the ser
 
   await bootPinned(page);
 
-  const readReport = () =>
-    page.evaluate(
-      () =>
-        (globalThis as unknown as { __rbr2__: { renderer: CharacterRendererHandle } }).__rbr2__.renderer
-          .characterVisualReport?.() ?? null,
-    );
-
   // P5-8: this case used to open with `expect(assetRequests).toEqual([])` — "nothing asks for a character until
   // something names one" — which was only true while row 13 was undone, and continued by hand-sending a
   // `char.roger` descriptor through `__rbr2__.renderer`. Boot now names one entity per bound record
-  // (`bootCharacters` in `apps/web/src/boot.ts`), so what is asserted is the page's own entitlement: each bound
-  // character's `_body_base` glb and its `_binder` sidecar, and nothing else.
-  // Each bound character's `_body_base` glb and its `_binder` sidecar, and nothing else — plus the crowd-tagged
-  // record, which CRWD-001 binds for the students. `assets/characters/manifest.json` ships no bundle for it
-  // (`docs/packets/CRWD-001.md` **F-2**), so those two urls answer with the SPA shell: the *request* is still the
-  // page's own and belongs in this list, and the failed build is asserted as a named fallback below.
-  const wanted = [...new Set([...boundCharacterIds(), ...crowdTaggedCharacterIds()])]
-    .flatMap((assetId) => {
-      const paths = assetPathsFor(assetId);
-      return [paths.glb, paths.binder];
-    })
-    .sort();
-  const bound = boundCharacterIds().length;
+  // (`bootCharacters` in `apps/web/src/boot.ts`) and one per live student (CRWD-001, in the three bodies CRWD-002
+  // authored), so what is asserted is the page's own entitlement: the `_body_base` glb and `_binder` sidecar of every
+  // character it actually holds, and nothing outside the bound + crowd pool.
+  //
+  // That entitlement has a floor and a ceiling, and only the floor is knowable from the pack: the bound pairs are owed
+  // whoever is walking, while a crowd body becomes owed the moment a student is wearing it — `char.generic_student_b`
+  // is legitimately never fetched on a route whose seed draws the other two. So both are read from the page, and
+  // `ceiling` (every path the manifest ships for a bound or crowd record) is what stops a manifest-wide fetch, or a
+  // fourth body, from passing as "the page asked for it".
+  const boundAssets = boundCharacterIds();
+  const crowdAssets = crowdTaggedCharacterIds();
+  const pathsFor = (assetIds: readonly string[]): string[] =>
+    assetIds
+      .flatMap((assetId) => {
+        const paths = assetPathsFor(assetId);
+        return [paths.glb, paths.binder];
+      })
+      .sort();
+  const ceiling = pathsFor([...new Set([...boundAssets, ...crowdAssets])]);
 
-  // Polled, not slept: two fetches per character plus a glTF parse each, on a software GL stack. A timeout here
-  // means the bytes are served (case one) and the loader or the rig did something with them wrong — exactly what
-  // this case exists to catch.
+  // Polled, not slept: two fetches per character plus a glTF parse each, on a software GL stack. A timeout here means
+  // the bytes are served (case one) and the loader or the rig did something with them wrong — exactly what this case
+  // exists to catch. Every clause is checked *inside* the poll, against the tick it read: students are admitted while
+  // this runs, so a fetch list read after the poll could already owe a body the poll never saw.
   await expect
-    .poll(() => [...new Set(assetRequests)].sort().join(","), { timeout: 30_000 })
-    .toBe(wanted.join(","));
+    .poll(
+      async () => {
+        const state = await readCharacterState(page);
+        const asked = [...new Set(assetRequests)];
+        const missing = pathsFor([...new Set([...boundAssets, ...state.bodies])]).filter(
+          (path) => !asked.includes(path),
+        );
+        if (missing.length > 0) {
+          return `the page has not fetched ${missing.join(", ")} yet (live bodies: ${state.bodies.join(", ")})`;
+        }
+        const stray = [...new Set(asked.filter((path) => !ceiling.includes(path)))].sort();
+        if (stray.length > 0) {
+          return `the page fetched outside the bound + crowd set: ${stray.join(", ")}`;
+        }
+        return visualVerdict(state, boundAssets, crowdAssets);
+      },
+      { timeout: 45_000 },
+    )
+    .toBe(HEALTHY);
 
-  await expect
-    .poll(async () => (await readReport())?.instances ?? 0, { timeout: 30_000 })
-    .toBe(bound);
-
-  const report = await readReport();
+  const state = await readCharacterState(page);
+  const report = state.report;
   expect(report).not.toBeNull();
   // The two options `createRendererAdapter` is the only place in the repository that sets
   // (`createRendererAdapter` in `apps/web/src/renderer-setup.ts`), seen from the other side of a real mount.
   expect(report?.source, "the game's default character asset source is configured").toBe(true);
   expect(report?.placement, "apps/web asks for camera-rig placement").toBe("camera-rig");
-  // One rig per bound character, because the two bound records wear two distinct assets. A third record wearing
-  // an asset already in use would read here as fewer rigs than instances — the distinction the panel prints.
-  expect(report?.rigInstanceCount, "one rig per distinct bound asset").toBe(bound);
-  expect(report?.instances).toBe(bound);
-  // Not `toEqual([])`: the students are bound too, and the bundle they were given has no bytes (**F-2**), so they
-  // land on the named box fallback. What stays true, and what this line exists to catch, is that *nobody else* does.
-  const crowdAssets = crowdTaggedCharacterIds();
-  expect([...new Set((report?.fallbacks ?? []).map((entry) => entry.assetId))].sort()).toEqual(crowdAssets);
-  for (const entry of report?.fallbacks ?? []) {
-    expect(entry.entityId ?? "", JSON.stringify(entry)).toMatch(/^crowd\./);
-  }
+  // One instance per character the page holds — one per bound record plus one per live student — and the same number
+  // attached to the camera rig. CRWD-002 is why this is no longer the two the case pinned by hand: six students
+  // walking is six more instances and six more rig attachments, whether they wear one body or three, because rig
+  // sharing is a geometry and draw-call story, not a count of visuals.
+  const counts = expectedVisualCounts(boundAssets, state.bodies);
+  expect(report?.instances, `live crowd members: ${state.bodies.join(", ")}`).toBe(counts.instances);
+  expect(report?.rigInstanceCount, "every character instance rides the camera rig").toBe(counts.rigs);
+  // `toEqual([])`, at last: CRWD-001 had to tolerate its students falling back because the one crowd record it bound
+  // shipped without a bundle (**F-2**). Every character this page holds now has committed bytes behind it (case one),
+  // so a fallback here is a regression rather than a known gap — the verdict above already demanded an empty list.
+  expect(report?.fallbacks ?? [], JSON.stringify(report ?? {})).toEqual([]);
 
   // Exactly the files the assets are made of, in the layout the manifest names — the Network-panel half of the
   // packet's step 2, and the reason case one's byte check is not the whole story: that proves the urls answer,
-  // this proves the loader is the thing that asked for them.
-  expect([...new Set(assetRequests)].sort()).toEqual(wanted);
+  // this proves the loader is the thing that asked for them. The poll bounded this list from both sides a tick ago;
+  // these lines just name the files in a failure instead of leaving it to a diff.
+  const asked = [...new Set(assetRequests)].sort();
+  for (const path of pathsFor([...new Set([...boundAssets, ...state.bodies])])) {
+    expect(asked, `the page never fetched ${path}`).toContain(path);
+  }
+  expect(asked.every((path) => ceiling.includes(path)), `the page fetched ${asked.join(", ")}`).toBe(true);
 
-  // The same counts on the panel a human reads, in the shell's own words (`characterOverlaySegment` in
-  // `apps/web/src/boot.ts`) — plural forms included, which is why this asserts the shell's string rather than a
-  // looser pattern that would survive the shell's wording changing.
-  await expect(page.locator("#debug-root")).toContainText(
-    `chars: ${String(bound)} rigs · ${String(bound)} instances`,
-  );
+  // The panel's own `chars:` line — the counts a human reads, in the shell's exact words
+  // (`characterOverlaySegment` in `apps/web/src/boot.ts`, plural forms included) — was asserted by that same verdict,
+  // against the crowd the page held at that tick.
 
   test.info().annotations.push({
     type: "note",
     description:
-      `Booted page, no hand-send: bound records ${boundCharacterIds().join(", ")}; report ` +
-      `${String(report?.rigInstanceCount)} rigs / ${String(report?.instances)} instances / ` +
-      `${String(report?.fallbacks.length ?? 0)} fallbacks; the page fetched ` +
-      `${[...new Set(assetRequests)].sort().join(", ")}.`,
+      `Booted page, no hand-send: bound records ${boundAssets.join(", ")}; live crowd bodies ` +
+      `${state.bodies.join(", ") || "(none)"}; report ${String(report?.rigInstanceCount)} rigs / ` +
+      `${String(report?.instances)} instances / ${String(report?.fallbacks.length ?? 0)} fallbacks; the page fetched ` +
+      `${asked.join(", ")}.`,
   });
 
   expect(errors).toEqual([]);
@@ -448,30 +605,44 @@ test("an unreachable character tree names every bound character instead of falli
 
   await bootPinned(page);
 
-  const readReport = () =>
-    page.evaluate(
-      () =>
-        (globalThis as unknown as { __rbr2__: { renderer: CharacterRendererHandle } }).__rbr2__.renderer
-          .characterVisualReport?.() ?? null,
-    );
-
-  // Distinct asset ids rather than one entry per fallback: with the crowd bound, several *entities* wear one record,
-  // so the claim asserted is "every character the page binds is named" — the placed and player records plus the
-  // crowd-tagged one (**F-2** is why the students are the ones with nothing to load).
-  const namedAssets = [...new Set([...boundCharacterIds(), ...crowdTaggedCharacterIds()])].sort();
+  // Distinct asset ids rather than one entry per fallback: several *entities* wear one record, so the claim asserted
+  // is "every character the page holds is named". CRWD-002 made the crowd half of that set live rather than fixed —
+  // which of the three bodies a route draws depends on who is walking, and the fourth case cannot know the pack's
+  // whole pool is on screen. So the assertion is a floor and a ceiling: the bound records are always named, and
+  // nothing outside bound ∪ crowd may be.
+  const boundAssets = boundCharacterIds();
+  const crowdAssets = crowdTaggedCharacterIds();
   await expect
     .poll(
-      async () =>
-        [...new Set((await readReport())?.fallbacks.map((entry) => entry.assetId) ?? [])].sort(),
-      {
-        timeout: 30_000,
+      async () => {
+        const seen = [
+          ...new Set((await readCharacterState(page)).report?.fallbacks.map((entry) => entry.assetId) ?? []),
+        ].sort();
+        const missing = boundAssets.filter((id) => !seen.includes(id));
+        if (missing.length > 0) {
+          return `not named as a fallback yet: ${missing.join(", ")} (named: ${seen.join(", ") || "none"})`;
+        }
+        const stranger = seen.filter((id) => !boundAssets.includes(id) && !crowdAssets.includes(id));
+        if (stranger.length > 0) {
+          return `named a fallback outside the bound + crowd set: ${stranger.join(", ")}`;
+        }
+        return HEALTHY;
       },
+      { timeout: 30_000 },
     )
-    .toEqual(namedAssets);
+    .toBe(HEALTHY);
 
-  const report = await readReport();
+  const state = await readCharacterState(page);
+  const report = state.report;
   // Nothing was built: the box fallback draws the entity's descriptor, it does not produce rig instances.
   expect(report?.instances ?? 0, JSON.stringify(report ?? {})).toBe(0);
+  // The crowd's share, from the same tick the crowd was read: every body a student is wearing is named. This is the
+  // half CRWD-001 could not assert this way — its students all wore one asset-less record — and the half that would
+  // have been wrong to pin to the whole pool: a body nobody drew stays un-named, correctly.
+  const named = [...new Set(report?.fallbacks.map((entry) => entry.assetId) ?? [])];
+  for (const body of state.bodies) {
+    expect(named, `${body} is worn by a live student and was never named`).toContain(body);
+  }
   for (const entry of report?.fallbacks ?? []) {
     // Named rather than swallowed. `reason` is the adapter's taxonomy and `detail` the sentence boot's
     // degradation line carries; which value a blocked url lands on is the deployment's business, being non-empty
@@ -481,17 +652,17 @@ test("an unreachable character tree names every bound character instead of falli
   }
 
   // The panel says it too. The shell names the first fallback and counts the rest, so the arithmetic asserted here is
-  // the segment's own: the count it prints, the one name it prints, and `+N more` for the remainder. It is *not*
-  // `boundCharacterIds().length` any more, because with the crowd bound the number of entities that fell back is the
-  // bound records plus one per live student — and students arrive and retire while this case runs.
-  const segment =
-    (((await page.locator("#debug-root").textContent()) ?? "").match(/chars:[^|]*/) ?? [""])[0] ?? "";
+  // the segment's own: the count it prints, the name(s) it prints, and `+N more` for the remainder. The count's floor
+  // is the bound records — with the crowd bound, the exact number is the bound records plus one per live student, and
+  // students arrive and retire while this case runs, so the crowd's share is asserted where it can be named (above)
+  // rather than counted here.
+  const segment = state.overlayChars;
   const printed = /· (\d+) fallbacks \(/.exec(segment);
   expect(printed, `panel segment: ${segment}`).not.toBeNull();
   const printedCount = Number(printed?.[1] ?? "0");
-  expect(printedCount, `panel segment: ${segment}`).toBeGreaterThanOrEqual(namedAssets.length);
-  const namedOnPanel = namedAssets.filter((id) => segment.includes(id));
-  expect(namedOnPanel, `the overlay names none of ${namedAssets.join(", ")}: ${segment}`).not.toHaveLength(0);
+  expect(printedCount, `panel segment: ${segment}`).toBeGreaterThanOrEqual(boundAssets.length);
+  const namedOnPanel = [...new Set([...boundAssets, ...state.bodies])].filter((id) => segment.includes(id));
+  expect(namedOnPanel, `the overlay names none of ${[...boundAssets, ...state.bodies].join(", ")}: ${segment}`).not.toHaveLength(0);
   expect(segment, `panel segment: ${segment}`).toContain(`+${String(printedCount - 1)} more`);
 
   expect(errors).toEqual([]);

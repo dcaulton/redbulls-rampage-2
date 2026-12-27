@@ -169,7 +169,7 @@ describe('inspectRecord: the schema gate, and one error per rejection', () => {
   });
 });
 
-describe('resolveGenericBases: the generic tier is one body (06:81)', () => {
+describe('resolveGenericBases: the generic tier shares one body and says out loud when it does not (06:81)', () => {
   it('lets two records that agree share one asset', () => {
     const { issues, buildable } = resolveGenericBases([
       candidate('char.fixture_generic', GENERIC_PREFAB),
@@ -182,23 +182,29 @@ describe('resolveGenericBases: the generic tier is one body (06:81)', () => {
     ]);
   });
 
-  it('refuses a second generic body and names the one that owns the shared body', () => {
+  it('reports a second generic body as a warning and ships it anyway (CRWD-002 / CR-5-5)', () => {
     const divergent = {
       ...GENERIC_PREFAB,
       proportions: { ...GENERIC_PREFAB.proportions, hipWidthMetres: 1.8 },
     };
-    const { issues, buildable } = resolveGenericBases([
+    const { issues, warnings, buildable } = resolveGenericBases([
       candidate('char.zzz_generic', GENERIC_TWIN_PREFAB),
       candidate('char.aaa_generic', GENERIC_PREFAB),
       candidate('char.mmm_divergent', divergent),
     ]);
-    expect(issues).toHaveLength(1);
-    expect(issues[0]).toMatchObject({ record: 'char.mmm_divergent', path: 'proportions' });
-    expect(issues[0]?.message).toMatch(/owned by char\.aaa_generic/);
-    expect(issues[0]?.message).toMatch(/the generic tier is one \.glb/);
-    // Lowest content id wins the body, so the choice never depends on walk order.
+    // The refusal was CHRP-002's answer to a divergence nobody had authorised. D-761 and CR-5-5 authorise
+    // three student bodies whose proportions differ on purpose, so the converter's job is now to say so out
+    // loud and spend the second `.glb`: the audit trail is the line, not a non-zero exit.
+    expect(issues).toEqual([]);
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatchObject({ record: 'char.mmm_divergent', path: 'proportions' });
+    expect(warnings[0]?.message).toMatch(/owned by char\.aaa_generic/);
+    expect(warnings[0]?.message).toMatch(/second generic \.glb/);
+    // Lowest content id still owns the shared body, so the choice never depends on walk order, and every
+    // record builds: agreement shares one asset, divergence costs a second one.
     expect(buildable.map((entry) => entry.record.id)).toEqual([
       'char.aaa_generic',
+      'char.mmm_divergent',
       'char.zzz_generic',
     ]);
   });

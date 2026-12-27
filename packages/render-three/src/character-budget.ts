@@ -88,12 +88,14 @@ export interface CharacterTierBudget {
 }
 
 /**
- * The count CHRP-003 committed (`assets/characters/manifest.json`): `char.roger` and
- * `char.generic_hall_monitor`. Every tier carries it because there is nothing to cut — the
- * generic tier is one shared body plus toggles. A third committed asset must revisit this
- * number, and `character-budget.test.ts` is the thing that will complain when one appears.
+ * What is committed to `assets/characters/manifest.json`: `char.roger`, the shared authority body
+ * `char.generic_hall_monitor`, and the three crowd bodies CRWD-002 (D-761, CR-5-5) authored as
+ * `char.generic_student_a|b|c`. Every tier carries it because there is nothing to cut — the generic
+ * tier is one shared body plus toggles, and the crowd's three bodies are what make it read as a crowd
+ * rather than a clone line. A further committed asset must revisit this number, and
+ * `character-budget.test.ts` is the thing that will complain when one appears.
  */
-const SHIPPED_CHARACTER_ASSETS = 2;
+const SHIPPED_CHARACTER_ASSETS = 5;
 
 /** The mobile attachment set (M5): cap and hair survive, apron and backpack do not. */
 const MOBILE_ATTACHMENT_PIECES = CHARACTER_ATTACHMENT_PIECES.filter(

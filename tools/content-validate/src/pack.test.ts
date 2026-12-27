@@ -434,7 +434,11 @@ describe("validateContentRoot — character placement (PLY-005)", () => {
     // BARK-001 moves it by fourteen: twelve records (five barks, seven cues) plus the two wrapped documents
     // holding them, which the walker meets as objects too — the same reason `props.json`'s document counts.
     // None of the fourteen is a placement, so the canary above still reads clean at the new number.
-    expect(report.recordCount).toBe(472);
+    //
+    // CRWD-002 moves it by fifty-four: three crowd records (`char.generic_student_a|b|c`, CR-5-5) at eighteen
+    // objects each — the record plus everything nested in it, which is what `char.generic_student` already
+    // weighs. None of the three is a placement, so the canary above still reads clean at the new number.
+    expect(report.recordCount).toBe(526);
     expect(
       errorsOf(report)
         .filter((issue) => issue.message.includes("placement."))
@@ -898,7 +902,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       // point at. Records, not files — each kind is one wrapped document here, as with `cutscene.`.
       "bark.": 5,
       // 1 → 5 in CHAR-004: `char.` counts records, not files, so the two new files add four.
-      "char.": 5,
+      // 5 → 8 in CRWD-002 (CR-5-5, D-761): the three crowd bodies are three records, and a record with its
+      // own proportions is the unit the crowd deals over — see the pool assertion in the CHAR-004 block.
+      "char.": 8,
       "cue.": 7,
       // 1 → 2 in CUT-002: `cutscene.pause_catch` is the pack's second timeline. Records, not files —
       // each cutscene file here happens to hold exactly one.
@@ -973,7 +979,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // 34 → 60 in WRLD-003: the twenty-six containment records (floor slabs, perimeter walls, strip
     // floors) each need their own label, so the arithmetic is now 2 zones + 52 props + 1 flag + 5
     // characters.
-    expect(labels).toHaveLength(60); // 2 zones + 52 props + 1 flag + 5 characters
+    // 60 → 63 in CRWD-002: the three crowd bodies (CR-5-5) are three more records, and a shared body is not
+    // a shared label — the overlay names whichever one a lane was dealt.
+    expect(labels).toHaveLength(63); // 2 zones + 52 props + 1 flag + 8 characters
     for (const label of labels) expect(label).toMatch(/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/);
     expect(new Set(labels).size).toBe(labels.length);
   });
@@ -1341,23 +1349,45 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     ]);
   };
 
-  it("ships 06:191's four generic roles in the two files 07:275-276 names", () => {
+  it("ships 06:191's four generic roles, in the two files 07:275-276 names, plus three crowd bodies", () => {
     expect(genericCharacters.map((character) => character.id)).toEqual([
       "char.generic_teacher",
       "char.generic_hall_monitor",
       "char.generic_principal",
       "char.generic_student",
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
     ]);
     // Four roles, not five: 06:191 files the vice principal and the principal as one line, 02:32 and
     // 02:33 give them an identical Role column, and in a tier where a role is a record and an individual
     // is a variant, two offices are two variants of one record.
     expect(genericAuthorities, "07:275's file carries the three authority rows").toHaveLength(3);
-    expect(genericStudents.map((character) => character.id)).toEqual(["char.generic_student"]);
+    // CR-5-5's three crowd bodies go in 07:276's student file, after the shared-body row they were cloned
+    // from. The order is load-bearing further than it looks: D-761's seed deals bodies over pool order, and
+    // the pool is these records in pack order, so reshuffling them here reshuffles who stands next to whom.
+    expect(genericStudents.map((character) => character.id)).toEqual([
+      "char.generic_student",
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
+    ]);
+    // The pool the shell boots is exactly these three, in this order — read off `tags`, which is the field
+    // D-761's "three generic bodies × N" assigns this job to. `char.generic_student` is not in it: it lost
+    // the tag in CRWD-002 because it owns no body of its own, and a lane dealt to it would be a lane dealt
+    // to the authority trio's `.glb` wearing a student's name.
+    const crowdPool = genericCharacters
+      .filter((character) => (character.tags ?? []).includes("crowd"))
+      .map((character) => character.id);
+    expect(crowdPool).toEqual(["char.generic_student_a", "char.generic_student_b", "char.generic_student_c"]);
     expect(genericCharacters.map((character) => character.debugLabel)).toEqual([
       "GENERIC_TEACHER",
       "GENERIC_HALL_MONITOR",
       "GENERIC_PRINCIPAL",
       "GENERIC_STUDENT",
+      "GENERIC_STUDENT_A",
+      "GENERIC_STUDENT_B",
+      "GENERIC_STUDENT_C",
     ]);
     for (const character of genericCharacters) {
       const block = genericPrefab(character);
@@ -1379,7 +1409,7 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     }
   });
 
-  it("keeps one byte-identical body across the tier — the record behind charpipe's single .glb", () => {
+  it("keeps one byte-identical body across the sharing records, and one authored body per crowd record", () => {
     // The contract this packet creates. builder.ts's `genericBaseKey` hashes `rig + proportions + slots`,
     // and every record landing on one key shares the .glb the lowest-sorted record owns (today
     // `char.generic_hall_monitor`), so the data — not the tool — is what guarantees 06:193's "shared
@@ -1390,14 +1420,47 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // into that one shared file (20 nodes, three of them wardrobe), so two generics with different
     // attachments would share a .glb that only fits one of them — the tool cannot see that disagreement
     // and neither can the tier's budget. This line can.
+    //
+    // CRWD-002 narrows the claim rather than weakening it. The sharing records — the authority trio plus
+    // `char.generic_student` — still land on exactly one key. The three crowd bodies are meant to be three
+    // keys, because D-761's "three generic bodies × N" cannot be bought with a draw on one mesh; what they
+    // share is everything the base key does *not* hash (rig, version, slots, attachments, stance, clips), so
+    // the tier costs four `.glb`s and not twenty-four figures' worth of them.
+    const isCrowdBody = (character: ShippedCharacter) => (character.tags ?? []).includes("crowd");
+    const sharing = genericCharacters.filter((character) => !isCrowdBody(character));
     expect(
-      [...new Set(genericCharacters.map(sharedBaseKey))],
-      "version, tier, rig, proportions, slots and attachments match across all four records",
+      [...new Set(sharing.map(sharedBaseKey))],
+      "version, tier, rig, proportions, slots and attachments match across the four sharing records",
     ).toHaveLength(1);
+    expect(sharing.map((character) => character.id)).toEqual([
+      "char.generic_teacher",
+      "char.generic_hall_monitor",
+      "char.generic_principal",
+      "char.generic_student",
+    ]);
+    const crowdBodies = genericCharacters.filter(isCrowdBody);
+    expect(
+      [...new Set(crowdBodies.map(sharedBaseKey))],
+      "three crowd bodies, three base keys — one `.glb` each",
+    ).toHaveLength(3);
+    // And the only thing a crowd body may differ from the shared body in is `proportions`. Rig, version,
+    // slots and attachments are the tier's, so the three bodies still share their skeleton and their
+    // wardrobe nodes, and a variant drawn across bodies stays wearable.
+    const sharedBaseKeySansProportions = (character: ShippedCharacter): string => {
+      const block = genericPrefab(character);
+      return JSON.stringify([block.version, block.tier, block.rig, block.slots, block.attachments]);
+    };
+    const sharedSansProportions = sharedBaseKeySansProportions(must(sharing[0], "a sharing record"));
+    for (const character of crowdBodies) {
+      expect(
+        sharedBaseKeySansProportions(character),
+        `${character.id}: a crowd body is the tier's body with its own proportions, nothing else`,
+      ).toBe(sharedSansProportions);
+    }
     const first = must(genericCharacters[0], "the first generic record");
     expect(
       genericCharacters.map((character) => JSON.stringify(character.stance)),
-      "one capsule and one mass, because one body stands in all four",
+      "one capsule and one mass, because one collision body stands in all seven",
     ).toEqual(genericCharacters.map(() => JSON.stringify(first.stance)));
     expect(
       [...new Set(genericCharacters.map((character) => JSON.stringify(character.animationClips)))],
@@ -1413,16 +1476,21 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     }
   });
 
-  it("splits the four roles by variation menu, not by body (06:192)", () => {
+  it("splits the roles by variation menu, and the crowd by body as well (06:192)", () => {
     // "Distinguishable by role at a glance" has to be bought from `variation` and `tags`, since the body
     // is shared by construction. docs/ws2/05's `variation` block publishes the shape and the three
     // attachment sets the pack allows; the numeric bounds below are this packet's Deliverable section.
     // CHAR-002's loop already checks varySlots ⊆ slots − skin and attachSets ⊆ declared pieces.
     const allowedAttachSets = ["hair", "cap", "backpack,cap"];
-    const student = must(
-      genericCharacters.find((character) => character.id === "char.generic_student"),
-      "char.generic_student",
-    );
+    const tagged = (character: ShippedCharacter, tag: string) => (character.tags ?? []).includes(tag);
+    // The crowd is a tag, not an id: CRWD-002's three bodies are the crowd, and a test keyed to one
+    // student id would have to be rewritten the first time Content adds a fourth body.
+    const crowd = genericCharacters.filter((character) => tagged(character, "crowd"));
+    expect(crowd.map((character) => character.id)).toEqual([
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
+    ]);
     for (const character of genericCharacters) {
       const menu = must(genericPrefab(character).variation, `${character.id} \`variation\``);
       expect(menu.heightScaleRange[0], `${character.id}: height menu bottom`).toBeGreaterThanOrEqual(0.85);
@@ -1436,7 +1504,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       for (const set of sets) {
         expect(allowedAttachSets, `${character.id}: ${set} is one of docs/ws2/05's published sets`).toContain(set);
       }
-      if (character.id === student.id) {
+      // Teens against adults, read off the `student` tag the crowd bodies carry as well — 02:34's row
+      // against 02:30-33's, and CRWD-002's bodies are 02:34's crowd, not a new roster line.
+      if (tagged(character, "student")) {
         expect(sets, "students, and only students, carry a backpack").toContain("backpack,cap");
         expect(menu.heightScaleRange[1], "02:34's crowd is teens, so it stops short of the adults").toBeLessThanOrEqual(1.05);
       } else {
@@ -1444,10 +1514,35 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
         expect(menu.heightScaleRange[0], "02:30-33 are adults, so none shrinks to a teen's floor").toBeGreaterThanOrEqual(0.95);
       }
     }
+    const menuWidth = (character: ShippedCharacter) =>
+      must(genericPrefab(character).variation, "menu").maxVariants;
+    // The menu-width story inverts in CRWD-002, and the inversion is the point. `char.generic_student`
+    // still carries the tier's widest menu because it is the one student record whose individuality is still
+    // a draw on a shared body. The three crowd bodies carry the narrowest menu the schema allows — one —
+    // because each *is* an individual: D-761's variety is bought with three `.glb`s and the draw is over
+    // bodies, so a wide per-body menu would spend RNDR-002's material-clone cap on variety the mesh already
+    // delivers. `char.generic_student` keeps the crowd's old 12 because it is still the speaker of the
+    // pack's crowd barks (barks/prank_reactions.json) — a record the shell never loads.
+    expect(crowd.map(menuWidth), "one authored body, one variant").toEqual([1, 1, 1]);
     expect(
-      must(genericPrefab(student).variation, "crowd menu").maxVariants,
-      "the crowd is the only role that can approach 06:386's per-zone cap, so it has the widest menu",
-    ).toBe(Math.max(...genericCharacters.map((c) => must(genericPrefab(c).variation, "menu").maxVariants)));
+      menuWidth(must(genericCharacters.find((character) => character.id === "char.generic_student"), "student")),
+      "the shared-body student keeps the tier's widest menu, and it is wider than any crowd body's",
+    ).toBe(Math.max(...genericCharacters.map(menuWidth)));
+    for (const character of crowd) {
+      // And the crowd still gets the teen height menu D-761 hands to the renderer as `heightScaleRange` —
+      // the shell reads it off the first crowd record, so all three carrying the same interval is what
+      // makes that read meaningful.
+      expect(
+        must(genericPrefab(character).variation, "variation").heightScaleRange,
+        `${character.id} contributes to the crowd height menu`,
+      ).toEqual([0.85, 1.05]);
+    }
+    const crowdRanges = new Set(
+      crowd.map(
+        (character) => JSON.stringify(must(genericPrefab(character).variation, "variation").heightScaleRange),
+      ),
+    );
+    expect(crowdRanges.size, "the shell reads one crowd height menu, so the three records agree on it").toBe(1);
   });
 
   it("keeps the shared body inside its own capsule, and its height the sum of its parts", () => {
@@ -1571,13 +1666,17 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
         .map((character) => character.id),
     );
     // CHAR-003's line was `["char.roger"]`, and its own comment said "CHAR-004 moves it on purpose with
-    // four generic records" — this is that move. The order is file order (`generic_authorities`,
+    // four generic records" — that is CHAR-004's move, plus CRWD-002's three crowd bodies (CR-5-5), which
+    // carry prefabs because a body is what a prefab is. The order is file order (`generic_authorities`,
     // `generic_students`, `roger`) then record order within each file.
     expect(carrying).toEqual([
       "char.generic_teacher",
       "char.generic_hall_monitor",
       "char.generic_principal",
       "char.generic_student",
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
       "char.roger",
     ]);
     for (const file of characterFiles) {

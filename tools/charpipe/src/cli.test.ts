@@ -572,6 +572,9 @@ describe('formatReport', () => {
       'shared',
       'skipped',
       'stale',
+      // CRWD-002: the divergent-generic-body line moved from `issues` to here, so a script reading the
+      // report still gets one array per severity rather than one array meaning two things.
+      'warnings',
     ]);
   });
 
@@ -737,8 +740,11 @@ describe('the on-disk rejection and skip fixtures', () => {
   });
 
   it('has enough fixtures to be worth sweeping', () => {
-    expect(packsIn('failing').length).toBeGreaterThanOrEqual(15);
+    expect(packsIn('failing').length).toBeGreaterThanOrEqual(14);
     expect(packsIn('skipped')).toEqual([join(fixtureDir, 'skipped', 'no_prefab')]);
+    // `generic_body_divergent` used to sit in `failing`. CRWD-002 (D-761, CR-5-5) made a second generic
+    // body something the converter reports and builds, so it earned its own group.
+    expect(packsIn('warns')).toEqual([join(fixtureDir, 'warns', 'generic_body_divergent')]);
   });
 
   for (const pack of packsIn('failing')) {
@@ -756,19 +762,42 @@ describe('the on-disk rejection and skip fixtures', () => {
       expect(report.issues).toHaveLength(1);
       expect(ids).toContain(report.issues[0]?.record);
       expect(report.issues[0]?.message.length).toBeGreaterThan(0);
-      // Each pack is named after the single defect it carries, except the one that needs a
-      // pair to mean anything (`generic_body_divergent`: a second generic body).
-      if (ids.length === 1) expect(ids[0]).toBe(`char.${defect}`);
-      // And the rejection is surgical: exactly the one defective record fails to build,
-      // while every healthy record in the same pack still produces its pair (a defect in
-      // one character must not hold the roster hostage). `generic_body_divergent` is the
-      // only pack with more than one record — a second generic body takes two to mean
-      // anything — so it is the only one where anything is written at all.
+      // Each pack is named after the single defect it carries. The one pack that needed a pair to mean
+      // anything (`generic_body_divergent`) became a `warns` fixture once CRWD-002 stopped refusing a
+      // second generic body, so every pack swept here is a one-record pack.
+      expect(ids).toEqual([`char.${defect}`]);
+      // And the rejection is surgical: exactly the one defective record fails to build, while every
+      // healthy record in the same pack still produces its pair (a defect in one character must not hold
+      // the roster hostage). In a one-record pack that reads as "nothing was written", next line.
       expect(report.built.length).toBe(ids.length - 1);
       expect(report.shared).toEqual([]);
       expect(report.skipped).toEqual([]);
       if (report.built.length === 0) expect(existsSync(out)).toBe(false);
       expect(exitCodeOf(report)).toBe(1);
+    });
+  }
+
+  for (const pack of packsIn('warns')) {
+    const defect = basename(pack);
+    it(`builds ${defect} and says out loud what it spent`, () => {
+      const { report, out } = runPack(pack);
+      const ids = readCharRecords(pack, []).map((entry) => entry.record.id).sort();
+      expect(report.recordsFound).toBe(ids.length);
+      expect(report.problems).toEqual([]);
+      // Not an error. 06:81's one-generic-body rule became a report under D-761 / CR-5-5: the crowd is
+      // three authored student bodies, so a divergent generic base is allowed to ship and the line naming
+      // the shared body is the audit trail — not a non-zero exit.
+      expect(report.issues).toEqual([]);
+      expect(report.warnings).toHaveLength(1);
+      expect(report.warnings[0]?.record).toBe('char.b_divergent_generic');
+      expect(report.warnings[0]?.message).toMatch(/second generic \.glb/);
+      // Both bodies are spent — the shared one and the divergent one — and the report says so.
+      expect(report.built).toHaveLength(2);
+      expect(report.shared).toEqual([]);
+      expect(report.skipped).toEqual([]);
+      expect(existsSync(out)).toBe(true);
+      expect(exitCodeOf(report)).toBe(0);
+      expect(formatReport(report)).toMatch(/1 warning\(s\)/);
     });
   }
 

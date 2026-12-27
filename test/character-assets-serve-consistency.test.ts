@@ -146,9 +146,18 @@ describe("committed character assets reach the shell's publicDir", () => {
     const committed = tree(COMMITTED_ROOT);
     const served = tree(servedRoot);
     // A gate that compares two empty trees proves nothing, so the source has to be the known set.
+    // Five bodies since CRWD-002 (D-761, CR-5-5): Roger, the shared generic body, and one per crowd
+    // record. `char.generic_student` is absent on purpose — its proportions are the shared body's, so its
+    // record rides on `generic_hall_monitor`'s file instead of adding a sixth pair.
     expect([...committed.keys()].sort()).toEqual([
       "generic_hall_monitor/generic_hall_monitor_binder.json",
       "generic_hall_monitor/generic_hall_monitor_body_base.glb",
+      "generic_student_a/generic_student_a_binder.json",
+      "generic_student_a/generic_student_a_body_base.glb",
+      "generic_student_b/generic_student_b_binder.json",
+      "generic_student_b/generic_student_b_body_base.glb",
+      "generic_student_c/generic_student_c_binder.json",
+      "generic_student_c/generic_student_c_body_base.glb",
       "manifest.json",
       "roger/roger_binder.json",
       "roger/roger_body_base.glb",
@@ -205,7 +214,7 @@ describe("committed character assets reach the shell's publicDir", () => {
     expect(new Set(covered).size, "a record is claimed by two bodies").toBe(covered.length);
   });
 
-  it("keeps roger one record and one body, and the generic tier one body for the rest", () => {
+  it("keeps roger one record and one body, and pays for a generic body only where one is authored", () => {
     const manifest = servedManifest();
     const roger = manifest.assets.filter((entry) => entry.id === ROGER_ID);
     expect(roger).toHaveLength(1);
@@ -214,16 +223,47 @@ describe("committed character assets reach the shell's publicDir", () => {
     expect([...rogerBinder.sourceRecords]).toEqual([ROGER_ID]);
 
     const generics = shippedCharacterIds().filter((id) => id !== ROGER_ID);
-    expect(generics.length).toBeGreaterThan(1);
-    // D-734: the generic tier is one shared body, so a fifth generic student must not add a second.
-    expect(manifest.assets.map((entry) => entry.id).filter((id) => id !== ROGER_ID)).toEqual([
+    expect(generics).toEqual([
+      "char.generic_hall_monitor",
+      "char.generic_principal",
+      "char.generic_student",
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
+      "char.generic_teacher",
+    ]);
+    // D-734's rule survives CRWD-002 unchanged in kind: a generic record does not buy a `.glb` by existing.
+    // What moved is what counts as a body. The four records whose proportions agree still ride on
+    // `generic_hall_monitor`'s file; the three crowd records each own one, because D-761's "three generic
+    // bodies × N" cannot be served by one mesh drawn three times — and CR-5-5 asked Content for three
+    // records with three proportion sets, which is exactly what `genericBaseKey` prices as three files.
+    expect(
+      manifest.assets
+        .map((entry) => entry.id)
+        .filter((id) => id !== ROGER_ID)
+        .sort(),
+    ).toEqual([
       GENERIC_BODY_OWNER_ID,
+      "char.generic_student_a",
+      "char.generic_student_b",
+      "char.generic_student_c",
     ]);
     const genericBinder = readJson<BinderFile>(
       join(servedRoot, assetPathsFor(GENERIC_BODY_OWNER_ID).binder),
     );
     expect(genericBinder.tier).toBe("generic");
-    expect([...genericBinder.sourceRecords].sort()).toEqual(generics);
+    expect([...genericBinder.sourceRecords].sort()).toEqual([
+      GENERIC_BODY_OWNER_ID,
+      "char.generic_principal",
+      "char.generic_student",
+      "char.generic_teacher",
+    ]);
+    // …and each crowd body claims exactly its own record: three bodies, three claimants, nothing shared.
+    for (const id of ["char.generic_student_a", "char.generic_student_b", "char.generic_student_c"]) {
+      const binder = readJson<BinderFile>(join(servedRoot, assetPathsFor(id).binder));
+      expect(binder.tier, `${id} is a generic body`).toBe("generic");
+      expect([...binder.sourceRecords], `${id} shares a body it was authored to own`).toEqual([id]);
+    }
   });
 
   it("validates the served copy as an asset root, not only as bytes", () => {
