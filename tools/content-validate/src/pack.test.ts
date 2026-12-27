@@ -438,7 +438,10 @@ describe("validateContentRoot — character placement (PLY-005)", () => {
     // CRWD-002 moves it by fifty-four: three crowd records (`char.generic_student_a|b|c`, CR-5-5) at eighteen
     // objects each — the record plus everything nested in it, which is what `char.generic_student` already
     // weighs. None of the three is a placement, so the canary above still reads clean at the new number.
-    expect(report.recordCount).toBe(526);
+    //
+    // BARK-002 moves it by two: `json/barks/contact_reactions.json` is one wrapped document holding one
+    // bark record (`bark.student_apologize`, D-763's contact line) — the same shape BARK-001 counted.
+    expect(report.recordCount).toBe(528);
     expect(
       errorsOf(report)
         .filter((issue) => issue.message.includes("placement."))
@@ -803,12 +806,14 @@ const isNearWhite = ([r, g, b]: Rgb): boolean => Math.min(r, g, b) >= 0.85;
 describe("the shipped pack — packages/content/json under the real schemas", () => {
   const report = validateRootWithSchemas(PACK_ROOT, { schemaDir: repoDefaultSchemaDir() });
 
-  it("is found and covers exactly the fifteen shipped files", () => {
+  it("is found and covers exactly the sixteen shipped files", () => {
     expect(report.skipped, "packages/content/json exists now that CONTENT-001 has landed").toBe(false);
     expect(report.files).toEqual([
       // BARK-001's two documents join at the front: one file for the bark kind, one for the cue kind,
       // each a wrapped pack document (`{ "barks": [...] }` / `{ "cues": [...] }`) rather than one file
-      // per record, which is how every multi-record kind in this pack is stored.
+      // per record, which is how every multi-record kind in this pack is stored. BARK-002's contact
+      // reactions join above them in file order — the pack's second bark document.
+      "barks/contact_reactions.json",
       "barks/prank_reactions.json",
       // CHAR-004's two generic files join the list (07:275-276 names both), which is also why the count
       // in the title moved: it is the whole pack's file count, not one packet's.
@@ -900,7 +905,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     expect(report.kindCounts).toEqual({
       // BARK-001 (D-753): the two kinds the prank pack's react/effect ids finally have somewhere to
       // point at. Records, not files — each kind is one wrapped document here, as with `cutscene.`.
-      "bark.": 5,
+      // 5 → 6 in BARK-002: `bark.student_apologize`, D-763's contact-trigger line, lands in
+      // `barks/contact_reactions.json` — the pack's second bark document, one record inside it.
+      "bark.": 6,
       // 1 → 5 in CHAR-004: `char.` counts records, not files, so the two new files add four.
       // 5 → 8 in CRWD-002 (CR-5-5, D-761): the three crowd bodies are three records, and a record with its
       // own proportions is the unit the crowd deals over — see the pool assertion in the CHAR-004 block.
@@ -1632,6 +1639,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       // key allowed to carry it — a bark that named a generic in, say, a `zoneId` would be an unauthorised edge.
       // Cues need no entry: a cue names a mixer bus, never a character.
       ["barks/prank_reactions.json", ["barks[].speaker"]],
+      // BARK-002's contact document makes the same claim for the same throat — the student Roger walked into is
+      // ambient crowd, and `speaker` is again the only key that may carry the id.
+      ["barks/contact_reactions.json", ["barks[].speaker"]],
     ]);
     const referrers: string[] = [];
     for (const file of report.files.filter((file) => !file.startsWith("characters/"))) {

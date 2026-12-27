@@ -325,5 +325,25 @@ export {
   type MusicDuckRequest,
 } from "./audio-director/music-director";
 
+// BARK-002: the bark director (**D-763** / **ALIVE-11**) — the game-core half of D-763's three-source trigger table.
+// It turns `CRWD-003`'s bump port, a `prank.effect` position near a crowd member, and the composition root's
+// dev-only key into exactly one `IAudio.playBark` each; the *sounds* stay `@rbr2/content`'s records and `@rbr2/audio`'s
+// D-752 logged silence. `createBarkDirector` takes the bus, the audio port and the raw bark records; the trigger
+// table and the 4 m radius are exported because a reader (and the packet's exit gate) should be able to interrogate
+// them without driving events through a bus.
+export {
+  BARK_REACTION_RADIUS_METRES,
+  BARK_TRIGGER_TABLE,
+  createBarkDirector,
+  type BarkCall,
+  type BarkDirector,
+  type BarkDirectorBusPort,
+  type BarkDirectorOptions,
+  type BarkDirectorStats,
+  type BarkSpeakerCandidate,
+  type BarkTriggerName,
+  type ShippedBark,
+} from "./audio-dispatch/bark-director";
+
 
 
