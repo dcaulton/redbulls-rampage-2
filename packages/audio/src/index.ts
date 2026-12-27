@@ -17,8 +17,8 @@
 
 export const AUDIO_PACKAGE = "@rbr2/audio";
 
-export { AudioAdapter } from "./audio-adapter";
-export type { AudioAdapterOptions, AudioLogger } from "./audio-adapter";
+export { AudioAdapter, isMusicBedControls } from "./audio-adapter";
+export type { AudioAdapterOptions, AudioLogger, MusicBedControls } from "./audio-adapter";
 
 export {
   AUDIO_ASSET_BASE_URL,
@@ -54,4 +54,54 @@ export type {
   GainNodeLike,
   PannerNodeLike,
 } from "./webaudio-types";
+
+// The generated beds (AUD-002): the tables a bar is written from, the rig that hands notes to the graph, and the
+// scheduler that decides when. `AudioAdapter` owns all three at runtime — these are exported for its tests, the boot
+// debug overlay, and `MusicDirector`, which reads the status shape rather than the machinery behind it.
+export {
+  MUSIC_BARS_PER_LOOP,
+  MUSIC_BEATS_PER_BAR,
+  MUSIC_DEFAULT_KEY_LABEL,
+  MUSIC_DEFAULT_KEY_NAME,
+  MUSIC_DEFAULT_TEMPO_BPM,
+  MUSIC_DUCK_GAIN,
+  MUSIC_DUCK_HOLD_SEC,
+  MUSIC_DUCK_MAX_SEC,
+  MUSIC_DUCK_RELEASE_SEC,
+  MUSIC_LAYER_REST_LEVEL,
+  MUSIC_LOOKAHEAD_BARS,
+} from "./music/types";
+export type {
+  AudioMusicStatus,
+  MusicBar,
+  MusicDuckRequest,
+  MusicLayerKind,
+  MusicLayerStatus,
+  MusicLogger,
+  MusicNote,
+  MusicVoiceKind,
+  TempoTable,
+} from "./music/types";
+
+export { MusicBed, MUSIC_MAX_BARS_PER_PUMP, MUSIC_START_LEAD_SEC } from "./music/scheduler";
+export type { MusicBedOptions } from "./music/scheduler";
+
+export { SynthRig } from "./music/synth-rig";
+export type { SynthRigOptions } from "./music/synth-rig";
+
+export {
+  barForLoop,
+  midiForDegree,
+  midiToFrequencyHz,
+  musicBarStats,
+  NATURAL_MINOR_SEMITONES,
+  SCORE_BAR_DEGREES,
+  SCORE_TABLE,
+  secondsPerBar,
+  secondsPerBeat,
+  withTempo,
+} from "./music/tables";
+export type { MusicTableStats } from "./music/tables";
+
+export { AMBIENCE_TABLE, ambienceBarForLoop, createAmbienceBed } from "./music/ambience";
 

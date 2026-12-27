@@ -19,6 +19,15 @@
 /** A settable scalar: `GainNode.gain`, `AudioBufferSourceNode.playbackRate`, `PannerNode.positionX`. */
 export interface AudioParamLike {
   value: number;
+  /**
+   * AUD-002: the envelope shapes a synthesised note needs. Optional, and reached through a capability check, for the
+   * same reason the panner's position fields are: a fake (or an unusual host) carrying only `value` stays valid, and
+   * `music/voices.ts` falls back to a plain `.value` step — a hard-edged note instead of a shaped one, logged once,
+   * never a thrown error and never a dropped voice.
+   */
+  setValueAtTime?(value: number, startTime: number): void;
+  linearRampToValueAtTime?(value: number, endTime: number): void;
+  cancelScheduledValues?(cancelTime: number): void;
 }
 
 /** Graph plumbing — the only two operations this package performs on a node. */
@@ -32,20 +41,59 @@ export interface GainNodeLike extends AudioNodeLike {
   readonly gain: AudioParamLike;
 }
 
-/** Decoded PCM. Nothing here reads the samples, so nothing else is declared. */
-export interface AudioBufferLike {
-  readonly duration: number;
-}
-
-/** A one-shot or looping playback of a decoded buffer — the only sound-producing node used. */
-export interface AudioBufferSourceLike extends AudioNodeLike {
-  buffer: AudioBufferLike | null;
-  loop: boolean;
-  readonly playbackRate: AudioParamLike;
+/**
+ * `AudioScheduledSourceNode` — the half of a sound-producing node this package uses.
+ *
+ * AUD-002 pulled it out of {@link AudioBufferSourceLike} because the synth now tracks two kinds of source (an
+ * oscillator and a buffer player) in one set. `onended` stays optional: a fake that never fires it is still a valid
+ * host, and `music/synth-rig.ts` prunes by the clock rather than trusting the callback.
+ */
+export interface AudioScheduledSourceLike extends AudioNodeLike {
   start(when?: number): void;
   stop(when?: number): void;
   /** Fires when a non-looping source finishes; the adapter uses it to forget the voice. */
   onended?: (() => void) | null;
+}
+
+/** `OscillatorType`, restated so a test does not import lib.dom for one union. */
+export type OscillatorTypeLike = "sine" | "square" | "sawtooth" | "triangle";
+
+/** A synthesised pitch — what the score's lead, bass and pad voices are. See {@link AudioContextLike.createOscillator}. */
+export interface OscillatorNodeLike extends AudioScheduledSourceLike {
+  type: OscillatorTypeLike;
+  readonly frequency: AudioParamLike;
+  readonly detune: AudioParamLike;
+}
+
+/** The filter shapes the noise swell needs (the ambience's room tone is a `bandpass`). */
+export type BiquadFilterTypeLike = "lowpass" | "highpass" | "bandpass";
+
+/** A tone filter — what turns white noise into a room. See {@link AudioContextLike.createBiquadFilter}. */
+export interface BiquadFilterNodeLike extends AudioNodeLike {
+  type: BiquadFilterTypeLike;
+  readonly frequency: AudioParamLike;
+  readonly Q: AudioParamLike;
+}
+
+
+/**
+ * Decoded PCM — and, since AUD-002, the shape a runtime-generated buffer wears too: the ambience fills one through
+ * `getChannelData` instead of decoding a byte, which is how D-760's "no licensed audio" stays true of the noise.
+ */
+export interface AudioBufferLike {
+  readonly duration: number;
+  /**
+   * Optional so the fakes that hand back a decoded one-sample buffer stay valid. A host without it degrades to no
+   * noise layer — `music/voices.ts` asks, counts a fallback, logs once.
+   */
+  getChannelData?(channel: number): Float32Array;
+}
+
+/** A one-shot or looping playback of a decoded buffer — or, since AUD-002, of runtime-generated noise. */
+export interface AudioBufferSourceLike extends AudioScheduledSourceLike {
+  buffer: AudioBufferLike | null;
+  loop: boolean;
+  readonly playbackRate: AudioParamLike;
 }
 
 /**
@@ -85,6 +133,15 @@ export interface AudioContextLike {
   readonly currentTime: number;
   createGain(): GainNodeLike;
   createBufferSource(): AudioBufferSourceLike;
+  /**
+   * AUD-002 capability questions: a synthesised voice, a tone filter, and the buffer the ambience's noise is written
+   * into. Optional for the same reason `createPanner` is — the AUD-001 fakes stay valid without them, and
+   * `music/synth-rig.ts` counts a fallback and keeps the mix going instead of throwing on a host with no
+   * `OscillatorNode` (exit gate: "synth fallbacks on missing capabilities without throwing").
+   */
+  createOscillator?(): OscillatorNodeLike;
+  createBiquadFilter?(): BiquadFilterNodeLike;
+  createBuffer?(numberOfChannels: number, length: number, sampleRate: number): AudioBufferLike;
   /** Absent on a host without panners — see {@link PannerNodeLike}. */
   createPanner?(): PannerNodeLike;
   decodeAudioData(audioData: ArrayBuffer): Promise<AudioBufferLike>;
