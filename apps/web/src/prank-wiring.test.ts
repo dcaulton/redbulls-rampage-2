@@ -23,11 +23,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { GameEventBus, INTERACTION_PROMPT_ACTION, parsePrankDefinition } from "@rbr2/game-core";
+import { INTERACTION_PROMPT_ACTION, parsePrankDefinition } from "@rbr2/game-core";
 import type { InteractionPromptSnapshot, PrankDefinition } from "@rbr2/game-core";
 import type { EntityId, InputAction, PrankId, Vector3 } from "@rbr2/shared";
 import {
-  createPrankScoreBridge,
   interactInputPort,
   interactOverlaySegment,
   loadShippedPrankDefinitions,
@@ -67,84 +66,6 @@ const reporter = (): { messages: string[]; report: (message: string) => void } =
   const messages: string[] = [];
   return { messages, report: (message: string) => void messages.push(message) };
 };
-
-describe("prank score bridge", () => {
-  it("publishes the existing score.awarded payload, with a running total", () => {
-    const bus = new GameEventBus();
-    const seen: { points: number; reason: string; total: number }[] = [];
-    bus.on("score.awarded", (payload) => void seen.push(payload));
-
-    const bridge = createPrankScoreBridge(bus);
-    bridge.award(150, "prank.fire_alarm");
-    bridge.award(60, "prank.pull_my_finger");
-
-    // The payload is `GameEventMap["score.awarded"]` (`packages/shared/src/events.ts:67`) field-for-field: no new
-    // event, no extra key, because `packages/ui`'s score box mirrors that shape and `packages/shared/**` is
-    // Architecture-owned (consumed, not extended). `total` is the ledger, not the award.
-    expect(seen).toEqual([
-      { points: 150, reason: "prank.fire_alarm", total: 150 },
-      { points: 60, reason: "prank.pull_my_finger", total: 210 },
-    ]);
-    expect(bridge.total).toBe(210);
-  });
-
-  it("invents no second score event", () => {
-    const bus = new GameEventBus();
-    const summaries: unknown[] = [];
-    const awards: unknown[] = [];
-    bus.on("score.summary", (payload) => void summaries.push(payload));
-    bus.on("score.awarded", (payload) => void awards.push(payload));
-
-    const bridge = createPrankScoreBridge(bus);
-    bridge.award(150, "prank.fire_alarm");
-
-    // SCI-001 owns the summary (and the score system behind it). A shell that emitted one would be a second
-    // publisher of a score aggregate before that aggregate exists.
-    expect(awards).toHaveLength(1);
-    expect(summaries).toEqual([]);
-  });
-
-  it("drops a zero or non-finite award instead of publishing a score that did not happen", () => {
-    const bus = new GameEventBus();
-    const seen: unknown[] = [];
-    bus.on("score.awarded", (payload) => void seen.push(payload));
-    const observed: [number, number][] = [];
-
-    const bridge = createPrankScoreBridge(bus, (points, total) => void observed.push([points, total]));
-    bridge.award(0, "prank.free");
-    bridge.award(Number.NaN, "prank.broken");
-    bridge.award(Number.POSITIVE_INFINITY, "prank.broken");
-
-    expect(seen).toEqual([]);
-    expect(observed).toEqual([]);
-    expect(bridge.total).toBe(0);
-
-    // A negative award does land: no shipped record authors one, and a future penalty is legitimate score
-    // movement, so the filter is "did nothing happen", not "was the number pleasant".
-    bridge.award(-30, "penalty.test");
-    expect(seen).toHaveLength(1);
-    expect(bridge.total).toBe(-30);
-  });
-
-  it("hands the shell's own observer the same total the event carries", () => {
-    const bus = new GameEventBus();
-    const eventTotals: number[] = [];
-    bus.on("score.awarded", (payload) => void eventTotals.push(payload.total));
-    const observed: [number, number][] = [];
-
-    const bridge = createPrankScoreBridge(bus, (points, total) => void observed.push([points, total]));
-    bridge.award(150, "prank.fire_alarm");
-    bridge.award(150, "prank.fire_alarm");
-
-    // A callback rather than a bus subscription on purpose: boot reads this for its own tally without becoming a
-    // second listener to an event it emitted a moment earlier.
-    expect(observed).toEqual([
-      [150, 150],
-      [150, 300],
-    ]);
-    expect(eventTotals).toEqual([150, 300]);
-  });
-});
 
 describe("prank registry view (INT-001's one-question port)", () => {
   const lookup = (calls: PrankId[]): PrankDefinitionLookup => ({

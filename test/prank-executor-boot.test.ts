@@ -597,8 +597,9 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     // it to the executor unwrapped, so the award the executor makes lands in a real accumulator: this is the same
     // `score.awarded` payload `packages/ui`'s score box mirrors, and the reason string is the executor's
     // `score.award(points, definition.id)` (`executor.ts:272`) passed through untouched. (PRNK-002 reached this line
-    // through `createPrankScoreBridge`, its shell stand-in; that helper still exists in `prank-wiring.ts` with no
-    // caller — SCI-001 SD-6 leaves deletion to its owning row.)
+    // through `createPrankScoreBridge`, its shell stand-in; that helper is gone — `CLEAN-001` deleted it, its
+    // `PrankScoreBridge` interface and its four tests, having proved nothing in the product tree called it
+    // (SCI-001 SD-6 left deletion to its owning row, and SCI-001's own **N-1** is the ask this closes).)
     const awarded = rig.events("score.awarded");
     expect(awarded).toHaveLength(1);
     expect(awarded[0]).toEqual({ points: ALARM_POINTS, reason: "prank.fire_alarm", total: ALARM_POINTS });
