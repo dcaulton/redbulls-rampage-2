@@ -545,6 +545,7 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     const rig = await bootPranks();
     rig.run(SETTLE_FRAMES);
     const heatBefore = rig.handle.heat.level;
+    const heatValueBefore = rig.handle.heat.value;
 
     rig.tapInteract();
     // One press, one run of the shipped record. The press record is read on the tick that consumed it: it is the
@@ -608,9 +609,19 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     // `docs/packets/SCI-001.md` — this file is not on the row's owned-path list.)
     expect(rig.segment("score:")).toBe(`score: ${String(ALARM_POINTS)}`);
     expect(rig.handle.score.value()).toBe(ALARM_POINTS);
-    // The heat cost goes through `HeatSystem.addHeat`, unwrapped (`executor.ts:270`) — `fire_alarm.json`'s delta
-    // of 2 is tier "high", so the ladder has to move for the gauge to read it.
-    expect(rig.handle.heat.level).toBeGreaterThan(heatBefore);
+    // The heat cost still goes to `HeatSystem.addHeat` — but since PRNK-003 it goes through boot's witnessed-heat gate
+    // on the way (`fireAlarmHeat` in `boot.ts`, `createWitnessedHeatPort` in `fire-alarm-wiring.ts`). **D-765** charges
+    // the alarm's heat only when a monitor's sight cone covered the prop, and this rig's zone authors no `patrol`
+    // block: there is nobody in the hallway to see it. The gate forwards the pull as `addHeat(0, "prank.fire_alarm")`,
+    // which still passes the cooldown check and arms the 30 s cooldown the next test leans on, then returns before the
+    // accumulator moves (`packages/game-core/src/core/heat.ts`). PRNK-002 pinned `toBeGreaterThan` while the executor
+    // was handed `heat` bare at `executor.ts:270`; that assertion moved with the rule, not with the wiring. The +2 half
+    // is now asserted through the same boot composition — with a monitor that is looking — in
+    // `test/fire-alarm-blink.test.ts`, and the cone arithmetic in `apps/web/src/fire-alarm-wiring.test.ts`. (Declared
+    // deviation DEV-2 in `docs/packets/PRNK-003.md`: this file is not on that row's owned-path list.)
+    expect(rig.handle.heat.level).toBe(heatBefore);
+    expect(rig.handle.heat.value).toBe(heatValueBefore);
+    expect(rig.segment("alarm:")).toContain("+0 unseen");
 
     // A second press inside `cooldownSeconds` (30 s, keyed per prop) is refused by the executor, not throttled by
     // the shell: the press still reaches the prompt system, the reason it returns is the executor's own

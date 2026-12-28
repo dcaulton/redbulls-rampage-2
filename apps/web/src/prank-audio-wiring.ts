@@ -32,11 +32,15 @@
  *    listener parked at the world origin — quieter the further the player has walked, which is backwards. Prank
  *    cues therefore play un-positioned until a packet moves the listener with the camera; the position is already
  *    on the event payload when that lands. Filed as an open question in `docs/packets/BARK-001.md`.
- * 3. **`cue.fire_bell_loop`'s `loop` flag is not carried.** `packages/content/json/cues/prank_effects.json` authors
- *    `"loop": true` on that record, and `PlayOptions` (`packages/shared/src/audio.ts:26`) has no loop field —
- *    `IAudio` asks for a voice, not a duration, and `setMusic` is the port's only sustained-play seam. The dispatcher
- *    therefore plays the bell as a one-shot and says nothing; a looping-cue seam is Architecture's call
- *    (`packages/shared/**` is owned elsewhere), not something this packet papers over by calling `setMusic`.
+ * 3. **A cue the pack authors `"loop": true` is offered to the host before anything plays.** PRNK-003 (D-764)
+ *    is why: `packages/content/json/cues/prank_effects.json` authors `"loop": true` on `cue.fire_bell_loop`,
+ *    and a ten-second lamp over a bell that stopped after one second is exactly the mismatch ALIVE-12 is written
+ *    to catch. `PlayOptions` (`packages/shared/src/audio.ts:26`) still has no loop field — CR-5-4 is open and
+ *    `packages/shared/**` is owned elsewhere — so the flag lives on {@link CueRecord} here, and a looping cue is
+ *    *offered* to {@link PrankAudioWiringOptions.takeLoopingCue}: a host that owns the sustain
+ *    (`apps/web/src/fire-alarm-wiring.ts`, through `@rbr2/audio`'s `LoopingCuePlayer`) plays and stops it, and
+ *    this dispatcher plays nothing over the top of it. A declined offer keeps today's behaviour — one-shot plus
+ *    one report line — which is CR-5-4's stated plan-while-open.
  *
  * The `@rbr2/content` pack is not imported — `eslint.config.js` keeps `apps/web/src/**` on production imports, so
  * the records arrive through `BootOptions` (`contentBarks` / `contentCues`), exactly as `contentPranks` does.
@@ -66,6 +70,8 @@ export interface CueRecord {
   /** The audio address to ask for — `assetId` when the record authors one, else the record's own id (D-753). */
   readonly assetId: string;
   readonly bus: AudioBus | null;
+  /** Whether the record authors `"loop": true` — PRNK-003's sustain flag, read and carried, never played with. */
+  readonly loop?: boolean;
 }
 
 /** A bark record reduced to what this module reads. `speaker` is null when the record omitted or misspelled one. */
@@ -79,6 +85,11 @@ export interface BarkRecord {
 export interface PrankCuePlay {
   readonly cueId: AudioCueId;
   readonly bus?: AudioBus;
+  /**
+   * The record authors this cue as a sustain (`cue.fire_bell_loop`). PRNK-003: a cue carrying this is offered
+   * to {@link PrankAudioWiringOptions.takeLoopingCue} before anything is played here.
+   */
+  readonly loop?: boolean;
 }
 
 /** One bark the dispatcher asks the adapter for, with the throat that says it. */
@@ -92,6 +103,13 @@ export interface PrankAudioWiringOptions {
   readonly bus: EventBus;
   /** The audio port. Only the two `play*` calls are used; `unlock` and the mix controls stay untouched. */
   readonly audio: Pick<IAudio, "playCue" | "playBark">;
+  /**
+   * PRNK-003's sustain offer: called for a cue whose record authors `"loop": true`, before any play call, and
+   * answers whether the host took it. The shipped build answers with `apps/web/src/fire-alarm-wiring.ts`'s
+   * `takeBell`, which owns the bell's voice handle and its 10.0 s stop; a take means this
+   * dispatcher plays nothing for that cue, so the alarm's bell cannot sound twice at `t = 0`.
+   */
+  readonly takeLoopingCue?: (cue: PrankCuePlay) => boolean;
   /** The executor's registry, read by id — the same `definition(id)` PRNK-002's VFX sink reads. */
   readonly definitions: PrankDefinitionLookup;
   /** The `bark.*` records (`SHIPPED_BARKS` in the shipped build, a small fake pack in a test). */
@@ -129,7 +147,10 @@ export function indexCueRecords(
           "played on the adapter's default strip",
       );
     }
-    index.set(id, { id, assetId: assetIdOf(record, id), bus });
+    // The sustain flag is carried only where the record authored it. `loop: false` on every other cue would make the
+    // index look like it had an opinion about looping when the pack never said one, and `prankEffectAudioCues` below
+    // passes the flag on in exactly the same shape.
+    index.set(id, { id, assetId: assetIdOf(record, id), bus, ...(record.loop === true ? { loop: true } : {}) });
   }
   return index;
 }
@@ -216,9 +237,12 @@ export function prankEffectAudioCues(
       report?.(`prank-audio: ${step} has no cue record — played as authored, on the default strip`);
       return { cueId: step as AudioCueId };
     }
-    return record.bus === null
-      ? { cueId: record.assetId as AudioCueId }
-      : { cueId: record.assetId as AudioCueId, bus: record.bus };
+    return {
+      cueId: record.assetId as AudioCueId,
+      ...(record.bus === null ? {} : { bus: record.bus }),
+      // PRNK-003: the sustain flag travels with the cue so the dispatcher can offer it before playing.
+      ...(record.loop === true ? { loop: true } : {}),
+    };
   });
 }
 
@@ -288,6 +312,27 @@ export function subscribePrankAudio(options: PrankAudioWiringOptions): () => voi
   const offEffect = options.bus.on("prank.effect", (payload) => {
     const definition = options.definitions.definition(payload.prankId);
     for (const cue of prankEffectAudioCues(definition, String(payload.prankId), cues, report)) {
+      // PRNK-003: a cue the pack authors as a sustain is offered to the host before it is played, so the fire
+      // alarm's bell does not sound twice at `t = 0` — once held by the alarm wiring, once as this one-shot. A
+      // declined offer (no host, or one that does not own this cue) is today's behaviour, plus one line naming
+      // the gap: CR-5-4's plan-while-open says the bell plays one-shot, and it should say so out loud.
+      if (cue.loop === true) {
+        // The offer is caught like the plays are. A host that throws — an alarm wiring mid-`dispose()`, an adapter
+        // whose graph went away under it — must not unwind this listener and cost the rest of the prank's cues, and
+        // a host that could not take the bell still leaves the bell to be played, so the throw is reported and the
+        // one-shot below is what answers.
+        let taken = false;
+        try {
+          taken = options.takeLoopingCue?.(cue) === true;
+        } catch (cause) {
+          report(
+            `prank-audio: the looping host threw taking ${cue.cueId} — ` +
+              `${cause instanceof Error ? cause.message : String(cause)}`,
+          );
+        }
+        if (taken) continue;
+        report(`prank-audio: ${cue.cueId} is authored to loop and nothing sustained it — played once`);
+      }
       attempt(`could not play ${cue.cueId} for ${String(payload.prankId)}`, () =>
         options.audio.playCue(cue.cueId, cue.bus === undefined ? {} : { bus: cue.bus }),
       );

@@ -41,6 +41,7 @@ import {
   prankEffectCueIds,
   prankReactionBark,
   subscribePrankAudio,
+  type PrankCuePlay,
 } from "./prank-audio-wiring";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -126,10 +127,23 @@ describe("prank audio cue index", () => {
       const id = String(record.id);
       // `assetId ?? id` is D-753's rule read the other way: the shipped pack spells them equal, and the dispatcher
       // asks the adapter for the record's own address rather than the prank's reference.
-      expect(index.get(id)).toEqual({ id, assetId: String(record.assetId ?? id), bus: record.bus ?? null });
+      // The `loop` key is PRNK-003's sustain flag, and the index carries it only where the record authored one: the
+      // offer the dispatcher makes downstream is keyed to exactly that key, so a synthesised `false` here would put
+      // the module's own opinion where the pack's silence belongs.
+      expect(index.get(id)).toEqual({
+        id,
+        assetId: String(record.assetId ?? id),
+        bus: record.bus ?? null,
+        ...((record as { loop?: unknown }).loop === true ? { loop: true } : {}),
+      });
     }
     // The one record on a non-`sfx` strip a prank names: the bell left ringing reads as the room, not an impact.
     expect(index.get("cue.fire_bell_loop")?.bus).toBe("ambience");
+    // …and the pack's one authored sustain, which is what the loop offer downstream is standing on. Were this flag
+    // to disappear from `prank_effects.json`, the bell would fall back to a one-shot and the fire-alarm wiring's own
+    // pack test would say so too.
+    expect(index.get("cue.fire_bell_loop")?.loop).toBe(true);
+    expect(index.get("cue.cartoon_fart")?.loop).toBeUndefined();
   });
 
   it("keeps the first of two records for one id, and refuses a record with no id or the wrong namespace", () => {
@@ -204,13 +218,18 @@ describe("the effect stage's cues", () => {
 
     expect(prankEffectAudioCues(alarm, "prank.fire_alarm", indexCueRecords(shippedCues, report), report)).toEqual([
       { cueId: "cue.alarm_ring", bus: "sfx" },
-      { cueId: "cue.fire_bell_loop", bus: "ambience" },
+      // PRNK-003: the bell leaves the mapper still a sustain. The flag has to survive the trip — it is the only thing
+      // that makes the dispatcher offer the cue rather than play it, and a mapper that dropped it would ring the
+      // alarm's bell once at `t = 0` with nothing left to stop it.
+      { cueId: "cue.fire_bell_loop", bus: "ambience", loop: true },
       { cueId: "cue.fire_alarm_pull", bus: "sfx" },
     ]);
     // `cue.fire_alarm_horn` is authored in the pack and absent from this list: no shipped prank names it.
     expect(messages).toEqual([]);
 
     // Same beats against an empty pack: D-753 made the id the address, so the sounds still play, silently reported.
+    // And none of them carries `loop` — the sustain is a record property, not a guess this module makes from an id
+    // that happens to end in `_loop`.
     expect(prankEffectAudioCues(alarm, "prank.fire_alarm", new Map(), report)).toEqual([
       { cueId: "cue.alarm_ring" },
       { cueId: "cue.fire_bell_loop" },
@@ -289,12 +308,22 @@ describe("prank audio wiring", () => {
     bus: GameEventBus;
     audio: AudioDouble;
     messages: string[];
+    /** Every sustain offer the dispatcher made, in the order it made them. */
+    offers: PrankCuePlay[];
     unsubscribe: () => void;
   }
 
-  const rig = (options: { readonly barks?: readonly Record<string, unknown>[]; readonly cues?: readonly Record<string, unknown>[] } = {}): Rig => {
+  interface RigOptions {
+    readonly barks?: readonly Record<string, unknown>[];
+    readonly cues?: readonly Record<string, unknown>[];
+    /** The host's answer to a sustain offer. Absent means no `takeLoopingCue` is wired — the pre-PRNK-003 build. */
+    readonly takeLoopingCue?: (cue: PrankCuePlay) => boolean;
+  }
+
+  const rig = (options: RigOptions = {}): Rig => {
     const bus = new GameEventBus();
     const audio = audioDouble();
+    const offers: PrankCuePlay[] = [];
     const { messages, report } = reporter();
     const unsubscribe = subscribePrankAudio({
       bus,
@@ -302,9 +331,18 @@ describe("prank audio wiring", () => {
       definitions: shipped,
       barks: options.barks ?? shippedBarks,
       cues: options.cues ?? shippedCues,
+      // Being asked and taking it are two facts, so the offer is recorded whatever the host answers.
+      ...(options.takeLoopingCue === undefined
+        ? {}
+        : {
+            takeLoopingCue: (cue: PrankCuePlay): boolean => {
+              offers.push(cue);
+              return options.takeLoopingCue!(cue);
+            },
+          }),
       report,
     });
-    return { bus, audio, messages, unsubscribe };
+    return { bus, audio, messages, offers, unsubscribe };
   };
 
   it("gives the effect stage one call per sound, each on the strip its record authors", () => {
@@ -320,7 +358,12 @@ describe("prank audio wiring", () => {
     expect(audio.cues.map((cue) => cue.options)).toEqual([{ bus: "sfx" }, { bus: "ambience" }, { bus: "sfx" }]);
     // No `positional` on any of them: the shell never moves `AudioContext.listener`, so a panned cue would
     // attenuate against a listener parked at the world origin.
-    expect(messages).toEqual([]);
+    //
+    // This rig has no `takeLoopingCue` at all, so the bell is the one sound here that reports itself: the dispatcher
+    // played a cue the pack authored to loop exactly once, and said so rather than letting the gap pass for design.
+    expect(messages).toEqual([
+      "prank-audio: cue.fire_bell_loop is authored to loop and nothing sustained it — played once",
+    ]);
   });
 
   it("plays a prank that names one cue in both of its audio fields exactly once", () => {
@@ -396,10 +439,89 @@ describe("prank audio wiring", () => {
 
     expect(audio.cues).toEqual([]);
     expect(audio.barks).toEqual([]);
-    expect(messages).toHaveLength(4);
+    // Four refusals plus the sustain gap: the bell was offered to no host, so its one-shot is reported before the
+    // play is even attempted — which is why the two lines naming a bell cue here are neighbours.
+    expect(messages).toHaveLength(5);
     expect(messages[0]).toContain("prank-audio: could not play cue.alarm_ring for prank.fire_alarm");
-    expect(messages[2]).toContain("prank-audio: could not play cue.fire_alarm_pull for prank.fire_alarm");
-    expect(messages[3]).toContain("prank-audio: could not play bark.student_panic for prank.fire_alarm");
+    expect(messages[1]).toContain("cue.fire_bell_loop is authored to loop and nothing sustained it");
+    expect(messages[2]).toContain("prank-audio: could not play cue.fire_bell_loop for prank.fire_alarm");
+    expect(messages[3]).toContain("prank-audio: could not play cue.fire_alarm_pull for prank.fire_alarm");
+    expect(messages[4]).toContain("prank-audio: could not play bark.student_panic for prank.fire_alarm");
+  });
+
+  it("hands a cue the pack authored as a loop to the host before anything plays it", () => {
+    const { bus, audio, messages, offers } = rig({ takeLoopingCue: () => true });
+
+    effectBeat(bus, ALARM_ID);
+
+    // Asked once, with the record's own answer attached: the bell sits in both `effectSteps` and `audioCueIds`, and the
+    // exit gate upstream is what keeps this to a single offer rather than a bell on two voices.
+    expect(offers).toEqual([{ cueId: "cue.fire_bell_loop", bus: "ambience", loop: true }]);
+    // A host that took it means one voice for it — nothing here played the bell, and the two one-shots still rang.
+    expect(audio.cues.map((cue) => cue.cueId)).toEqual(["cue.alarm_ring", "cue.fire_alarm_pull"]);
+    expect(messages).toEqual([]);
+  });
+
+  it("plays a loop once, and says so, when there is no host or the host declines", () => {
+    const declined = rig({ takeLoopingCue: () => false });
+    const unhosted = rig();
+
+    effectBeat(declined.bus, ALARM_ID);
+    effectBeat(unhosted.bus, ALARM_ID);
+
+    // Both answers leave the room with the bell having rung: the fallback is why the play stays here rather than
+    // trusting a host that may not be wired at all.
+    for (const one of [declined, unhosted]) {
+      expect(one.audio.cues.map((cue) => cue.cueId)).toEqual([
+        "cue.alarm_ring",
+        "cue.fire_bell_loop",
+        "cue.fire_alarm_pull",
+      ]);
+      expect(one.messages).toEqual([
+        "prank-audio: cue.fire_bell_loop is authored to loop and nothing sustained it — played once",
+      ]);
+    }
+    // What separates the two is only whether the seam was asked.
+    expect(declined.offers).toHaveLength(1);
+    expect(unhosted.offers).toEqual([]);
+  });
+
+  it("offers nothing for a cue the pack does not author as a loop", () => {
+    // A host wired to answer everything must never be asked about a one-shot: an alarm that answered `true` here
+    // would swallow the fart and leave its own prank silent.
+    const { bus, audio, messages, offers } = rig({ takeLoopingCue: () => true });
+
+    effectBeat(bus, FINGER_ID);
+
+    expect(offers).toEqual([]);
+    expect(audio.cues).toEqual([{ cueId: "cue.cartoon_fart", options: { bus: "sfx" } }]);
+    expect(messages).toEqual([]);
+  });
+
+  it("keeps a host that throws from costing the rest of the prank's cues", () => {
+    const { bus, audio, messages, offers } = rig({
+      takeLoopingCue: () => {
+        throw new Error("the alarm wiring is mid-dispose");
+      },
+    });
+
+    expect(() => {
+      effectBeat(bus, ALARM_ID);
+      reactionBeat(bus, ALARM_ID, "char.mr_hale", "bark.student_panic");
+    }).not.toThrow();
+
+    expect(offers).toHaveLength(1);
+    // The throw is named, the bell is still played — a host that could not take it leaves the sound behind — and the
+    // cue after it, and the reaction after that, are unaffected.
+    expect(messages[0]).toBe(
+      "prank-audio: the looping host threw taking cue.fire_bell_loop — the alarm wiring is mid-dispose",
+    );
+    expect(audio.cues.map((cue) => cue.cueId)).toEqual([
+      "cue.alarm_ring",
+      "cue.fire_bell_loop",
+      "cue.fire_alarm_pull",
+    ]);
+    expect(audio.barks).toEqual([{ barkId: "bark.student_panic", speaker: "char.mr_hale" }]);
   });
 
   it("gives both subscriptions back, so a re-mount cannot play into a dead adapter", () => {

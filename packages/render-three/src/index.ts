@@ -333,4 +333,15 @@ export {
 export { CharacterJointRig } from "./animation/joints";
 export { CharacterLocomotion, type LocomotionFrameStats } from "./animation/locomotion";
 
-
+// PRNK-003 / D-764 — the fire alarm's lamp, re-exported for the same reason WRLD-004 re-exported its prop
+// geometry: `apps/web` drives it through `ThreeRenderer.setFireAlarmLamp(...)` and never imports three itself, and
+// a test that wants to assert the blink's phase constants needs them without reaching into `src/props/`.
+export {
+  FIRE_ALARM_LAMP_BLINK_HZ,
+  FIRE_ALARM_LAMP_COLOR,
+  FIRE_ALARM_LAMP_HALF_PERIOD_MS,
+  FIRE_ALARM_PROP_RECORD_ID,
+  FireAlarmLamp,
+  type FireAlarmLampOptions,
+  type FireAlarmLampStatus,
+} from "./props/fire-alarm-lamp";

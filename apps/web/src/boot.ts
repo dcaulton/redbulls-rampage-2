@@ -127,6 +127,12 @@ import {
   playerFacingFromYaw,
   promptCandidatesFromPropRecords,
 } from "./prank-wiring";
+import {
+  createWitnessedHeatPort,
+  fireAlarmPositionFromProps,
+  subscribeFireAlarm,
+  type FireAlarmLampPort,
+} from "./fire-alarm-wiring";
 import { subscribePrankAudio } from "./prank-audio-wiring";
 
 /**
@@ -1304,9 +1310,45 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   //   mean anything (D-724 keeps zone eligibility in the pack; leaving this port out leaves the field inert). It is
   //   the same value the debug overlay prints as `zone:` and the value `bootActiveZones` keys off; boot does not
   //   invent a position→zone index — see the zone-granularity note raised in the PR.
+  /**
+   * PRNK-003 / D-765: the monitor's route system, held as a mutable reference.
+   *
+   * The route system is built several hundred lines below — it needs the zone boot's reading of the pack — and the
+   * fire alarm's heat gate, which the executor needs *at construction*, has to be able to ask where the monitor is
+   * standing. Only play charges heat and play starts after `boot()` returns, so the reference is always filled by the
+   * time it is read; declaring it here is more honest than moving the executor below the patrol.
+   */
+  let patrolSystem: PatrolRouteSystem | null = null;
+  /**
+   * PRNK-003 / D-765: what the prank executor is handed as its heat sink — the gate, not the system.
+   *
+   * The alarm's heat is the one charge in the game that has to be *seen* to count: pull it with the monitor's sight
+   * cone on the alarm and the heat lands, pull it from outside the cone and it does not. The cooldown is consumed
+   * either way, which is the executor's and `createHeatSystem`'s own doing — an unwitnessed charge is forwarded as
+   * `addHeat(0, reason)`, and zero delta passes the cooldown check, arms the cooldown, and returns before touching
+   * the exposure accumulator (`core/heat.ts`).
+   *
+   * Deliberately narrow: this wraps only what the executor is given. The debug lines, the test harness and the
+   * handle's `heat` still hold the raw system, because those are not a player trying to get away with something.
+   */
+  /**
+   * PRNK-003: where the alarm stands in *this* build — the placement on the prop record `boot()` was handed, or the
+   * shipped pack's position when the record carries none. Both the gate's cone test and the ring's claim read this one
+   * value: a gate judging the shipped hallway while the world holds somebody else's placement would be answering a
+   * question about a corridor that is not on screen.
+   */
+  const fireAlarmAnchor = fireAlarmPositionFromProps(deps.contentProps);
+  const fireAlarmHeat = createWitnessedHeatPort(heat, {
+    alarmPosition: fireAlarmAnchor,
+    // `live` is the whole answer to "is anybody patrolling": a zone that authored no route has no authority to
+    // witness anything, and `snapshot()` of an inert system is a position parked at the origin, not a witness.
+    monitorView: () => (patrolSystem !== null && patrolSystem.live ? patrolSystem.snapshot() : null),
+    heatLevel: () => heat.level,
+    report: (message) => reportDegradation(`fire-alarm-heat:${message}`, message),
+  });
   const prankExecutor = createPrankExecutor({
     bus,
-    heat,
+    heat: fireAlarmHeat,
     score,
     actorId: PLAYER_ENTITY_ID,
     isPaused: () => cutscene.simulationPaused,
@@ -1419,6 +1461,39 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   // module the way `prankEffectVfxCues` keeps the VFX list in one module. Like the sink above it is a bus
   // subscription that outlives nothing but this mount, and it never throws out of a listener: a prank that cannot
   // make a sound is one line on the boot log, which is D-752's logged silence seen from the shell's side.
+  // The lamp is render-side prop state on the alarm prop, not a VFX marker (D-764). `IRenderer` is Architecture-owned
+  // and carries no lamp method (D-813: no shared-interface change without a CR), so this seam is probed structurally
+  // the way `audio-mix-hud.ts` probes the audio adapter's looping API; a renderer without it says so once, on the boot
+  // log, rather than making a debug toggle look like it is broken.
+  let lampSeamReported = false;
+  const fireAlarmLamp: FireAlarmLampPort = {
+    setBlinking: (active: boolean): void => {
+      const target = renderer as unknown as { setFireAlarmLamp?: (active: boolean) => void };
+      if (typeof target.setFireAlarmLamp !== "function") {
+        if (!lampSeamReported) {
+          lampSeamReported = true;
+          messages.push("fire-alarm: the mounted renderer exposes no `setFireAlarmLamp` — the lamp stays dark");
+        }
+        return;
+      }
+      target.setFireAlarmLamp(active);
+    },
+  };
+  // PRNK-003 (D-764): the alarm itself — the lamp on the prop, the bell that rings for the authored ten seconds, and
+  // the ring timer the heat gate's witness is keyed to. `subscribeFireAlarm` holds the `prank.effect` listener for
+  // `prank.fire_alarm` (the completion event names no effect, so it cannot be the trigger) and the bell's voice;
+  // `FireAlarmWiring` holds no clock of its own, so `onFrame` below pumps it with game time.
+  const fireAlarm = subscribeFireAlarm({
+    bus,
+    audio,
+    alarm: fireAlarmLamp,
+    // The alarm's ground point — `fireAlarmAnchor`, the placement off this build's `prop.fire_alarm.basic` record and
+    // the shipped pack's position when the record carries none. D-765's rule is a distance-and-cone test against
+    // wherever the monitor's route actually goes, and the cone has to be drawn from where the box on the screen
+    // actually stands; `fire-alarm-wiring.ts` holds the shipped number as the fallback, not as a second answer.
+    alarmPosition: fireAlarmAnchor,
+    report: (message) => reportDegradation(`fire-alarm:${message}`, message),
+  });
   const unsubscribePrankAudio = subscribePrankAudio({
     bus,
     audio,
@@ -1426,6 +1501,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     barks: deps.contentBarks ?? [],
     cues: deps.contentCues ?? [],
     report: (message) => reportDegradation(message, message),
+    // PRNK-003: the bell sustains, so the dispatcher offers it here instead of playing a one-shot it will have to
+    // restart every loop. `takeLoopingCue` claims only `cue.fire_bell_loop` — every other cue of every other prank
+    // still plays the way it did before this packet — and returning false hands the cue back to `audio.playCue`.
+    takeLoopingCue: (cue) => fireAlarm.takeLoopingCue(cue),
   });
 
   /**
@@ -1642,6 +1721,8 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     speedMps: patrolSource?.block.speedMps ?? 0,
     ...(patrolWaitSeconds === null ? {} : { waitSeconds: patrolWaitSeconds }),
   });
+  // PRNK-003: fill the reference the fire alarm's heat gate reads — see the declaration above the prank executor.
+  patrolSystem = patrol;
   // Said once, on the stage that reads the pack, the way `crowd:` reports a zone with no students. An absent patrol
   // is not a fault — most zones hold no authority — so that branch says "none authored". A block that names a
   // record the pack does not carry *is* a pack fault the validator cannot see (a waypoint is not an id reference),
@@ -1979,6 +2060,24 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         `barks: ${String(barkStats.calls)} · last ${barkStats.last?.barkId ?? "?"} → ${barkStats.last?.speaker ?? "?"}`,
       );
     }
+    // PRNK-003 (D-765's legible half): the `alarm:` slot — what the witnessed-heat gate answered the last time the
+    // alarm was pulled, in canon's own words (`docs/ws5/00_decisions.md` Q1: `heat: +2 (seen)` / `heat: +0 (unseen)`).
+    // The `heat:` slot itself belongs to game-core's formatter and its field list (07:389), so the shell does not
+    // rewrite the accumulator's number; it reports the gate's verdict beside it, which is the only place the seen /
+    // unseen distinction reaches the screen at all. Suppressed until an alarm has been pulled, for `crowd:`'s reason:
+    // `+0 unseen` before anybody touched the box would read as a verdict on a pull nobody made. Ahead of `audio:` and
+    // `input:` for INP-001's slice reason — that assertion reads its own segment to the end of the line.
+    const alarmVerdict = fireAlarmHeat.status;
+    if (alarmVerdict.asks > 0) {
+      const seen = alarmVerdict.lastWitnessed === true;
+      overlayText = withOverlaySegment(
+        overlayText,
+        "alarm:",
+        `alarm: +${String(alarmVerdict.lastAppliedDelta)} ${seen ? "seen" : "unseen"}` +
+          ` · monitor r${alarmVerdict.lastSightRadius.toFixed(1)}m` +
+          `${fireAlarm.wiring.status.ringing ? " · ringing" : ""}`,
+      );
+    }
     overlayText = withOverlaySegment(overlayText, "audio:", audioOverlaySegment(audio));
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
     // RNDR-005 (R5-5): `chars:` is suppressed when the renderer cannot answer (see `characterVisualReport`)
@@ -2088,6 +2187,12 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // the same reason the timeline is: neither the context clock nor the scheduler touches the GPU, so a lost
           // device is no reason for the score to stop. `pumpMusic` holds the three rules this call obeys.
           pumpMusic();
+          // PRNK-003: the fire alarm's ring — the lamp's half-periods and the ten-second cutoff — advances on frame
+          // time, held at zero while the simulation is paused. The gate is boot's rather than the wiring's because the
+          // wiring owns no clock (D-764: it is pumped, like the timeline and the beds above), and the condition is the
+          // same one `simulationGate` closes the fixed loop on — which is also what stops a bell ringing on through a
+          // cutscene that has ducked the `sfx` strip (AUD-002's rule 3).
+          fireAlarm.update(cutscene.simulationPaused ? 0 : info.frameMs);
           // Then the presentation, in the order its effects depend on the shot. Clearing whenever the manager
           // is not `playing` is what stops a skipped or finished timeline from holding a card up, a veil over
           // the canvas, or the rig parked (packages/cutscene/src/shot.ts rule 2).
@@ -2208,6 +2313,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // ordering rule is listeners before the adapter they call, and a `prank.effect` still in flight after
       // `audio.dispose()` would ask a closed graph for a voice.
       unsubscribePrankAudio();
+      // PRNK-003: the alarm's `prank.effect` listener and its bell voice come down with the dispatcher's, under the
+      // same rule — both call into `audio`, so they go before `audio.dispose()`, and the lamp goes dark with them.
+      fireAlarm.dispose();
       // BARK-002: the same ordering rule as the line above, three ways. The dev key goes first because
       // it is a DOM listener and `main.ts` re-boots on hot reload — a second KeyB bind would double
       // every debug bark. The bump port's listener and the director's own bus subscription go next: both

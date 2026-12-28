@@ -17,8 +17,14 @@
 
 export const AUDIO_PACKAGE = "@rbr2/audio";
 
-export { AudioAdapter, isMusicBedControls } from "./audio-adapter";
-export type { AudioAdapterOptions, AudioLogger, MusicBedControls } from "./audio-adapter";
+export { AudioAdapter, isLoopingCuePlayer, isMusicBedControls } from "./audio-adapter";
+export type {
+  AudioAdapterOptions,
+  AudioLogger,
+  AudioVoiceHandle,
+  LoopingCuePlayer,
+  MusicBedControls,
+} from "./audio-adapter";
 
 export {
   AUDIO_ASSET_BASE_URL,

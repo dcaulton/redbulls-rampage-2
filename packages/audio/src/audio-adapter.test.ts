@@ -12,12 +12,14 @@
  *  - the mixer is seven gains into one master, and only the master reaches `destination` (06:231);
  *  - mute and band separation are multipliers on the master and on two buses — never edits to authored levels;
  *  - nothing a caller does makes `play*` throw, whatever the asset layer does: AUD-001's "logged silence";
+ *  - a looping cue (PRNK-003, D-765) is a sustained source with a stop handle, and nothing else — same bus rules,
+ *    same sanitising, no duck, and a `stop()` that survives the buffer arriving after the alarm has already ended;
  *  - `dispose()` leaves nothing running and nothing listening.
  */
 
 import { describe, expect, it } from "vitest";
 import type { AudioBus, IAudio } from "@rbr2/shared";
-import { AudioAdapter, type AudioLogger } from "./audio-adapter";
+import { AudioAdapter, isLoopingCuePlayer, type AudioLogger } from "./audio-adapter";
 import { AudioAssetLoader, AUDIO_ASSET_SAMPLE_RATE, audioAssetCandidates } from "./audio-assets";
 import { AUDIO_BUSES, MUSIC_DUCK_AT_FULL_SEPARATION } from "./audio-buses";
 import { MUSIC_DUCK_GAIN } from "./music/types";
@@ -677,6 +679,120 @@ describe("voices", () => {
     expect(context.busOf(context.sources[0]?.connections[0])).toBe("sfx");
     expect(rig.audio.pannerFallbacks).toBe(1);
     expect(linesAbout(rig, "no PannerNode")).toHaveLength(1);
+  });
+});
+
+describe("the looping cue voice", () => {
+  // PRNK-003's half of D-765. The fire alarm needs one cue that keeps sounding and is then put out at exactly
+  // 10.0 s, and `PlayOptions` still has no `loop` field — adding it to `IAudio` is CR-5-4, an Architecture-owned
+  // change to `packages/shared/src/audio.ts` that this branch does not make. So the adapter grows the method and
+  // the voice handle itself, and a caller that can see them (`isLoopingCuePlayer`) uses them; one that cannot gets
+  // the same bytes as a one-shot. What is asserted below is that the loop is *only* a sustained source: same bus,
+  // same sanitising, same never-throws rule, and the same put-out path a disposed adapter already drives.
+  const BELL = "cue.fire_bell_loop";
+
+  it("sustains what a one-shot would play once, and hands back a handle that puts it out", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+
+    const bell = rig.audio.playLoopingCue(BELL);
+    await settle();
+
+    const source = context.sources[0];
+    expect(context.sources).toHaveLength(1);
+    expect(source?.loop).toBe(true); // the one thing the node knows differently from `playCue`
+    expect(source?.startCalls).toHaveLength(1);
+    expect(context.busOf(source?.connections[0])).toBe("sfx");
+    // A looping source never reports `onended` while it plays, so the count comes down on `stop()`, not on end.
+    expect(rig.audio.activeVoices).toBe(1);
+
+    bell.stop();
+    expect(source?.stopCalls).toHaveLength(1);
+    expect(source?.disconnects).toBe(1);
+    expect(rig.audio.activeVoices).toBe(0);
+
+    // The handle is idempotent: the shell's timer and any other holder of it cannot put the voice out twice.
+    bell.stop();
+    expect(source?.stopCalls).toHaveLength(1);
+    rig.audio.dispose();
+  });
+
+  it("cancels the voice a late buffer would have started when the hand was already closed", async () => {
+    // The case D-765 was argued over: the alarm ends at ten seconds and the bell's bytes arrive at eleven.
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+
+    const bell = rig.audio.playLoopingCue(BELL);
+    bell.stop(); // the asset is still in flight — nothing has been built yet
+    await settle();
+
+    expect(context.sources).toEqual([]);
+    expect(rig.audio.activeVoices).toBe(0);
+    rig.audio.dispose();
+  });
+
+  it("routes the loop onto the bus the caller named, sanitising the rate like `playCue` does", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+
+    rig.audio.playLoopingCue(BELL, { bus: "ambience", playbackRate: -2 });
+    await settle();
+
+    const source = context.sources[0];
+    expect(context.busOf(source?.connections[0])).toBe("ambience");
+    expect(source?.playbackRate.value).toBe(1);
+    expect(source?.loop).toBe(true);
+    expect(linesAbout(rig, "failed unexpectedly")).toEqual([]);
+    rig.audio.dispose();
+  });
+
+  it("leaves the beds at their authored level, where the same cue as a one-shot ducks them", async () => {
+    // An ambience loop would otherwise hold the score down forever, so loops are out of the ducking rule — and
+    // the alarm's bell is exactly such a loop.
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startMusicBed()).toBe(true);
+    const layer = context.gains[AUDIO_BUSES.length];
+    const authored = layer?.gain.value ?? 0;
+    expect(authored).toBeGreaterThan(0);
+
+    rig.audio.playLoopingCue(BELL);
+    await settle();
+    expect(rig.audio.musicStatus().ducked).toBe(false);
+    expect(layer?.gain.value).toBeCloseTo(authored, 6);
+
+    rig.audio.playCue(BELL);
+    await settle();
+    expect(rig.audio.musicStatus().ducked).toBe(true);
+    expect((layer?.gain.value ?? 0)).toBeLessThan(authored);
+    rig.audio.dispose();
+  });
+
+  it("answers a request made before the gesture with an inert handle, and says so once", () => {
+    const rig = makeRig();
+
+    const bell = rig.audio.playLoopingCue(BELL);
+    expect(rig.contexts).toEqual([]);
+    expect(rig.audio.droppedBeforeUnlockCount).toBe(1);
+    expect(linesAbout(rig, "not unlocked yet")).toHaveLength(1);
+
+    // Closing a hand that never opened a voice is not an error, and it does not open a context.
+    bell.stop();
+    expect(rig.contexts).toEqual([]);
+    expect(linesAbout(rig, "not unlocked yet")).toHaveLength(1);
+  });
+
+  it("is what `isLoopingCuePlayer` asks for — and an `IAudio` without the method honestly says no", () => {
+    const rig = makeRig();
+    expect(isLoopingCuePlayer(rig.audio)).toBe(true);
+    rig.audio.dispose();
+    // The pre-gesture branch of the shell's probe: an `IAudio` that answers nothing but `IAudio` is not a caster.
+    const plain = { playCue: (): void => undefined } as unknown as IAudio;
+    expect(isLoopingCuePlayer(plain)).toBe(false);
   });
 });
 
