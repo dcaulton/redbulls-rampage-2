@@ -310,6 +310,53 @@ has to record that the moment it happens.
 
 
 
+## Wave 6 — the school tells the truth (planning)
+
+Planned in [`docs/ws6/README.md`](docs/ws6/README.md), ratified in
+[`docs/ws6/00_decisions.md`](docs/ws6/00_decisions.md) — Wave 6 opens **D-768…D-775**, contiguous
+after Wave 5's D-756…D-767 — and sequenced in
+[`docs/ws6/01_sequence.md`](docs/ws6/01_sequence.md), whose §§2–7 are the only build order: **6A**
+orders 1–2 (the boot zone → the spawn), **6B** order 3 (the keycap prompt), **6C** order 4 (the
+placeholder outside), **6D** order 5 (the overlay as a setting), then the off-wave cleanup at order 6.
+The wave is judged on TRUE-1…TRUE-6, which are five steps of a first minute plus the prose: you open
+your eyes where the content says (TRUE-1), you stand on a floor facing in at the doors (TRUE-2), `E`
+gets an alarm (TRUE-3), the outside has an edge (TRUE-4), the panel is yours and remembered (TRUE-5),
+and every document says only that (TRUE-6). It is a repair wave: no packet adds a feature the canon
+does not already promise, and three of the six exist because a shipped value never reached a consumer.
+The asks it files rather than edits — one pack accessor from Content, one optional field from Renderer
+— are in [`docs/ws6/02_change_requests.md`](docs/ws6/02_change_requests.md) (CR-6-1, CR-6-2, plus five
+deliberate non-requests), and four questions stay with the human: the overlay's key (Q1), the camera
+after placement (Q2), whether the save ever owns a pose (Q3), and whether the diorama is assigned
+(Q4) — the first three have a provisional default every packet is wired to, the fourth is unbooked. It
+was written against **`7bb7db7`** (PR #74, `CLEAN-001` merged, 2026-12-27): Wave 5's bookend landed
+after its own row was written **IN REVIEW**, and those stale cells are a follow-up packet's diff, not
+this plan's (08:223).
+
+**Six packets are booked; every row is `PLANNED` and none has a branch, a commit or a gate.** No packet
+file in `docs/packets/` is written until pickup, exactly as in Waves 2–5. One stacking rule binds order
+2: `PLY-008` consumes `WRLD-006`'s resolver, so it branches from order 1's branch unless 1 is merged —
+its PR says so. No gate has been run for any row — no packet's code exists yet — and there is no
+`gh`/`GITHUB_TOKEN`, so each row says **not run** with its reason rather than pretending (WS4 D-755).
+The toolchain is on the box and off this shell's `PATH` (`~/.local/share/pnpm/bin`: `node` 24.22.1 /
+`pnpm` 12.29.0, measured), which is a `PATH` note, not an excuse.
+
+| # | Packet | Title | Owner | Status |
+| --- | --- | --- | --- | --- |
+| 1 | WRLD-006 | The boot zone is resolved — saved `progress.currentZoneId` ?? manifest `bootZoneId` ?? the zone owning `fresh_session` ?? pack order — in one pure module returning zone **and** source, with one `boot-zone:` line naming both | Architecture (`apps/web`) | **PLANNED** — no branch, no commit, no gate; the resolver's four sources, two malformed inputs and the manifest-points-nowhere case are **not run** (plan-only; no case exists yet). The manifest branch is **not reachable** today: the pack exports no manifest record, so it waits on **CR-6-1** and the packet prints `(manifest: not reachable)` until then (D-769). First, because every later packet stands on the first frame |
+| 2 | PLY-008 | Roger placed at the boot zone's `fresh_session` spawn: `x`/`z` authored and `y` ignored as floor, `y = floorTopOf(zone) + PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius`, yaw as authored, via `setKinematicTarget` after `createCharacter` and before the first tick | Architecture (`apps/web`) | **PLANNED** — no branch, no gates; the spawn numbers, no-spawn and no-floor fallbacks are **not run** (plan-only; no case exists yet). Stacks on order 1's branch; the camera's initial yaw is **not** shipped here and needs **CR-6-2** (D-770). `after_busted` / `checkpoint` stay in the pack unconsumed (Q3) |
+| 3 | PRNK-004 | The interaction prompt stops writing `interaction.verb`, so a keycap `requiredVerb` reaches the executor as *no verb* and the fire alarm's `E` fires | Game core | **PLANNED** — no branch, no gates; the prompt suite and the executor's untouched `verb`-less suite are **not run** (plan-only; no case exists yet). `executor.ts:365-368` already admits an absent verb, so **no content, schema or shared edit** is needed; D-743 is superseded and `PACKETS.md` F-1 closes by paperwork (D-768) |
+| 4 | RNDR-008 | One named procedural placeholder exterior — a gradient backdrop and a ground plate built from the adapter's own constants, with `SCENE_BACKGROUND_COLOR` demoted to last resort — and no facade, sky, weather or diorama | Render | **PLANNED** — no branch, no gates; the name/build/destroy cases and the two screenshots are **not run** — no case exists yet, and no file can be attached by an agent (08:178). It is what 05:364's *placeholder skybox/backdrop* means in code (D-771); the diorama stays the human's Q4 |
+| 5 | CORE-003 | `` ` `` bound to the canonical `debug` action, one press writing `save.updateSettings({ showDebugOverlay })`, the saved setting winning over `?debug=` in both directions, and the overlay line naming its source | Input + Architecture | **PLANNED** — no branch, no gates; the binding test, the toggle-and-reload case and the precedence cases are **not run** (plan-only; no case exists yet). `showDebugOverlay` already exists in `packages/shared/src/save.ts` and `RUNNING.md:50` already states the precedence, so the packet is a binding, an edge and one write (D-772) |
+| 6 | CLEAN-003 | The prose with a diff: the README's first-load paragraph loses its free-fall and decorative-geometry claims, `RUNNING.md` and `STATE_OF_THE_GAME.md` rows are corrected against shipped lines, `AGENTS.md` gains its scratch-file section, and F-1/D-743 close in this tracker | Docs / Testing | **PLANNED** — off-wave, no TRUE-step of its own beyond re-walking TRUE-1…TRUE-6, no branch, no gates; `lint`/`typecheck` are **not run** because this row ships none of the code they would lint — the plan's own diff is docs, and the toolchain is on the box, off `PATH`. Last because every sentence it rewrites cites a line an earlier packet shipped (D-774), and because cleanup may not ride in another packet's diff (08:223, D-773) |
+
+> **Flagged, not decided** (08:388): the four Wave 6 questions above decide whether `PLY-008`'s frame
+> faces with Roger (Q2), whether the panel's key is `` ` `` or another twelfth code (Q1), whether a save
+> ever owns a pose (Q3), and whether the outside becomes a diorama (Q4) — this tracker records the
+> plan's wiring, not the human's answers. The two change requests are written to be answerable in one
+> word on the day they are read, and neither blocks a packet. Screenshots and clips the rows ask for
+> cannot be attached by an agent; the human adds them (08:178), and `D-775`'s minute is the only gate
+> that can show TRUE-1…TRUE-6 at once.
+
 ## Off-wave packets (off the Wave 3 sequence)
 
 Nothing here appears in `docs/ws3/01_sequence.md` or in 08's wave tables. Each row is a packet opened
