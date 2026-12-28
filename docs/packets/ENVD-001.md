@@ -448,3 +448,12 @@ Flagged, not decided (08:388).
   dresses one more record and mislabels one less kind; whether that is worth a wave-boundary change is Content's call.
 - **Cross-workstream / shared-interface requests: none.** `packages/shared/**` is untouched, no public interface outside
   `packages/render-three` changed shape, and `apps/web` needed no change.
+
+
+---
+
+## Tracker-state correction — `CLEAN-001`
+
+*Added 2026-12-27 by [`CLEAN-001`](CLEAN-001.md), the off-wave cleanup packet whose owned-paths list includes the finding records of the Wave 4 packets with stale tracker state. Nothing above this line is rewritten: the prose above is the record of what the box that wrote it could see.*
+
+Its status line still reads **in review**. That was true at authoring time — this machine has no `gh` CLI and no `GITHUB_TOKEN` (AGENTS §1), so the branch was pushed and the compare link plus the filled PR body were handed over for a human to open. The PR was then opened and merged outside this box, and nothing came back to update the claim. The fact, read off `git log --merges --first-parent origin/main`: **merged as PR #59 (`13134cc`, 2026-12-25)**. [`PACKETS.md`](../../PACKETS.md) carries it in this packet's row, and `CLEAN-001` added the rule that keeps it from drifting again — *row status is written by the merge, not by the branch that wrote the row*.
