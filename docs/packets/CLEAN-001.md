@@ -24,7 +24,7 @@
 
 ## Objective
 
-Delete what merged Wave 4 packets left behind, with **no behaviour change**: `createPrankScoreBridge` and its `PrankScoreBridge` interface in `apps/web/src/prank-wiring.ts`, superseded by `SCI-001` and unreferenced, with the four unit tests that were its only callers. Then reconcile the tracker state that rotted while those merges landed outside the box that wrote the rows, retire the `## Current packet` narrative that was twelve merges behind, and honour or strike the phantom `forbid-dev-fixtures` gate. Re-run every gate so the diff is proven inert rather than assumed inert.
+Delete what merged Wave 4 packets left behind, with **no behaviour change**: `createPrankScoreBridge` and its `PrankScoreBridge` interface in `apps/web/src/prank-wiring.ts`, superseded by `SCI-001` and unreferenced, with the four unit tests that were its only callers. Then reconcile the tracker state that rotted while those merges landed outside the box that wrote the rows, retire the `## Current packet` narrative that still opened with `PLY-003` (PR #44, twenty-nine first-parent merges behind `main`), and honour or strike the phantom `forbid-dev-fixtures` gate. Re-run every gate so the diff is proven inert rather than assumed inert.
 
 ## Deliverable 1 — the bridge, its interface and its four tests are gone
 
@@ -64,7 +64,7 @@ The header says outright that there is no `dist/` scanner, so nobody reads this 
 
 Two numbers were **measured, not copied**: `SCI-001`'s row claimed 338 tests on two branches and `BARK-001`'s claimed 615 on two more. Re-running them here (`/tmp/clean001_base/*` logs) gives 336 on `SCI-001`'s own branch, **337** on `origin/main` at its merge, 612 on `BARK-001`'s branch and **613** at its merge — three of four claims are one or two cases high, and the two figures quoted on `main` are the ones recorded. `CRWD-001`'s "311 on its branch and 312 on main" is accurate as written and was left alone.
 
-**The narrative block.** `## Current packet` claimed "None — no packet is in progress. Wave 4 is merged through `AUD-001` and `BARK-001`; the next row is `CLEAN-001`" while `main`'s tip was twelve merges past it. The row's exit gate offered two endings: name `BARK-001` "or be retired". Retiring won, for the reason in F-1: the block is a status panel with no owner, and the sequence's fix (name the newest merge) is the mechanism that rotted it. It now points at this row and the one next up (`PRD-001`), and the history it was repeating — #56–#61 with SHAs, the two test counts, what each packet proved — is preserved once in `docs/packets/LOG.md` under 2026-12-27 instead of three times across `PACKETS.md`.
+**The narrative block.** On `origin/main` the `## Current packet` block ran to 107 lines (`PACKETS.md:12-118`) and opened with **`PLY-003` — `MERGED` as PR #44 (`30c1d3e`, 2026-12-21)**, itself already a reconciliation ("this row read `IN REVIEW`… true on the machine that wrote it"), followed by `RNDR-004` (#43 `fd88551`), `INP-001`, `PLY-002` and `PLY-004` — five Wave 3 packets narrated in prose, whose newest fact was **29 first-parent merges** behind `main` by pickup (`git rev-list --count --first-parent 30c1d3e..origin/main`). That is the block's design fault made visible: it is a status panel with no owner, and the sequence's own remedy for it — "name the newest merge" — is the mechanism that rots it, because naming a merge is a claim about a branch, not about `main`. The exit gate (`01_sequence.md:288`) allowed two endings: name `BARK-001` (#61, newest at the time the row was written) **or be retired**. Retiring won. In place of the narrative is a six-line ledger read off `git log --merges --first-parent origin/main` on 2026-12-27 — newest merge `PRNK-003` #73 (`3b47d4c`), Wave 4 landed as #55–#61, Wave 5 as #63–#73, the `AUTH-003` cone-not-body fact, the open `CR-5-4` ask, and `CLEAN-001` itself as in flight — plus the pointer that the wave tables and `git log` are what is authoritative. Nothing was invented and nothing was lost: the prose deleted here is in git at `3b47d4c`, every packet it described has a row in its own wave table and a full record in `docs/packets/`. (An earlier draft of this paragraph described the block as saying "None — no packet is in progress… the next row is `CLEAN-001`" and named `PRD-001` as the row it points at; neither sentence is true of `main:PACKETS.md:12-118` or of this branch's replacement, and both are corrected here rather than carried forward.)
 
 **The rule.** A line was added under "How to tell what is happening right now": a row's status is written **by the merge, not by the branch that wrote the row**. Whether that becomes a numbered step in `docs/context/08_AGENT_WORKFLOW.md` §7 is that document's owner's call — `docs/context/**` is no-touch here (08:54), so it is filed as F-2, not written.
 
@@ -78,7 +78,7 @@ Each of `SCI-001`, `CRWD-001`, `ANIM-001`, `AUTH-001`, `ENVD-001`, `AUD-001`, `B
 
 ## Verification record
 
-Every command was run on the final tree (code + these docs), from a clean worktree, with the output kept. The base figures are `origin/main` at `3b47d4c`, re-measured in a scratch worktree rather than lifted from the rows.
+Every gate was run against this branch's final tree, from a clean worktree, with the output kept. `pnpm lint`, `pnpm typecheck` and `pnpm build` were re-run after the last records commit — the delta since is markdown, which no gate consumes, and the clean rebuild still emitted `index-GbTeEWDP.js` at SHA-256 `e521e6510e…`; the test, content and asset figures come from the run on the code-plus-records tree. The base figures are `origin/main` at `3b47d4c`, re-measured in a scratch worktree rather than lifted from the rows.
 
 | gate | command | result | base at `3b47d4c` |
 | --- | --- | --- | --- |
@@ -105,12 +105,13 @@ Every command was run on the final tree (code + these docs), from a clean worktr
 
 ## Commit and PR hygiene
 
-One branch cut from the newest `main`, two commits (08:215, 08:223 — no "while I was here" edits):
+One branch cut from the newest `main`, three commits (08:215, 08:223 — no "while I was here" edits):
 
 1. `3b40037` — `refactor(web): delete the orphaned score bridge …  [CLEAN-001]` — Deliverables 1–3 (the code and the two comment fixes it forces, D-1).
-2. the docs commit on top of it — this file, the `docs/packets/LOG.md` entry, `PACKETS.md` row 10 and the seven sibling corrections (Deliverables 4–5).
+2. `5f837fa` — `docs(CLEAN-001): reconcile tracker status cells, packet file and log entry` — this file, the `docs/packets/LOG.md` entry, `PACKETS.md` row 10 and the seven sibling corrections (Deliverables 4–5).
+3. the verification-correction commit on top of it — the retired-block description, the objective's staleness figure, the recorded `main` ref and this section, all corrected after the verification sweep caught them (Deliverable 5's own paperwork).
 
-The gates above were run with both commits in the tree; `pnpm lint`, `pnpm typecheck` and the two focused suites were re-run after the amend that fixed the `N-1` attribution in `test/prank-executor-boot.test.ts` (`prank-executor-boot.test.ts` **11 passed**).
+The gates above were run with all three commits in the tree; `pnpm lint`, `pnpm typecheck` and the two focused suites were re-run after the amend that fixed the `N-1` attribution in `test/prank-executor-boot.test.ts` (`prank-executor-boot.test.ts` **11 passed**).
 
 **Pushed**: `git push -u origin task/CLEAN-001-delete-the-orphaned-score-bridge-and-stale-packets-rows`. **The PR is not created and not merged**, and this is not the "say the word if you want a PR" shape AGENTS §1 forbids — the box has no `gh` binary and no `GITHUB_TOKEN`, so an agent here cannot open one; the two artefacts that make the PR a copy-paste are handed over in the same message as this file, per the documented gap in `AGENTS.md` §1:
 
@@ -140,7 +141,7 @@ Agents do not merge their own PR (08:426), so the merge, and with it the final r
 - [x] **No new third-party dependency** — no manifest appears in the diff.
 - [ ] **`pnpm test:e2e` and `pnpm docker:build`** — **not run**, and unavailable on this box (no `chrome`, no daemon); CI owns both (08:178, 08:277). This row makes no claim for them.
 - [x] **Manual evidence for every visible or audible change** — vacuous by design: the packet's premise is that nothing visible or audible moves, and the bundle-hash equality is the substitute evidence.
-- [x] **Committed and pushed on one branch; the PR body is written in the chat reply; the PR is not merged** — two commits, the code at `3b40037` and these records on top, both subject-suffixed `[CLEAN-001]`, both pushed to `origin`. **There is no PR**: this box has no `gh` CLI and no `GITHUB_TOKEN` (AGENTS §1), so the compare link and the finished body are handed over by hand. `PACKETS.md`'s status cell therefore stops at **"IMPLEMENTED — committed and pushed, PR not opened"**, the wording `CRWD-003` used in the same circumstance; it becomes `MERGED` when a human merges, per the maintenance rule added here.
+- [x] **Committed and pushed on one branch; the PR body is written in the chat reply; the PR is not merged** — three commits: the code at `3b40037`, the reconciled records at `5f837fa`, and the verification corrections to those records on top. All three are subject-suffixed `[CLEAN-001]` and all three are pushed to `origin`. The branch is cut from `origin/main` at `3b47d4c`, so `git merge-base --is-ancestor origin/main HEAD` is true and the merge is a clean fast-forward with nothing behind. **There is no PR**: this box has no `gh` CLI and no `GITHUB_TOKEN` (AGENTS §1), so the compare link and the finished body are handed over by hand. `PACKETS.md`'s status cell therefore stops at **"IMPLEMENTED — committed and pushed, PR not opened"**, the wording `CRWD-003` used in the same circumstance; it becomes `MERGED` when a human merges, per the maintenance rule added here.
 - [x] **`this` is the packet file, written; the `PACKETS.md` row is updated to match** — this file, plus Wave 5 row 10.
 
 ## Notes / open questions — flagged, not decided (08:388)
