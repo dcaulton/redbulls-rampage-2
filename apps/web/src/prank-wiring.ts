@@ -2,7 +2,7 @@
  * PRNK-002 — the adapters that put a prank in the world.
  *
  * `docs/ws4/01_sequence.md` §2 order 2 owns "the executor that INT-001's prompt already points at": shipped
- * prank records registered, a heat sink, a score sink, and a VFX cue the renderer can draw. This module is
+ * prank records registered, a heat sink, and a VFX cue the renderer can draw. This module is
  * every mapping that job needs, and *only* mappings — the authority stays in game-core:
  *
  *   - `PrankExecutor` (PRNK-001) owns the five stages, the range check, the cooldown and the refusals (D-745);
@@ -17,6 +17,10 @@
  *     `cooldown` refusal reaching the player through the HUD is the *point* (D-743's "visible, never thrown");
  *   - no prompt copy — D-742's `${requiredVerb} — ${displayName}` join is INT-001's, and a prank's own
  *     `triggerVerb` reaches the executor as `PrankStartRequest.verb` and nowhere else;
+ *   - no score ledger — `SCI-001`'s `ScoreSystem` (`packages/game-core/src/score/score.ts`) sits on the
+ *     executor's `score` port and is the only publisher of `score.awarded`. PRNK-002 kept an interim bridge
+ *     here (SD-6 orphaned it, `CLEAN-001` deleted it); a second accumulator in the shell is exactly the
+ *     two-events-for-one-prank defect that deletion bought;
  *   - no invented `vfx.*` ids — D-744 gives the renderer the pixels and the pack the ids, so a cue is read out
  *     of the registered definition's own `effectSteps` (see `prankEffectVfxCues`), never synthesised here;
  *   - no `interaction.cleared` substitute — that event does not exist (CR-4-1 open); the system publishes the
@@ -36,50 +40,10 @@ import type {
   PrankInteractable,
   PrankRegistry,
 } from "@rbr2/game-core";
-import type { EventBus, IInput, Vector3, VfxCue, VfxId } from "@rbr2/shared";
+import type { IInput, Vector3, VfxCue, VfxId } from "@rbr2/shared";
 
 /** The one executor method INT-001's registry port asks about (`PrankExecutor.definition`). */
 export type PrankDefinitionLookup = Pick<PrankExecutor, "definition">;
-
-/** A score ledger small enough for a shell: the executor calls `award`, the HUD reads what it emits. */
-export interface PrankScoreBridge {
-  /** The `PrankScorePort` shape `createPrankExecutor({ score })` is handed. */
-  award(points: number, reason: string): void;
-  /** Everything awarded so far, mirrored into the `total` of every `score.awarded` payload. */
-  readonly total: number;
-}
-
-/**
- * A score ledger small enough for a shell, because no score system exists yet (SCI-001).
- *
- * PRNK-001's executor was built against `PrankScorePort.award(points, reason)` and publishes nothing itself —
- * which is why a completed prank was not HUD-visible until this existed. The bridge accumulates and emits the
- * existing `GameEventMap["score.awarded"]` payload (`{ points, reason, total }`); `packages/ui`'s score box
- * already mirrors that event, so the HUD needs no change and no event is invented. `packages/shared/**` is
- * Architecture-owned: consumed as-is.
- *
- * `onAwarded` is the shell's own observation hook — boot uses it for the debug overlay's running score, since
- * `formatDebugOverlay` still prints `score: n/a` (the field has no game-core producer; D-744 leaves score to
- * the shell until SCI-001). A callback rather than a bus subscription, so boot does not listen to an event it
- * just emitted.
- */
-export function createPrankScoreBridge(
-  bus: EventBus,
-  onAwarded?: (points: number, total: number) => void,
-): PrankScoreBridge {
-  let total = 0;
-  return {
-    award(points: number, reason: string): void {
-      if (!Number.isFinite(points) || points === 0) return;
-      total += points;
-      bus.emit("score.awarded", { points, reason, total });
-      onAwarded?.(points, total);
-    },
-    get total(): number {
-      return total;
-    },
-  };
-}
 
 /**
  * Parses shipped prank records with the grammar's own gate and keeps what passes.

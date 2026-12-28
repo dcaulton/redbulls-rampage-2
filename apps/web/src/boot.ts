@@ -1299,8 +1299,8 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   //   is `award(points, reason)` (`executor.ts:62-64`), the system's method carries that name, and an adapter here
   //   would be the second place to be wrong about the number. It accumulates and publishes the existing
   //   `score.awarded` payload that `packages/ui`'s score box already mirrors — no new event — and its `value()` is
-  //   what the debug overlay's `score:` slot prints. PRNK-002's `createPrankScoreBridge` did this job until now
-  //   and is left in `prank-wiring.ts` with no caller (SCI-001 decision SD-6: not this row's file to delete).
+  //   what the debug overlay's `score:` slot prints. PRNK-002's interim shell-side score bridge did this job
+  //   until SCI-001 orphaned it (SD-6) and CLEAN-001 deleted it, so the shell now contributes no score code.
   // - `actorId` is the player's entity id: the executor documents the field as carried for a multi-actor future
   //   and never read by itself (`executor.ts:50-53`), so boot's answer is an identity, not a new contract.
   // - `isPaused` reads the same flag the loop's gate closes on, so cooldown timers cannot advance during a
