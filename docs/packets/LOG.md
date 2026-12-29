@@ -1909,3 +1909,87 @@ count should become an authored zone field.
 
 **Wave shape, stated so the row cannot be misread.** `CONTENT-003` is row 7 *added to* Wave 6's tracker table, not a resequence of it: the six booked packets keep their order and their TRUE-steps. `docs/ws6/01_sequence.md:146` already refuses trees for `RNDR-008` ("no facade, sky texture, stars, weather, trees, time of day, parallax, and no diorama"), so the wave's own exterior packet was never going to produce green things — and `CONTENT-003`'s forecourt slab now knowingly overlaps `RNDR-008`'s ground plate, with the packet's Notes 3 assigning that reconciliation to whichever of the two merges second. `docs/ws6/02_change_requests.md` gained the `CR-6-3` section and its renumbering; `docs/ws6/README.md`'s reading-order line and `PACKETS.md`'s Wave 6 CR parenthetical were corrected so neither keeps claiming the wave files two requests.
 
+## PLY-008 — the zone WRLD-006 resolves is the place Roger now stands: authored `x`/`z`/`yaw`, authored `y` demoted to a datum, capsule centre derived from the floor under the spawn (branch `task/PLY-008-spawn-placement`)
+
+**What shipped, and the one number that carries the packet.** [`PLY-008.md`](./PLY-008.md) and
+`apps/web/src/boot-spawn.ts` (new — pure, no I/O, importing nothing but the shared types and
+`@rbr2/physics-rapier`'s `PLAYER_CAPSULE`), plus about forty lines in `boot.ts`: the zone WRLD-006 resolves
+is read for its `fresh_session` spawn, and one `setKinematicTarget(PLAYER_ENTITY_ID, transform)` lands
+between `createCharacter` and `loop.start()` — after the collider exists, before the fixed loop's first tick,
+so nothing integrates from the origin and nothing re-places him per frame. The authored record is
+`north_doors` at `position [0, 0, −6]` with `yawRadians` absent, and **the `y` is not a physics input**: the
+capsule centre is `floorTop + PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius`, the two capsule numbers
+read from the adapter that builds the collider rather than restated here, so the arithmetic cannot drift from
+the thing `createCharacter` makes. `prop.floor.north_entrance_slab_south` carries the top under that point
+(`bounds.max.y` 0.2 — the spawn record authors `y: 0`, which is a datum and not a position, exactly as
+D-734/D-735 say a record's `y` is); the centre lands at **1.15**. Observed on a booted page, printed by the
+page and asserted by `e2e/smoke.spec.ts`:
+
+```
+boot-zone: zone.north_entrance (fresh_session spawn) — north entrance, source: fresh_session owner
+spawn: zone.north_entrance north_doors — (0, 1.15, -6) yaw 0 (the zone's fresh_session spawn, floor prop.floor.north_entrance_slab_south top 0.2)
+```
+
+**Two fallbacks, each named on the line and each asserted.** A zone with no `fresh_session` spawn point
+takes its first usable authored spawn and says so (`the zone's first authored spawn (no fresh_session
+spawn)`); a zone with no spawn point at all takes a standable default and keeps D-770's printed words
+(`spawn: none in <id> … at identity`) beside a reason that says what was actually used. A spawn with no
+floor record anywhere in its own zone gets the `y` datum 0 plus a printed reason. Floors are matched by
+`zoneId` **and** XZ containment, and the unit suite carries the case "a higher floor authored in another zone
+is not a candidate" so the rule reads as chosen rather than as an accident of a filter.
+
+**The default had to be adjudicated because the two sentences that govern it disagree.**
+`docs/ws6/00_decisions.md:170-172` (D-770) says a boot zone that authors no spawn point gets "the pose is
+the identity"; `docs/ws6/01_sequence.md:84` says a missing spawn "never leaves Roger at the origin".
+Literally identical translations put a 1.9 m capsule's centre at `y 0` — 0.95 m inside the ground slab, which
+is not a standing pose, it is a buried one. A lead adjudicated in-session: **keep a standable default** —
+plan `(0, 0)`, the zone's floor datum, identity yaw, centre `halfHeight + radius` — and keep D-770's printed
+footing so the sentence this packet was told to print stays true. Filed as a context change request against
+D-770; `docs/context/**` is not edited by a packet.
+
+**Gates, as observed (2026-12-29).** `lint` · `--filter ./apps/web typecheck` · `typecheck:root` · `typecheck`
+(whole repo) · `build` all exit 0; `content:validate` (*528 records, 0 errors, 3 warnings*) and
+`assets:validate` (*5 entries, 0 errors*) are green on the committed tree even though this packet touches
+neither; **unit 95 files / 2,242 tests**; **integration 23 files / 153 tests**; `pnpm exec playwright test
+e2e/smoke.spec.ts` **7 passed**. The full browser gate is recorded rather than flattered: three full runs on
+this branch came in **24 passed / 1 failed, 25 passed, 24 passed / 1 failed**, and the red every time is
+`e2e/character-assets.spec.ts:586`. To keep that from becoming this packet's reputation, the case was run on
+**`main` at `a1d0ca1` with the entire PLY-008 diff stashed and the bundle rebuilt**: it fails there too, at
+the same line (`:669`), with the same panel segment — `chars: 0 rigs · 0 instances · 1 fallback`, expected
+`>= 2`. Its poll waits until every bound record *has been* named a fallback, then re-reads the panel on one
+later tick, and `characterOverlaySegment` (`apps/web/src/boot.ts:1949-1953`) prints what the renderer
+degraded *that frame* — so a tick that happens not to hold both bound records lands under the floor. WRLD-006
+logged this same case as its own first-run 24/1 and its **DEV-4** fixed only the parse's plural handling, not
+the one-tick read. The repair is inside a spec this packet does not own, so it is named for a follow-up
+packet and no assertion here was loosened to get a green.
+
+**The strongest assertions added are negative ones.** `test/boot-spawn-placement.test.ts` boots the shipped
+pack against real Rapier and reads the capsule out of the world rather than out of the helper: `x 0`, `z −6`
+within a radius, the centre at `floorTop + halfHeight + radius`, and **not at `(0, 0, 0)`** — delete the
+placement call and that is the line that fails loudest. `e2e/smoke.spec.ts`'s containment case pinned
+`y ≈ 1.15` before this packet, and `y ≈ 1.15` is true anywhere on the main floor, so it could not tell the
+front door from the middle of the lobby; it now pins the resting `x`/`z` against the authored spawn too, which
+is D-301's claim — where a new game starts is content's fact — in the one browser test able to make it.
+`boot.test.ts` asserts the ordering (exactly one placement, after `createCharacter`, before the first `step`)
+and that a pack with no resolvable zone places nothing.
+
+**One deviation, declared per 08:223.** `test/prop-collider-physics.test.ts` (+9/−2) is outside the owned
+paths and is the only file outside them the diff touches. Its "an open gap in the entrance glazing does not
+collide" case fires lateral rays across the lobby from the glazing wall's centre at the capsule-centre height
+the player used to be *created* at. The boot zone has been `zone.north_entrance` since WRLD-006, and from
+this packet Roger stands at that zone's authored arrival `(0, −6)` — on the line those rays travel. The ray
+that used to cross an empty lobby reported `hits player`, which is a correct report about a map that now has a
+body standing in it. Two rays moved 1 m east of the centre line so the gap probe measures the gap; the
+centre-line ray was kept and turned into the assertion that the player is where the pack says he is. The
+alternatives were moving Content's props or relocating the whole probe off the map's middle, and both were
+larger edits to a case this packet does not own than the one it needed.
+
+**What this changes for `main`.** WRLD-006's row said *"`PLY-008` consumes `bootZoneOf` to place Roger at
+`floorTopOf(the boot zone)` + capsule half-height + radius"*; that handoff is now exercised instead of
+described, and the `spawn:` line sits beside `boot-zone:` and `camera-framing:` as the sequence's exit gate
+asked. Nothing else consumes the spawn: the camera still comes up at the fixed default azimuth because the
+initial yaw is **CR-6-2** (D-770 against D-720), and the pack's `after_busted` / `checkpoint` spawn points
+stay authored and unconsumed pending Q3. Branch `task/PLY-008-spawn-placement`, cut from **`main` at
+`a1d0ca1`** (PR #77 — the tree that already carries WRLD-006, so this is not stacked on an unmerged branch);
+pushed, and the PR is opened by hand from it (no `gh` CLI and no `GITHUB_TOKEN` on this box; AGENTS §1).
+
