@@ -2029,7 +2029,10 @@ entries, 0 errors*) · `pnpm exec playwright test` **24 passed / 1 failed**, the
 `e2e/character-assets.spec.ts:586`. That case's history is now three packets long: WRLD-006 logged it, PLY-008
 ran it red on `main` at `a1d0ca1` with its own diff stashed and the bundle rebuilt, and on this tree it
 *passed* in an earlier partial run of the same suite — a one-tick census read, named for a follow-up, with no
-assertion loosened here and no claim that this packet's browser gate is green. Container build **not run** (no
+assertion loosened here and no claim that this packet's browser gate is green — and re-run **alone** on this
+branch the same case is green (`pnpm exec playwright test e2e/character-assets.spec.ts:586` → `1 passed
+(915ms)`), which is the one-tick read misbehaving under load rather than a second packet inheriting a
+reputation. Container build **not run** (no
 `deploy/**` or build-config file touched), and **TRUE-3 — press `E`, watch the alarm — is unrun**: no e2e spec
 drives the interaction prompt, and writing one is PRNK-003's ground, not this packet's.
 

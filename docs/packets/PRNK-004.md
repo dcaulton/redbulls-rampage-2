@@ -170,7 +170,7 @@ which is why the counts below are the ones that apply to the tree the PR ships.
 | Content validation | `pnpm content:validate` | exit 0 — `16 file(s), 528 record(s), 0 error(s), 3 warning(s)`; the same three warnings `main` carries (`vfx.steam_burst`, `vfx.stink_cloud`, `item.bottle_rocket`) |
 | Asset manifest | `pnpm assets:validate` | exit 0 — `1 manifest(s), 5 entry(s), 0 error(s), 0 warning(s)`; run for the record, nothing here touches `assets/**` |
 | Build | `pnpm --filter ./apps/web build` | exit 0 — `✓ built in 2.52s` |
-| Playwright | `pnpm exec playwright test` | **24 passed / 1 failed (1.9m)** — the red is `e2e/character-assets.spec.ts:586`, the one-tick census read WRLD-006 logged and PLY-008 measured red **on `main` at `a1d0ca1` with its own diff stashed and the bundle rebuilt**. This packet touches no character, render or asset path; an earlier partial run of this same suite on this tree had that very case **passing** (`✓ 5 e2e/character-assets.spec.ts:586`), which is the flake showing its face rather than evidence either way about this diff |
+| Playwright | `pnpm exec playwright test` | **24 passed / 1 failed (1.9m)** — the red is `e2e/character-assets.spec.ts:586`, the one-tick census read WRLD-006 logged and PLY-008 measured red **on `main` at `a1d0ca1` with its own diff stashed and the bundle rebuilt**. This packet touches no character, render or asset path; an earlier partial run of this same suite on this tree had that very case **passing** (`✓ 5 e2e/character-assets.spec.ts:586`), which is the flake showing its face rather than evidence either way about this diff. Triaged: re-run **alone** on this branch (`pnpm exec playwright test e2e/character-assets.spec.ts:586`) the case is **green — `1 passed (915ms)`**, which is what a one-tick census read does under load. Pre-existing, unrelated to a prompt that touches no character, render or asset path, and not a blocker for this PR |
 | Container build | not run | no `deploy/**` or build-config file touched |
 | Manual TRUE-3 in `pnpm dev` | **not run** | a human minute; why it is not scripted here is in Notes |
 
@@ -217,11 +217,19 @@ the commit is the documentation of it and the tests that hold it.
   should see the same chip it saw before this packet and a lamp that answers.
 - **Flagged, not fixed (08:223):** three comments outside the owned paths still state D-743's superseded half —
   `apps/web/src/prank-wiring.ts:18-19` ("a prank's own `triggerVerb` reaches the executor as
-  `PrankStartRequest.verb`"), `:150` (a prop's `requiredVerb` described as the eligibility half of a match), and
+  `PrankStartRequest.verb`"), `:150-151` (where a prop's `requiredVerb` is still called "the prompt's first half" — D-743's superseded half in
+  prose), and
   `apps/web/src/prank-wiring.test.ts:301` ("the two fields D-743 says the executor matches"). None is
   load-bearing — the code they sit next to still forwards the request untouched, and `prank-wiring.test.ts:412`
   still expects the keycap in the snapshot and still passes — but they now describe a rule that no longer
   exists, and `CLEAN-003`'s row already says *"F-1/D-743 close in this tracker"*, so the prose repair belongs there.
+- **The one red browser case is triaged, not argued away.** `e2e/character-assets.spec.ts:586` fails inside
+  the full-suite run and passes alone on this same branch (`1 passed (915ms)`); PLY-008 measured the identical
+  failure on `main` at `a1d0ca1` with its own diff stashed and the bundle rebuilt. The mechanism is in that
+  spec already — it polls until every bound record has been named a fallback, then re-reads the overlay on one
+  later tick, and `apps/web/src/boot.ts` prints what the renderer degraded *that frame*. Nothing in this packet
+  reaches a character, a render path or an asset, so the row records the flake instead of loosening an assert
+  it does not own, and the repair belongs to whoever owns `e2e/character-assets.spec.ts`.
 - **Flagged, not decided:** `InteractSnapshot.verb` now holds a keycap under a verb-shaped name. D-768 kept the
   value on purpose ("the snapshot still reports the keycap for the same reason"), but a rename to `keycap`
   touches the debug surface `PRNK-003` reads, so that packet is better placed to approve it.
