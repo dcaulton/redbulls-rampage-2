@@ -29,13 +29,23 @@
  * each reported once as `interaction.hook_unavailable` rather than prompted or silently dropped — D-741: the
  * eleven other interactables "are logged once … instead of being prompted".
  *
- * ## The press is an edge, and D-743 is the whole contract
+ * ## The press is an edge, and D-743's verb half is superseded by D-768
  *
  * **D-743**: "the prompt target's `propId` and `requiredVerb` are passed to `PrankExecutor.start()`, and an
  * `interact` press with **no active target is a no-op** — it is *not* 'the nearest prop regardless of facing'."
- * The press consumes the target this system already published ({@link InteractionStartRequest} mirrors the
- * executor's `PrankStartRequest` field for field), and an empty press produces no call at all rather than the
- * action firing "on every keydown" — the defect D-740 records against `apps/web/src/boot.ts`.
+ * The second half stands, and is the shape of {@link press}: the press consumes the target this system already
+ * published, and an empty press produces no call at all rather than the action firing "on every keydown" — the
+ * defect D-740 records against `apps/web/src/boot.ts`.
+ *
+ * The first half is **superseded by D-768** ("A keycap is not a verb", `docs/ws6/00_decisions.md`): the press
+ * hands the start port `propId` and `position` and **no verb**. A prop record's `requiredVerb` is a keycap —
+ * `packages/content/schemas/prop.schema.json` enumerates `E`/`F`/`G`/`Q` — while `PrankDefinition.triggerVerb`
+ * is a verb in 04:48's vocabulary, so forwarding the one as the other is what made the shipped fire alarm
+ * answer `wrong_verb` (`PACKETS.md` F-1). The executor's guard already admits an absent verb, and says why
+ * (`pranks/executor.ts:365-367`: "only a caller that resolves input into a verb can supply one, and the
+ * executor must not invent input"); this system resolves a key press, not a verb. What the keycap is *for* does
+ * not move: {@link promptTextFor} still joins it into `E — Fire Alarm Pull Station`, and the snapshot still
+ * reports it.
  *
  * ## Cadence: fixed-loop, and no bus write in the `update()` phase
  *
@@ -135,22 +145,25 @@ export interface PrankRegistry {
 }
 
 /**
- * What an accepted `interact` press hands the start port — **D-743**'s "the prompt target's `propId` and
- * `requiredVerb` are passed to `PrankExecutor.start()`", in that method's own field names.
+ * What an accepted `interact` press hands the start port: the prop's record id and its placement, and **no
+ * verb**. **D-743**'s first half — "the prompt target's `propId` and `requiredVerb` are passed to
+ * `PrankExecutor.start()`" — is superseded on the `requiredVerb` half by **D-768** ("A keycap is not a verb"),
+ * which is why this type carries no `verb` field rather than an optional one: a field that exists gets refilled
+ * by the next person who reads D-743, and the keycap would be back on the request without anyone deciding it.
  *
  * Structurally a subset of the executor's `PrankStartRequest` (`{ position; propId?; verb?; targetId? }`), so
- * `boot()` forwards it to `executor.start(prankId, request)` untouched. `position` is the **prop's** placement,
- * not the player's: D-743 anchors "the VFX and the marker … at the *target's* position". `targetId` is absent on
- * purpose — that field is an NPC (`CharacterId`), nothing in INT-001 aims a prank at a person, and the executor
- * reads its absence as "no `prank.reacted`". `propId` is required here though optional there because a prompt
- * always belongs to a placed prop; a candidate with no record id never reaches this point. No `heatSource`, no
- * `dayIndex`, no timestamp: the executor's clock and `sourceForPrank` (`prank-source.ts`) own those.
+ * `boot()` forwards it to `executor.start(prankId, request)` untouched, and the absent `verb` is the case that
+ * type already allows — `pranks/executor.ts:365-367`: "only a caller that resolves input into a verb can supply
+ * one, and the executor must not invent input". `position` is the **prop's** placement, not the player's: D-743
+ * anchors "the VFX and the marker … at the *target's* position". `targetId` is absent on purpose — that field is
+ * an NPC (`CharacterId`), nothing in INT-001 aims a prank at a person, and the executor reads its absence as "no
+ * `prank.reacted`". `propId` is required here though optional there because a prompt always belongs to a placed
+ * prop; a candidate with no record id never reaches this point. No `heatSource`, no `dayIndex`, no timestamp:
+ * the executor's clock and `sourceForPrank` (`prank-source.ts`) own those.
  */
 export interface InteractionStartRequest {
   /** The prop record's content id — **D-743**'s `propId`, and the cooldown key's second half. */
   readonly propId: PropId;
-  /** The record's `requiredVerb`, which the executor checks against `definition.triggerVerb` (04:48). */
-  readonly verb: string;
   /** The prop's placement — where the prank happens, in the executor's words. */
   readonly position: Vector3;
 }
@@ -353,9 +366,16 @@ export interface InteractSnapshot {
   targetId: EntityId | null;
   /** What {@link prankIdForHook} resolved the target's hook to, when it resolved. */
   prankId: PrankId | null;
-  /** The target's `requiredVerb`, which the executor matches against `definition.triggerVerb`. */
+  /**
+   * The target's `requiredVerb` — the **keycap** the chip is built from (D-742), reported so a debug line can
+   * name the key a player is being asked to press. Since **D-768** this value is *not* forwarded to the executor
+   * as `request.verb`, and nothing downstream compares it with a `definition.triggerVerb`.
+   */
   verb: string | null;
-  /** The exact object handed the start port, kept so a test can pin **D-743**'s `propId`/`requiredVerb`. */
+  /**
+   * The exact object handed the start port, kept so a test can pin **D-768**'s shape — `propId` and `position`,
+   * and no `verb` key at all.
+   */
   request: InteractionStartRequest | null;
   /** The executor's own refusal reason from a `PrankStartResult` (`cooldown`, `not_in_range`, `wrong_verb`…). */
   refusalReason: string | null;
@@ -802,10 +822,15 @@ export class InteractionPromptSystem implements FixedLoopSystem {
   }
 
   /**
-   * An `interact` press, resolved into **D-743**'s one sentence: with an active target, hand the prop's record id
-   * and verb to the start port; with none, do nothing at all — and not "the nearest prop regardless of facing",
-   * which is what the second half of that clause is warning against. The target is the one published this tick,
-   * never one re-scanned here: a prop that moved or was removed since the prompt went up must not be what starts.
+   * An `interact` press, resolved into one sentence: with an active target, hand the prop's record id and
+   * placement to the start port; with none, do nothing at all — and not "the nearest prop regardless of facing",
+   * which is what **D-743**'s second half is warning against. The target is the one published this tick, never
+   * one re-scanned here: a prop that moved or was removed since the prompt went up must not be what starts.
+   *
+   * The request carries **no verb** — **D-768**. {@link InteractSnapshot.verb} still reports the target's keycap
+   * because that is what a keycap is for, but a keycap is not a verb in 04:48's vocabulary, and handing it over
+   * as `request.verb` is what made the shipped fire alarm answer `wrong_verb`. The executor's guard is correct;
+   * this call site was the liar.
    *
    * Nothing is pre-checked. The reach and facing gates already decided the target, and the executor's own gates
    * (`cooldown`, `wrong_verb`, `not_in_range`, `already_active`, `zone_not_allowed`) are the only authority for
@@ -833,10 +858,14 @@ export class InteractionPromptSystem implements FixedLoopSystem {
     const port = this.options.startPrank;
     if (port === undefined) return { ...base, skipped: "no_start_port" };
 
+    // **D-768**: `propId` and `position`, and nothing else. `candidate.requiredVerb` is a keycap from
+    // `prop.schema.json`'s enum; `PrankStartRequest.verb` belongs to a caller that resolved *input* into a verb,
+    // and the executor refuses a supplied verb that disagrees with `definition.triggerVerb`
+    // (`pranks/executor.ts:365-369`) — which is how the shipped alarm, keycap `E` against verb `pull`, came back
+    // as `wrong_verb` (`PACKETS.md` F-1). The keycap stays where it is read: {@link InteractSnapshot.verb} and
+    // the prompt copy.
     const request: InteractionStartRequest = {
       propId: candidate.propId as PropId,
-      // Non-blank by `promptableCopy` — the gate that let this target be prompted at all.
-      verb: candidate.requiredVerb ?? "",
       position: candidate.position,
     };
     this.startRequests += 1;

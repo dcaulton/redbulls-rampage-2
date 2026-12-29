@@ -74,14 +74,17 @@ const ZONE_ID = "zone.hallway.test_stage";
 const ALARM_PROP_ID = "prop.fire_alarm.basic";
 
 /**
- * The prop record's `requiredVerb`, which `interaction-prompt-system.ts:749` forwards to `start()` as `verb`
- * and `executor.ts:407` compares with the definition's `triggerVerb` — `"pull"`, canon's 04:48. The shipped
- * `prop.fire_alarm.basic` carries `"E"`; the last test below is that pair as shipped.
+ * The fixture prop's `requiredVerb` — its **keycap**, the field `promptTextFor` puts at the head of the chip.
+ * It is authored verb-shaped (`"pull"`, canon's 04:48) on purpose: before **D-768** that shape was the crutch
+ * that let this rig reach the happy path at all, because the prompt forwarded the keycap to `start()` as `verb`
+ * and `executor.ts:367` compared it with the definition's `triggerVerb`. The prompt now sends no verb, so this
+ * value only feeds the copy — and "the pair exactly as the pack ships it" below authors the keycap the pack
+ * really carries (`"E"`, `prop.schema.json:59`). Both shapes run identically, which is what D-768 claims.
  */
-const ALARM_VERB = "pull";
+const ALARM_KEYCAP = "pull";
 
 /** **D-742**'s copy, joined by the system from the record's own two fields. */
-const ALARM_PROMPT = `${ALARM_VERB} — Fire Alarm Pull Station`;
+const ALARM_PROMPT = `${ALARM_KEYCAP} — Fire Alarm Pull Station`;
 
 /** `prank.fire_alarm`'s `points.base` (04:52, `fire_alarm.json:14`) — what the score bridge must pay. */
 const ALARM_POINTS = 150;
@@ -187,7 +190,7 @@ function alarmProp(
     position: { x: 0, y: 0, z },
     bounds: { min: { x: -0.2, y: 0, z: z - 0.1 }, max: { x: 0.2, y: 1.4, z: z + 0.1 } },
     interactable: true,
-    requiredVerb: ALARM_VERB,
+    requiredVerb: ALARM_KEYCAP,
     hooks: { on_interact: "prank.fire_alarm" },
     ...overrides,
   };
@@ -199,8 +202,10 @@ const FINGER_PROP_ID = "prop.test_finger";
 /**
  * The hook-bearer for `prank.pull_my_finger`, which the shipped pack has no prop for (`pull_my_finger.json:10`
  * carries an empty `requiredProps`, so the executor's range gate lets any placement through). `requiredVerb` is
- * that record's `triggerVerb` — `offer_finger`, 04:81 — because the prompt system forwards the prop's verb into
- * the start request and the executor compares it; the alarm pair's mismatch is the last test in this file.
+ * that record's `triggerVerb` (`offer_finger`, 04:81) is **not** what this field holds — `requiredVerb` is a
+ * keycap (`prop.schema.json:59`) and **D-768** ended the practice of reading it as a verb — so the prompt's
+ * copy is the only thing in boot that ever looks at it. A verb-shaped keycap is kept here because the rig asserts
+ * no copy for this prop, and a press must work whatever the keycap says.
  */
 function fingerProp(): Record<string, unknown> {
   return {
@@ -557,11 +562,12 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     expect(press.refusalReason).toBeNull();
     expect(press.prankId).toBe("prank.fire_alarm");
     // The request the system built is the executor's `PrankStartRequest`: the prop id off the prompt's target and
-    // the record's own verb (`interaction-prompt-system.ts:149-156`), carried through boot's one-line
-    // `startPrank` port (`boot.ts:1157`) untouched. This is where prop placement travels — `prank.triggered`'s
-    // optional `targetId` is an *entity* target, which the prompt path never sets.
+    // the prop's own placement, carried through boot's one-line `startPrank` port (`boot.ts:1157`) untouched. It
+    // carries **no `verb`** — **D-768**, a keycap is not a verb — so the executor resolves the verb from the
+    // record instead of refusing a keycap it was never able to read. This is where prop placement travels —
+    // `prank.triggered`'s optional `targetId` is an *entity* target, which the prompt path never sets.
     expect(press.request?.propId).toBe(ALARM_PROP_ID);
-    expect(press.request?.verb).toBe(ALARM_VERB);
+    expect(press.request).not.toHaveProperty("verb");
     expect(press.request?.position).toEqual({ x: 0, y: 0, z: IN_FRONT });
 
     // The stages, one per tick: the executor walks the record's own `flow` — `fire_alarm.json` ships
@@ -675,31 +681,40 @@ describe("PRNK-002 — boot wires the prank registry, the prompt system and the 
     expect(rig.events("prank.triggered").filter((event) => event.stage === "interact")).toHaveLength(1);
   });
 
-  it("forwards the shipped prop record's `E` verb and reports the executor's refusal", async () => {
+  it("runs the shipped pair — keycap `E`, `triggerVerb` `pull` — because the prompt sends no verb", async () => {
     // The pair exactly as the pack ships it: `prop.fire_alarm.basic` carries `requiredVerb: "E"` (the key the
-    // HUD prints, 05:177) while `prank.fire_alarm` carries `triggerVerb: "pull"` (04:48). The system forwards the
-    // prop's verb into the request (`interaction-prompt-system.ts:749`) and the executor compares it with the
-    // definition's (`executor.ts:407`), so the shipped combination refuses with `wrong_verb`. Boot's `startPrank`
-    // port is one line that hands the request to `prankExecutor.start` as-is (`boot.ts:1157`): this pins that the
-    // shell neither swallows the refusal nor invents a verb of its own. The mismatch itself is raised in the PR
-    // for whichever workstream owns reconciling the two canon fields — deciding it is not this packet's call.
+    // HUD prints, 05:177) while `prank.fire_alarm` carries `triggerVerb: "pull"` (04:48). Before **D-768** the
+    // prompt forwarded the keycap into the request (`interaction-prompt-system.ts`) and the executor compared it
+    // with the definition (`executor.ts:367`), so the shipped combination answered `wrong_verb` — `PACKETS.md`
+    // finding F-1, and the reason this file used to pin a refusal here. The request now carries two keys, so the
+    // guard takes its absent-verb branch and the record runs. Boot's `startPrank` port is still the one line that
+    // hands the request to `prankExecutor.start` as-is (`boot.ts:1157`): nothing in the shell invents a verb.
     const rig = await bootPranks({ props: [alarmProp(ALARM_PROP_ID, IN_FRONT, { requiredVerb: "E" })] });
     rig.run(SETTLE_FRAMES);
+    // The keycap still reaches the player — the chip is the same one 05:177 asks for, and D-768 moved no copy.
     expect(rig.handle.interaction.snapshot().prompt).toBe("E — Fire Alarm Pull Station");
 
     rig.tapInteract();
     const press = rig.handle.interaction.snapshot().interact;
     expect(press.pressed).toBe(true);
-    // `acted` is true here exactly as it is in the happy path: the system counts the press as having produced the
-    // request the contract asked for, and the executor's `PrankRefusal` rides in `refusalReason` instead of
-    // changing the press's shape. What proves nothing ran is the request's verb, and the empty lists below.
     expect(press.acted).toBe(true);
     expect(press.skipped).toBeNull();
-    expect(press.refusalReason).toBe("wrong_verb");
-    expect(press.request?.verb).toBe("E");
+    // **D-768**'s falsifier read the other way: no `wrong_verb`, and the request is the evidence — the prop id,
+    // the prop's placement, and no `verb` key for the guard to disagree with.
+    expect(press.refusalReason).toBeNull();
     expect(press.request?.propId).toBe(ALARM_PROP_ID);
-    expect(rig.events("prank.triggered")).toEqual([]);
-    expect(rig.renderer.calls.vfx).toEqual([]);
+    expect(press.request).not.toHaveProperty("verb");
+
+    // And the shipped record runs end to end through the real boot composition, one stage per tick.
+    rig.run(8);
+    expect(rig.events("prank.triggered").map((event) => event.stage)).toEqual([
+      "interact",
+      "setup",
+      "trigger",
+      "effect",
+      "react",
+    ]);
+    expect(rig.renderer.calls.vfx.map((cue) => cue.vfxId)).toEqual([ALARM_VFX_ID]);
   });
 
   it("makes the effect beat audible — every cue the record names, once, on its authored strip", async () => {
