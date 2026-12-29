@@ -26,7 +26,10 @@ import {
   CROWD_CONTACT_EPSILON_METRES,
   crowdArrivalTimesSeconds,
   type CrowdPriority,
+  SAVE_STORAGE_KEY,
+  type StorageLike,
 } from "@rbr2/game-core";
+import type { SaveEnvelope } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, PLAYER_CHARACTER, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
@@ -113,12 +116,64 @@ afterEach(() => {
 });
 
 /**
+ * A save file whose progress names a zone, on an in-memory `StorageLike` (game-core's own seam).
+ *
+ * WRLD-006 (D-769) picks the boot zone `save → manifest → fresh_session spawn → pack order`, and the shipped pack's
+ * fresh-boot answer is `zone.north_entrance`, whose crowd arrives all at once (`priority: "boot"`). The stagger
+ * claim below is about the *other* shipped crowd block, so the rig asks for that zone the only way the shell offers:
+ * the save rung of the same resolver. Every container field `parseStoredEnvelope` checks is present — a thin
+ * envelope reads back as a corrupt save and the test would assert the wrong thing.
+ */
+function saveInZone(zoneId: string): StorageLike {
+  // `SaveEnvelope.progress.currentZoneId` is a `` `zone.${string}` `` template type (ARCH-004); content record ids
+  // arrive as plain strings, so this boundary is where the widening is admitted.
+  const currentZoneId = zoneId as `zone.${string}`;
+  const envelope: SaveEnvelope = {
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    settings: { showDebugOverlay: true },
+    progress: { currentZoneId, flags: {} },
+    lockerStash: {},
+    watchedCutscenes: [],
+    challengeScores: {},
+    sandboxState: {},
+  };
+  const items = new Map<string, string>([[SAVE_STORAGE_KEY, JSON.stringify(envelope)]]);
+  return {
+    getItem: (key: string): string | null => items.get(key) ?? null,
+    setItem: (key: string, value: string): void => {
+      items.set(key, value);
+    },
+    removeItem: (key: string): void => {
+      items.delete(key);
+    },
+  };
+}
+
+/**
+ * The shipped zone whose crowd is released on a schedule rather than all at boot — the crowd this file's stagger
+ * claim is about. Derived off the records like the rest of the shipped expectations here: `priority` is what
+ * `crowdArrivalTimesSeconds` reads to decide whether anyone waits.
+ */
+function staggeredCrowdZone(): string {
+  for (const record of SHIPPED_ZONES) {
+    const crowd = record.crowd;
+    if (typeof crowd !== "object" || crowd === null) continue;
+    if (String((crowd as Record<string, unknown>).priority) !== "boot") return String(record.id);
+  }
+  throw new Error("no shipped zone populates a crowd released on a schedule");
+}
+
+/**
  * Boot a pack onto the fake renderer and take the frames under this file's own clock.
  *
  * Same shape as `boot-content.test.ts`'s rig, one frame at a time rather than a batch: the retirement assertion
  * needs to know which frame a `removeEntity` landed on, and a `run(n)` that hides the frames cannot answer that.
+ * `savedZoneId` is WRLD-006's save rung — where to stand when the pack's own fresh-session answer is not the zone
+ * under test.
  */
-async function bootPack(pack: Pack): Promise<Rig> {
+async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
   const overlay = { textContent: "" };
   const renderer = new MockRenderer("webgl2", "medium");
 
@@ -128,6 +183,7 @@ async function bootPack(pack: Pack): Promise<Rig> {
     debugRoot: overlay as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
+    ...(savedZoneId === undefined ? {} : { storage: saveInZone(savedZoneId) }),
     contentZones: pack.zones,
     contentProps: pack.props,
     contentCharacters: pack.characters,
@@ -249,10 +305,14 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
   });
 
   it("staggers the release, and prints the same number on the panel as the renderer is drawing", async () => {
-    const rig = await bootPack(SHIPPED);
+    // WRLD-006 (D-769): a fresh boot now stands in `zone.north_entrance`, whose crowd arrives all at once. The rig
+    // saves in the shipped zone that releases on a schedule — the stagger claim below is about that block, and the
+    // resolver's own first rung is the only lever the shell offers for standing in a zone at boot.
+    const rig = await bootPack(SHIPPED, staggeredCrowdZone());
     rig.frame();
 
     const zoneId = bootZoneId(rig.renderer);
+    expect(zoneId).toBe(staggeredCrowdZone());
     const block = packCrowdBlock(zoneId);
     const target = Number(block.targetCount);
     expect(target).toBeGreaterThan(1);

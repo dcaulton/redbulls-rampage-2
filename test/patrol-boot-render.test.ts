@@ -23,6 +23,8 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
+import { SAVE_STORAGE_KEY, type StorageLike } from "@rbr2/game-core";
+import type { SaveEnvelope } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
@@ -120,12 +122,62 @@ afterEach(() => {
 });
 
 /**
+ * A save file whose progress names a zone, on an in-memory `StorageLike` (game-core's own seam).
+ *
+ * WRLD-006 (D-769) picks the boot zone `save → manifest → fresh_session spawn → pack order`, and the shipped pack's
+ * fresh-boot answer is `zone.north_entrance`, which populates no patrol — so the weight-1 zone this file's patrol
+ * claims read off used to be a coincidence of pack order. The rig asks for the patrol's zone the only way the shell
+ * offers: the save rung of the same resolver, not a second code path. Every container field `parseStoredEnvelope`
+ * checks is present — a thin envelope reads back as a corrupt save and the test would assert the wrong thing.
+ */
+function saveInZone(zoneId: string): StorageLike {
+  // `SaveEnvelope.progress.currentZoneId` is a `` `zone.${string}` `` template type (ARCH-004); content record ids
+  // arrive as plain strings, so this boundary is where the widening is admitted.
+  const currentZoneId = zoneId as `zone.${string}`;
+  const envelope: SaveEnvelope = {
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    settings: { showDebugOverlay: true },
+    progress: { currentZoneId, flags: {} },
+    lockerStash: {},
+    watchedCutscenes: [],
+    challengeScores: {},
+    sandboxState: {},
+  };
+  const items = new Map<string, string>([[SAVE_STORAGE_KEY, JSON.stringify(envelope)]]);
+  return {
+    getItem: (key: string): string | null => items.get(key) ?? null,
+    setItem: (key: string, value: string): void => {
+      items.set(key, value);
+    },
+    removeItem: (key: string): void => {
+      items.delete(key);
+    },
+  };
+}
+
+/**
+ * The zone in this pack that populates a patrol — the zone this file's shipped claims are about.
+ *
+ * Derived from the records like every other shipped expectation here: a patrol that moves to another zone in Content
+ * moves this with it, and a pack that populates none throws rather than letting the claims below go vacuous.
+ */
+function patrolZoneOf(pack: Pack): string {
+  const record = pack.zones.find((candidate) => patrolBlockOf(candidate) !== null);
+  if (record === undefined) throw new Error("no zone in this pack populates a patrol block");
+  return String(record.id);
+}
+
+/**
  * Boot a pack onto the fake renderer and take the frames under this file's own clock.
  *
  * The same rig as `test/crowd-boot-render.test.ts`, one frame at a time rather than a batch: the `walking` →
  * `idle` claim is about which frame the activity flips on, and a `run(n)` that hides the frames cannot answer that.
+ * `savedZoneId` is WRLD-006's save rung — where to stand when the pack's own fresh-session answer is not the zone
+ * under test.
  */
-async function bootPack(pack: Pack): Promise<Rig> {
+async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
   const overlay = { textContent: "" };
   const renderer = new MockRenderer("webgl2", "medium");
 
@@ -135,6 +187,7 @@ async function bootPack(pack: Pack): Promise<Rig> {
     debugRoot: overlay as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
+    ...(savedZoneId === undefined ? {} : { storage: saveInZone(savedZoneId) }),
     contentZones: pack.zones,
     contentProps: pack.props,
     contentCharacters: pack.characters,
@@ -214,13 +267,17 @@ function packPlacement(pack: Pack, characterId: string): { x: number; y: number;
 
 describe("AUTH-001 — boot draws the shipped patrol", () => {
   it("draws the authority once, under its record's id, on the route rather than at its placement", async () => {
-    const rig = await bootPack(SHIPPED);
+    // WRLD-006 (D-769): a fresh boot now stands in the pack's `fresh_session` arrival zone, which populates no
+    // patrol, and only the weight-1 zone populates its authorities. The rig therefore saves in the zone that owns
+    // the route — the resolver's own first rung, not a second code path.
+    const rig = await bootPack(SHIPPED, patrolZoneOf(SHIPPED));
     rig.frame();
 
     // The zone is derived, not typed: `weight: 1` is how `bootActiveZones` marks the zone it chose, and the
     // `patrol` block is read off that zone's record. A zone rename, a new leg or a different authority in Content
     // moves every expectation below with it.
     const zoneId = bootZoneId(rig.renderer);
+    expect(zoneId).toBe(patrolZoneOf(SHIPPED));
     const block = packPatrol(SHIPPED, zoneId);
     const authorityId = block.authorityCharacterId;
     const head = block.waypoints[0]!;
@@ -260,9 +317,12 @@ describe("AUTH-001 — boot draws the shipped patrol", () => {
   });
 
   it("walks the authored leg at the authored speed, and the panel prints the system's own word", async () => {
-    const rig = await bootPack(SHIPPED);
+    // Same fixture as the test above: the authored leg lives in one zone, and WRLD-006's fresh-boot answer is not
+    // that zone, so the rig saves its way into it.
+    const rig = await bootPack(SHIPPED, patrolZoneOf(SHIPPED));
     rig.frame();
     const zoneId = bootZoneId(rig.renderer);
+    expect(zoneId).toBe(patrolZoneOf(SHIPPED));
     const block = packPatrol(SHIPPED, zoneId);
     const head = block.waypoints[0]!;
 

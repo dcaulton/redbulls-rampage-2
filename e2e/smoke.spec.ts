@@ -438,6 +438,15 @@ test("boots to a WebGL2 frame backed by a real Rapier world", async ({ page, con
   expect(["high", "medium", "low"]).toContain(report.qualityTier);
   expect(report.physicsWasmLoaded).toBe(true);
 
+  // WRLD-006 (**D-769**): the boot report names the zone the game came up in, and on a fresh profile — which
+  // is what every e2e context is, no save in it — that is the zone the pack says a new session starts in,
+  // not the corridor the pack happens to list first. `test/boot-zone-resolution.test.ts` proves the same
+  // through the seam; this is the claim through the real bundle, where Vite carries the pack and `main.ts`
+  // does the handing over.
+  const bootZoneLines = report.messages.filter((line) => line.startsWith("boot-zone:"));
+  expect(bootZoneLines).toHaveLength(1);
+  expect(bootZoneLines[0]).toContain("boot-zone: zone.north_entrance (fresh_session spawn)");
+
   // `initialised` + `wasmLoaded` are the whole point of this gate: the bundled base64 WASM
   // (boot.ts's `wasmSource: "bundled"`) has to survive Vite's production bundling and
   // minification, which no `node` test can prove.

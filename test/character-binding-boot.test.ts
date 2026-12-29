@@ -24,7 +24,8 @@
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content";
-import type { RenderEntity } from "@rbr2/shared";
+import { SAVE_STORAGE_KEY, type StorageLike } from "@rbr2/game-core";
+import type { RenderEntity, SaveEnvelope } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, PLAYER_ENTITY_ID, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
@@ -125,7 +126,62 @@ afterEach(() => {
   for (const handle of booted.splice(0)) handle.dispose();
 });
 
-async function bootPack(pack: Pack): Promise<Rig> {
+/**
+ * A save file whose progress names a zone, on an in-memory `StorageLike` (game-core's own seam).
+ *
+ * WRLD-006 (D-769) picks the boot zone `save → manifest → fresh_session spawn → pack order`, and the shipped pack's
+ * fresh-boot answer is `zone.north_entrance`. The route claim below needs the zone that claims an authority, so the
+ * rig asks for it through the save rung of the same resolver rather than a second code path. Every container field
+ * `parseStoredEnvelope` checks is present — a thin envelope reads back as a corrupt save.
+ */
+function saveInZone(zoneId: string): StorageLike {
+  // `SaveEnvelope.progress.currentZoneId` is a `` `zone.${string}` `` template type (ARCH-004); content record ids
+  // arrive as plain strings, so this boundary is where the widening is admitted.
+  const currentZoneId = zoneId as `zone.${string}`;
+  const envelope: SaveEnvelope = {
+    version: 1,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-02T00:00:00.000Z",
+    settings: { showDebugOverlay: true },
+    progress: { currentZoneId, flags: {} },
+    lockerStash: {},
+    watchedCutscenes: [],
+    challengeScores: {},
+    sandboxState: {},
+  };
+  const items = new Map<string, string>([[SAVE_STORAGE_KEY, JSON.stringify(envelope)]]);
+  return {
+    getItem: (key: string): string | null => items.get(key) ?? null,
+    setItem: (key: string, value: string): void => {
+      items.set(key, value);
+    },
+    removeItem: (key: string): void => {
+      items.delete(key);
+    },
+  };
+}
+
+/**
+ * The zone whose `patrol` block claims an authority — the zone whose route the frame pump walks, or `undefined` when
+ * the pack populates none. Read off the same records {@link patrolAuthorities} reads, so the two cannot drift.
+ */
+function patrolZoneOf(zones: readonly Record<string, unknown>[]): string | undefined {
+  for (const zone of zones) {
+    const patrol = zone.patrol;
+    if (typeof patrol !== "object" || patrol === null) continue;
+    if (typeof (patrol as Record<string, unknown>).authorityCharacterId === "string") return String(zone.id);
+  }
+  return undefined;
+}
+
+/** The zone boot put the player in — `weight: 1` is how `bootActiveZones` marks its own decision (WRLD-006). */
+function bootZoneId(renderer: MockRenderer): string {
+  const zones = renderer.calls.setActiveZones.at(-1) ?? [];
+  const active = zones.find((zone) => zone.weight === 1) ?? zones[0];
+  return String(active?.zoneId ?? "");
+}
+
+async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
   const renderer = new MockRenderer("webgl2", "medium");
 
   const handle = await boot({
@@ -134,7 +190,9 @@ async function bootPack(pack: Pack): Promise<Rig> {
     debugRoot: { textContent: "" } as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
-    storage: null,
+    ...(savedZoneId === undefined
+      ? { storage: null }
+      : { storage: saveInZone(savedZoneId) }),
     contentZones: pack.zones,
     contentProps: pack.props,
     contentCharacters: pack.characters,
@@ -233,12 +291,21 @@ describe("content character records drive the rendered characters (PLY-005)", ()
   });
 
   it("stands every placed record on the point its own record states, or on its route if a zone walks it", async () => {
-    const rig = await bootPack(SHIPPED);
+    // WRLD-006 (D-769): a fresh boot now stands in the pack's `fresh_session` arrival zone, and a zone that is not
+    // the weight-1 one does not populate its authorities. The rig saves in the routed zone so the route branch
+    // below is the live one rather than a branch that quietly stops running.
+    const routeZone = patrolZoneOf(SHIPPED_ZONES);
+    const rig = await bootPack(SHIPPED, routeZone);
     rig.run(2);
 
     const entities = latestEntities(rig.renderer);
     const placed = placedRecords(SHIPPED_CHARACTERS);
     const patrolling = patrolAuthorities(SHIPPED_ZONES);
+    // The fixture's own preconditions: a pack with no routed authority would make the branch below vacuous, and a
+    // boot that ignored the save would move every claim in this test to the wrong zone.
+    expect(routeZone).toBeDefined();
+    expect(bootZoneId(rig.renderer)).toBe(routeZone);
+    expect(patrolling.size).toBeGreaterThan(0);
     // PAL-5's precondition: the pack carries a second character to place. An empty list here would make the
     // loop below vacuous, so the count is pinned first.
     expect(placed.length).toBeGreaterThan(0);

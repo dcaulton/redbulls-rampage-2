@@ -85,6 +85,7 @@ import {
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
 import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
+import { describeBootZone, resolveBootZone } from "./boot-zone";
 import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
   bootActiveZones,
@@ -884,7 +885,22 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         "this pack should have been refused by content:validate (D-724)",
     );
   }
-  const bootZones = bootActiveZones(contentZones, save.current().progress.currentZoneId);
+  // WRLD-006 (**D-769**): which zone the game comes up in, decided by the resolver rather than by
+  // `bootActiveZones`'s `saved ?? pack[0]`, so the save, the manifest, the pack's `fresh_session` spawn and
+  // pack order each get a turn in a stated order and every rejection reaches the boot report. No
+  // `manifestBootZoneId` is passed: `@rbr2/content` exports no manifest record to read `bootZoneId` from, so
+  // the manifest branch prints `(manifest: not reachable)` until **CR-6-1** feeds it — see `./boot-zone`.
+  const bootZone = resolveBootZone({
+    savedZoneId: save.current().progress.currentZoneId,
+    zoneIds,
+    zoneRecords: contentZones,
+  });
+  // A report note, not a `BootStage` — the same call `camera-framing:` made above, for the same reason:
+  // `BootStage` is a closed union in `@rbr2/shared` and `record` rewinds `reached`.
+  messages.push(`boot-zone: ${describeBootZone(bootZone)}`);
+  // `null` is "the pack answered nothing" — the labelled fallback boot — and stays out of the seam rather
+  // than becoming an id here: `bootActiveZones` owns the hallway default on that path.
+  const bootZones = bootActiveZones(contentZones, bootZone.zoneId ?? undefined);
   const contentSegment = usingFallback
     ? "content: FALLBACK stub"
     : `content: zones ${zoneIds.length} / props ${contentProps.length} / chars ${contentCharacters.length}` +
