@@ -657,13 +657,23 @@ test("an unreachable character tree names every bound character instead of falli
   // students arrive and retire while this case runs, so the crowd's share is asserted where it can be named (above)
   // rather than counted here.
   const segment = state.overlayChars;
-  const printed = /· (\d+) fallbacks \(/.exec(segment);
+  // WRLD-006 test fix (declared DEV-4, no product change): the shell's own copy has two forms and this parse only
+  // accepted one. `characterOverlaySegment` (`apps/web/src/boot.ts:1932-1933`) prints `counted(n, "fallback")` —
+  // `1 fallback`, not `1 fallbacks` — and appends ` +N more` only `report.fallbacks.length > 1`. The census's floor
+  // here is the bound records alone (that comment above), and with one bound record and no student on screen at the
+  // sampled tick the segment is singular: full-suite runs landed there and this case failed on its own regex, at
+  // `printed === null`, instead of on the shell. Both forms are the shell's, so both are parsed.
+  const printed = /· (\d+) fallbacks? \(/.exec(segment);
   expect(printed, `panel segment: ${segment}`).not.toBeNull();
   const printedCount = Number(printed?.[1] ?? "0");
   expect(printedCount, `panel segment: ${segment}`).toBeGreaterThanOrEqual(boundAssets.length);
   const namedOnPanel = [...new Set([...boundAssets, ...state.bodies])].filter((id) => segment.includes(id));
   expect(namedOnPanel, `the overlay names none of ${[...boundAssets, ...state.bodies].join(", ")}: ${segment}`).not.toHaveLength(0);
-  expect(segment, `panel segment: ${segment}`).toContain(`+${String(printedCount - 1)} more`);
+  if (printedCount > 1) {
+    expect(segment, `panel segment: ${segment}`).toContain(`+${String(printedCount - 1)} more`);
+  } else {
+    expect(segment, `panel segment: ${segment}`).not.toContain(" more");
+  }
 
   expect(errors).toEqual([]);
 });
