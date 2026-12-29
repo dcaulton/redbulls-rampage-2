@@ -136,7 +136,8 @@ Flagged here, answered nowhere in this directory (08:388):
    the human still owns.
 2. `01_sequence.md` — the orders, the owned paths, the exit gate for each, the gate matrix and the
    handoff into Wave 7.
-3. `02_change_requests.md` — CR-6-1…CR-6-2 plus the list of what this wave deliberately does not
+3. `02_change_requests.md` — CR-6-1…CR-6-3 (the third one filed after order 1 merged, and it belongs to
+   `CONTENT-003`) plus the list of what this wave deliberately does not
    request.
 4. This file again, for the shape.
 
