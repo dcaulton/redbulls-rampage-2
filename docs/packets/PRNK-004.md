@@ -248,6 +248,3 @@ the commit is the documentation of it and the tests that hold it.
   — it is the rig's old crutch, kept so the happy path exercises a verb-shaped keycap while the shipped-pair
   case beside it exercises the real `"E"`. Both run identically, which is the claim D-768 makes; the comment
   names the reason rather than pretending the value is tidy.
-
-
-

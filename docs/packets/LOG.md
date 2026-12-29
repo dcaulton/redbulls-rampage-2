@@ -2043,5 +2043,3 @@ rather than folded in (08:223). `docs/packets/PRNK-002.md:237` still records F-1
 boot", which D-768 adjudicated the other way and which that packet's own file should correct.
 `InteractSnapshot.verb` holds a keycap under a verb-shaped name and may want renaming to `keycap`. **F-2** and
 **F-3** stand untouched, and so does the oldest clause of all: nobody has watched the chip in a browser.
-
-
