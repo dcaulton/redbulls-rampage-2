@@ -86,6 +86,7 @@ import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
 import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
 import { describeBootZone, resolveBootZone } from "./boot-zone";
+import { describeSpawnPlacement, spawnPlacementFor } from "./boot-spawn";
 import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
   bootActiveZones,
@@ -1118,6 +1119,25 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       `prop-colliders: ${String(propColliders.colliders.length)} of ${String(contentProps.length)} props ` +
         `are fixed bodies, ${String(propColliders.skipped.length)} tagged non-blocking (D-723)`,
     );
+  }
+
+  // PLY-008 (**D-770**): the boot zone WRLD-006 resolved is where Roger actually starts. `createCharacter`
+  // takes no authored transform — it puts the capsule at a standable origin — so the resolved zone's authored
+  // `fresh_session` spawn is applied here: its `x`, `z` and `yawRadians` are canonical, its authored `y` is
+  // ignored, and the capsule-centre `y` is derived from the floor under the spawn (the same `x, z` +
+  // floor-derived `y` rule D-720 gives the camera, applied to the character). After the colliders, so the floor
+  // the height was derived from is already in the world; before `loop.start()`, so no tick ran on the origin
+  // pose. Once, not per tick: re-applying it would overwrite `movePlayer`'s own teleports — D-730's contact
+  // rescue and D-745's egress block own the capsule from the first tick onwards.
+  // The camera still comes up at D-720's fixed default azimuth; its yaw is **CR-6-2's**, unshipped.
+  const spawnPlacement = spawnPlacementFor({
+    zoneRecord: contentZones.find((zone) => zone.id === bootZone.zoneId),
+    propRecords: contentProps,
+    capsule: PLAYER_CAPSULE,
+  });
+  messages.push(`spawn: ${describeSpawnPlacement(spawnPlacement)}`);
+  if (spawnPlacement.applied) {
+    physics.world.setKinematicTarget(PLAYER_ENTITY_ID, spawnPlacement.transform);
   }
 
   reached = "loop-started";

@@ -308,13 +308,20 @@ describe("WRLD-001 — the shipped pack's props as bodies in a real Rapier world
     const scene = await bootScene();
     const torsoY = 1; // Inside both targets: the doors span y 0…2.6, the locker bank 0…1.9.
 
-    // Three metres south of the doors' south face, on their own centre line, aimed north.
-    const fromDoors = { x: 0, y: torsoY, z: DOOR_BOUNDS.max.z + 3 };
+    // Aimed at the doors from three metres south, one metre east of their centre line. The easting is
+    // PLY-008's doing: Roger now starts at the boot zone's authored `fresh_session` spawn — plan `(0, -6)`,
+    // dead centre on this line — so a ray down the centre line stops on `player.roger` before it reaches the
+    // door. A metre off it is still well inside the door's 3.2 m footprint and clear of the 0.35 m capsule,
+    // so the query still asks what it was written to ask. The capsule in the doorway is asserted below.
+    const fromDoors = { x: 1, y: torsoY, z: DOOR_BOUNDS.max.z + 3 };
     const north = { x: 0, y: 0, z: -1 };
     expect(cast(scene, fromDoors, north, 10)).toBe(DOOR_ID);
     // The same ray, asked of a class it does not carry: nothing on this line is authored `glass`, so a
     // hit here would mean the query filter is decorative rather than load-bearing.
     expect(cast(scene, fromDoors, north, 10, ["glass"])).toBeNull();
+    // And the reason for the easting, stated as an assertion rather than a comment: the player capsule is a
+    // body in this world, standing where the pack says the boot zone's arrival is.
+    expect(cast(scene, { x: 0, y: torsoY, z: DOOR_BOUNDS.max.z + 3 }, north, 10)).toBe(PLAYER_ENTITY_ID);
 
     // The west locker bank from the corridor side — the other horizontal axis, one metre off its face.
     const lockerCentreZ = (LOCKER_A_BOUNDS.min.z + LOCKER_A_BOUNDS.max.z) / 2;
