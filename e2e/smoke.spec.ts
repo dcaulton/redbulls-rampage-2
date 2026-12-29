@@ -168,8 +168,9 @@ const PROBE_REARM_Y = 40;
 /**
  * The probe's drop column, offset +x from the player's.
  *
- * The probe used to fall down `x = z = 0`, which is exactly the column `boot` stands Roger's capsule in
- * (`PLAYER_CAPSULE`'s authored pose; the containment pair below reads him at x≈0, z≈0). Pre-PLY-002 that
+ * The probe used to fall down `x = z = 0`, which was exactly the column `boot` stood Roger's capsule in
+ * (`PLAYER_CAPSULE`'s pose at tick 0; the containment pair below read him at x≈0, z≈0 until PLY-008 moved
+ * him to the authored spawn at x≈0, z≈−6). Pre-PLY-002 that
  * was harmless: his pose was written by the game every tick, so a 0.2 m ball raining through him changed
  * nothing. PLY-002 made him a Rapier kinematic character whose pose is the *output* of contact resolution,
  * so a foreign collider in his column is now an obstacle — measured through the shipped pack at 1/60 in
@@ -203,6 +204,23 @@ const CAPSULE_HALF_HEIGHT = 0.6;
  */
 const AUTHORED_FLOOR_TOP_Y = 0.2;
 const PLAYER_REST_Y = AUTHORED_FLOOR_TOP_Y + CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS;
+
+/**
+ * The authored arrival: the boot zone's `fresh_session` spawn point in
+ * `packages/content/json/zones/north_entrance.json` — `north_doors`, at plan `(0, -6)`. Restated here for
+ * the same reason as `PLAYER_REST_Y`: `e2e/**` sits outside the composition root and cannot import the
+ * pack. PLY-008 puts Roger there before the loop's first tick, which retires the pose `boot` used to
+ * write at tick 0 — the capsule centre on the `y = 0` datum, at the middle of the map.
+ */
+const AUTHORED_SPAWN_X = 0;
+const AUTHORED_SPAWN_Z = -6;
+
+/**
+ * `describeSpawnPlacement`'s number format, restated for the same reason the constants above are: the boot
+ * report is a string, and quoting a pose means printing a number the way the printer does — three decimals,
+ * trailing zeros trimmed.
+ */
+const printed = (value: number): string => String(Number(value.toFixed(3)));
 
 /**
  * Fixed steps, counted from the loop's first tick, that the containment pair waits out before it samples
@@ -300,7 +318,9 @@ interface LoopClock {
 
 /** The player's fall state, read alongside the clock that produced it. */
 interface PlayerSample extends LoopClock {
+  readonly x: number;
   readonly y: number;
+  readonly z: number;
   readonly vy: number;
 }
 
@@ -311,10 +331,13 @@ const readClock = (page: Page): Promise<LoopClock> =>
 const readPlayer = (page: Page, entity = PLAYER_ENTITY_ID): Promise<PlayerSample> =>
   page.evaluate((id) => {
     const handle = globalThis.__rbr2__!;
+    const { x, y, z } = handle.physics.world.getTransform(id).position;
     return {
       ...handle.loop!.stats,
       wallMs: performance.now(),
-      y: handle.physics.world.getTransform(id).position.y,
+      x,
+      y,
+      z,
       vy: handle.physics.world.getVelocity(id).y,
     };
   }, entity);
@@ -446,6 +469,19 @@ test("boots to a WebGL2 frame backed by a real Rapier world", async ({ page, con
   const bootZoneLines = report.messages.filter((line) => line.startsWith("boot-zone:"));
   expect(bootZoneLines).toHaveLength(1);
   expect(bootZoneLines[0]).toContain("boot-zone: zone.north_entrance (fresh_session spawn)");
+
+  // PLY-008: the report then says where Roger was put — the same zone's authored arrival, the pose applied,
+  // and the floor whose top the height was derived from rather than the spawn point's authored `y`. The
+  // strings are restated (`AUTHORED_SPAWN_X` above says why); `test/boot-spawn-placement.test.ts` proves the
+  // same line off content in node, so a pack that moves the door turns that case red first.
+  const spawnLines = report.messages.filter((line) => line.startsWith("spawn: "));
+  expect(spawnLines).toHaveLength(1);
+  expect(spawnLines[0]).toContain("spawn: zone.north_entrance north_doors");
+  expect(spawnLines[0]).toContain("the zone's fresh_session spawn");
+  expect(spawnLines[0]).toContain("floor prop.floor.north_entrance_slab_south top 0.2");
+  expect(spawnLines[0]).toContain(
+    `(${printed(AUTHORED_SPAWN_X)}, ${printed(PLAYER_REST_Y)}, ${printed(AUTHORED_SPAWN_Z)}) yaw 0`,
+  );
 
   // `initialised` + `wasmLoaded` are the whole point of this gate: the bundled base64 WASM
   // (boot.ts's `wasmSource: "bundled"`) has to survive Vite's production bundling and
@@ -584,11 +620,20 @@ test("Roger is simulated by real Rapier: gravity integrates on the fixed step, a
   expect(Math.abs(resting.vy)).toBeLessThan(0.05);
   expect(Math.abs(resting.y - rest.y)).toBeLessThan(1e-3);
 
+  // The half the numbers above cannot express: he is held at the *authored* arrival, not merely held. Until
+  // PLY-008 `boot` wrote the capsule centre at the middle of the map on tick 0 — six metres off this plan
+  // coordinate — so a placement that resolved but never reached physics would still rest at the right
+  // height on the right slab and fail here.
+  expect(resting.x).toBeCloseTo(AUTHORED_SPAWN_X, 2);
+  expect(resting.z).toBeCloseTo(AUTHORED_SPAWN_Z, 2);
+
   test.info().annotations.push({
     type: "note",
     description:
-      `Containment: the capsule rests at y=${resting.y.toFixed(6)} on the authored north-entrance slab ` +
-      `(expected ${PLAYER_REST_Y.toFixed(3)}), vy=${resting.vy.toFixed(6)} m/s; drift ` +
+      `Containment: the capsule rests at (${resting.x.toFixed(6)}, y=${resting.y.toFixed(6)}, ` +
+      `z=${resting.z.toFixed(6)}) on the authored north-entrance slab ` +
+      `(expected y ${PLAYER_REST_Y.toFixed(3)} at authored spawn x/z ` +
+      `${AUTHORED_SPAWN_X.toFixed(1)}/${AUTHORED_SPAWN_Z.toFixed(1)}), vy=${resting.vy.toFixed(6)} m/s; drift ` +
       `${Math.abs(resting.y - rest.y).toExponential(2)} m between tick ${rest.ticks} and tick ${resting.ticks}, ` +
       `both sampled after the ${CONTAINMENT_SETTLE_TICKS}-step settle.`,
   });

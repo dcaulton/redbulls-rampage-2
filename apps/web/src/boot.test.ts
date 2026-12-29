@@ -45,6 +45,7 @@ import { HUD_HIDDEN_CLASS, HUD_STYLE_ID, type HudNode, type HudSurface } from "@
 import {
   boot,
   PhysicsStartupError,
+  PLAYER_CHARACTER,
   PLAYER_ENTITY_ID,
   resolveShowDebugOverlay,
   type BootOptions,
@@ -125,6 +126,18 @@ interface StubPhysics extends PhysicsWorld {
   readonly stepCalls: number[];
   readonly characters: CharacterDesc[];
   /**
+   * PLY-008: every `setKinematicTarget` the composition root made, and how far the boot had come when it did.
+   * The spawn placement is a one-shot that must land after `createCharacter` and before the first fixed tick,
+   * and a plain call count cannot show either half of that — `charactersAt` shows the capsule existed to be
+   * placed, `stepsAt` shows no tick had consumed a pose yet.
+   */
+  readonly placements: Array<{
+    readonly id: string;
+    readonly target: Transform;
+    readonly charactersAt: number;
+    readonly stepsAt: number;
+  }>;
+  /**
    * Every body id handed to `createBody`. PLY-005 needs it: a character the pack *places* is a renderer
    * entity only, and the only way to show that no physics body came with it is to count the bodies that did.
    */
@@ -152,6 +165,7 @@ function stubPhysics(
     inits: [],
     stepCalls: [],
     characters: [],
+    placements: [],
     bodies: [],
     intents: [],
     calls: [],
@@ -176,7 +190,17 @@ function stubPhysics(
       stub.intents.push(intent);
     },
     applyImpulse(_id: string, _impulse: Vector3): void {},
-    setKinematicTarget(_id: string, _target: Transform): void {},
+    setKinematicTarget(id, target): void {
+      // PLY-008: a recorder, not a no-op. "The shell never moves the capsule" and "the shell placed the capsule
+      // at the spawn" are the same absence of a call unless somebody is counting — and counting when, which is
+      // what separates a spawn placement from a stray per-tick teleport.
+      stub.placements.push({
+        id,
+        target,
+        charactersAt: stub.characters.length,
+        stepsAt: stub.stepCalls.length,
+      });
+    },
     getTransform: (): Transform => ({
       position: { x: 0, y: 0, z: 0 },
       rotation: { x: 0, y: 0, z: 0, w: 1 },
@@ -2546,6 +2570,142 @@ describe("prop geometry split at the boot seam (WRLD-004 D7)", () => {
     expect(builder.source.builtZoneIds).toEqual([]);
   });
 });
+
+/**
+ * PLY-008 — where Roger stands when the game comes up.
+ *
+ * `boot-spawn.test.ts` pins the arithmetic (which spawn, which floor, what height) and
+ * `test/boot-spawn-placement.test.ts` pins the shipped coordinates. What is pinned here is the composition
+ * root's half, which neither of them can see: that `boot()` takes the answer and applies it exactly once, to
+ * the player's own body, after `createCharacter` and before the loop ticks — and applies nothing at all when
+ * the pack resolved no boot zone.
+ */
+describe("boot applies the spawn placement (PLY-008)", () => {
+  /** The fabricated slab's top surface — the only floor in the fixture pack. */
+  const PROBE_FLOOR_TOP_Y = 1.2;
+  /** The fabricated `fresh_session` point, in plan coordinates. */
+  const PROBE_SPAWN_X = 3;
+  const PROBE_SPAWN_Z = -7;
+  const PROBE_SPAWN_YAW_RADIANS = 0.25;
+
+  /**
+   * A pack that is nothing but the inputs the placement reads: one zone carrying a `fresh_session` spawn —
+   * which also makes it the boot-zone resolver's answer — over one floor slab, authored so that a wrong pick
+   * (the saved point, a wall's top, the authored height) cannot coincidentally equal the right answer.
+   */
+  function spawnProbePack(): { zones: Record<string, unknown>[]; props: Record<string, unknown>[] } {
+    return {
+      zones: [
+        {
+          schemaVersion: 1,
+          id: "zone.spawn_probe",
+          kind: "zone",
+          name: "spawn probe",
+          spawnPoints: [
+            { name: "probe_saved", position: { x: 1, y: 0, z: 4 }, yawRadians: Math.PI, use: "after_busted" },
+            // Authored 99 m up: D-770 puts these markers on the source scene's geometry, and the height is
+            // supposed to come from the floor under the point, never from this number.
+            {
+              name: "probe_fresh",
+              position: { x: PROBE_SPAWN_X, y: 99, z: PROBE_SPAWN_Z },
+              yawRadians: PROBE_SPAWN_YAW_RADIANS,
+              use: "fresh_session",
+            },
+          ],
+        },
+      ],
+      props: [
+        {
+          id: "prop.floor.spawn_probe",
+          zoneId: "zone.spawn_probe",
+          kind: "generic",
+          semanticTag: "floor",
+          position: { x: 0, y: PROBE_FLOOR_TOP_Y, z: -10 },
+          bounds: { min: { x: -12, y: 1.0, z: -20 }, max: { x: 12, y: PROBE_FLOOR_TOP_Y, z: 0 } },
+        },
+      ],
+    };
+  }
+
+  /** The spawn line the boot report printed, or undefined when the boot said nothing about a spawn. */
+  function spawnLine(handle: GameHandle): string | undefined {
+    return handle.report.messages.find((message) => message.startsWith("spawn: "));
+  }
+
+  it("places the capsule once, after createCharacter and before the first tick", async () => {
+    const pack = spawnProbePack();
+    const bootRig = await rig({ boot: { contentZones: pack.zones, contentProps: pack.props } });
+
+    expect(bootRig.physics.placements).toHaveLength(1);
+    const [placement] = bootRig.physics.placements;
+    expect(placement!.id).toBe(PLAYER_ENTITY_ID);
+    // The ordering is the contract, not the call: a target set before `createCharacter` addresses a body that
+    // does not exist yet, and one set after the first tick means a tick already ran on the default pose.
+    expect(placement!.charactersAt).toBe(1);
+    expect(placement!.stepsAt).toBe(0);
+
+    // The authored x/z and yaw, and a height built from the floor under the point — never the authored 99.
+    // PLAYER_CHARACTER carries the capsule, so this stays true when CHAR-004 replaces the body.
+    expect(placement!.target.position.x).toBe(PROBE_SPAWN_X);
+    expect(placement!.target.position.z).toBe(PROBE_SPAWN_Z);
+    expect(placement!.target.position.y).toBeCloseTo(
+      PROBE_FLOOR_TOP_Y + PLAYER_CHARACTER.halfHeight + PLAYER_CHARACTER.radius,
+      12,
+    );
+    // Yaw-only: a rotation about world Y, so 0.25 rad is the quaternion (0, sin 0.125, 0, cos 0.125) — worked
+    // out here rather than with the helper under test.
+    expect(placement!.target.rotation.x).toBe(0);
+    expect(placement!.target.rotation.z).toBe(0);
+    expect(placement!.target.rotation.y).toBeCloseTo(Math.sin(PROBE_SPAWN_YAW_RADIANS / 2), 12);
+    expect(placement!.target.rotation.w).toBeCloseTo(Math.cos(PROBE_SPAWN_YAW_RADIANS / 2), 12);
+
+    // One-shot: the placement is not a constraint the shell keeps enforcing.
+    bootRig.pump(5);
+    expect(bootRig.physics.placements).toHaveLength(1);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("prints the zone, the spawn, the floor and the resulting pose on the spawn line", async () => {
+    const pack = spawnProbePack();
+    const bootRig = await rig({ boot: { contentZones: pack.zones, contentProps: pack.props } });
+
+    const line = spawnLine(bootRig.handle);
+    expect(line).toBeDefined();
+    // Four different mistakes can each produce a pose that looks fine — the saved point instead of the fresh
+    // one, another zone's floor, the authored height, the default at identity — so the line names every
+    // decision rather than only the outcome, and this test reads each of them off separately.
+    expect(line).toContain("zone.spawn_probe probe_fresh");
+    expect(line).toContain("the zone's fresh_session spawn");
+    expect(line).toContain("floor prop.floor.spawn_probe top 1.2");
+    expect(line).toContain(
+      `(${PROBE_SPAWN_X}, ${reportNumber(PROBE_FLOOR_TOP_Y + PLAYER_CHARACTER.halfHeight + PLAYER_CHARACTER.radius)}, ` +
+        `${PROBE_SPAWN_Z}) yaw ${PROBE_SPAWN_YAW_RADIANS}`,
+    );
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("places nothing when the pack resolved no boot zone", async () => {
+    // The content-less boot: `resolveBootZone` answers null, so nothing authored a spawn. The capsule keeps the
+    // pose `createCharacter` gave it — D-770's standing-invisible failure stays visible in the report as this
+    // line, and must not be "fixed" by inventing coordinates.
+    const bootRig = await rig();
+
+    expect(bootRig.physics.placements).toEqual([]);
+    expect(spawnLine(bootRig.handle)).toContain("no boot zone resolved");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+});
+
+/** Mirrors `boot-spawn.ts`'s `fmt` so a pose can be matched against the report line as the report prints it. */
+function reportNumber(value: number): string {
+  return String(Number(value.toFixed(3)));
+}
 
 /**
  * PLY-005 — the pack decides who is on screen and where.
