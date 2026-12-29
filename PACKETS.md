@@ -324,7 +324,8 @@ gets an alarm (TRUE-3), the outside has an edge (TRUE-4), the panel is yours and
 and every document says only that (TRUE-6). It is a repair wave: no packet adds a feature the canon
 does not already promise, and three of the six exist because a shipped value never reached a consumer.
 The asks it files rather than edits — one pack accessor from Content, one optional field from Renderer
-— are in [`docs/ws6/02_change_requests.md`](docs/ws6/02_change_requests.md) (CR-6-1, CR-6-2, plus five
+— are in [`docs/ws6/02_change_requests.md`](docs/ws6/02_change_requests.md) (CR-6-1, CR-6-2 and CR-6-3 — the last asked only after order 1 had merged, and it belongs to
+[`docs/packets/CONTENT-003.md`](docs/packets/CONTENT-003.md) — plus five
 deliberate non-requests), and four questions stay with the human: the overlay's key (Q1), the camera
 after placement (Q2), whether the save ever owns a pose (Q3), and whether the diorama is assigned
 (Q4) — the first three have a provisional default every packet is wired to, the fourth is unbooked. It
@@ -351,9 +352,19 @@ The toolchain is on the box and off this shell's `PATH` (`~/.local/share/pnpm/bi
 | 5 | CORE-003 | `` ` `` bound to the canonical `debug` action, one press writing `save.updateSettings({ showDebugOverlay })`, the saved setting winning over `?debug=` in both directions, and the overlay line naming its source | Input + Architecture | **PLANNED** — no branch, no gates; the binding test, the toggle-and-reload case and the precedence cases are **not run** (plan-only; no case exists yet). `showDebugOverlay` already exists in `packages/shared/src/save.ts` and `RUNNING.md:50` already states the precedence, so the packet is a binding, an edge and one write (D-772) |
 | 6 | CLEAN-003 | The prose with a diff: the README's first-load paragraph loses its free-fall and decorative-geometry claims, `RUNNING.md` and `STATE_OF_THE_GAME.md` rows are corrected against shipped lines, `AGENTS.md` gains its scratch-file section, and F-1/D-743 close in this tracker | Docs / Testing | **PLANNED** — off-wave, no TRUE-step of its own beyond re-walking TRUE-1…TRUE-6, no branch, no gates; `lint`/`typecheck` are **not run** because this row ships none of the code they would lint — the plan's own diff is docs, and the toolchain is on the box, off `PATH`. Last because every sentence it rewrites cites a line an earlier packet shipped (D-774), and because cleanup may not ride in another packet's diff (08:223, D-773) |
 
+| + | CONTENT-003 | The north entrance stops being a lobby: the sealed north perimeter becomes a facade with the doors in it, the bus shelter and the arrival stream move outside those doors, a lot-edge rail takes the containment gate the sealed wall carries, and — only if assigned — the pack gains its first six planting records behind three new `kind` values | Content / Map (+ Render) | **BOOKED — spec only** — [`docs/packets/CONTENT-003.md`](docs/packets/CONTENT-003.md) written at pickup, before any code: **no branch, no diff, no gate run, and nothing in its row is measured on anything but `main` at `d301bfb`.** Booked from `WRLD-006`'s smoke evidence — the first frame that ever showed the entrance — not from the wave plan, which has no row for it and whose order-4 packet explicitly refuses trees (`docs/ws6/01_sequence.md:146`). Measured on the tree: `props/north_entrance.json` is 15 records, of which 5 are perimeter walls and 4 floor slabs; `prop.door.north_entrance_main` stands at `z −8` and `prop.bus_stop.north_01` at `z −18`, six metres inside the `z −24` north wall; a grep of the whole pack for `tree/grass/lawn/sidewalk/shrub/planter/bench` returns one hallway `displayName`; and `e2e/visual-smoke.spec.ts:1090-1160` measures walking-north-stops-against that very wall (`NORTH_WALL_ID`, `:172`). 03:33's rule ("not an empty lobby") is false on `main` because of authored data, which is the licence for Part A. Part B (planting) waits on `CR-6-3` **and** on the human's assignment under **D-508** / 05:364's "unless assigned"; a "no" ships Part A and records the grey as chosen. Not in `01_sequence.md`, so it has no TRUE-step of its own: it re-walks TRUE-1/TRUE-2 with a truthful first frame, and it collides knowingly with `RNDR-008`'s ground plate, which that packet's second-to-merge must reconcile (packet Notes 3) |
+
+**Row 7 is an addition, not a resequence.** Nothing in the six moves: `PLY-008`, `PRNK-004`, `RNDR-008`,
+`CORE-003` and `CLEAN-003` keep their order and their TRUE-steps, and `CONTENT-003` is booked beside 6C rather
+than inside the sequence because it is not one of the six lies the wave was planned against — it is a seventh
+that only became visible once order 1 made the entrance the first frame. Its full grounding, the two halves, the
+bounds question, the four test files whose prop arithmetic it moves, and the six questions it flags are in its
+own file; the ask it needs is `CR-6-3`. **Nothing was built for it, so nothing about it has been verified.**
+
 > **Flagged, not decided** (08:388): the four Wave 6 questions above decide whether `PLY-008`'s frame
 > faces with Roger (Q2), whether the panel's key is `` ` `` or another twelfth code (Q1), whether a save
-> ever owns a pose (Q3), and whether the outside becomes a diorama (Q4) — this tracker records the
+> ever owns a pose (Q3), and whether the outside becomes a diorama (Q4) — and row 7 adds a fifth, whether the first frame is allowed any
+planting at all (`CR-6-3`, under **D-508** and 05:364's "unless assigned") — this tracker records the
 > plan's wiring, not the human's answers. The two change requests are written to be answerable in one
 > word on the day they are read, and neither blocks a packet. Screenshots and clips the rows ask for
 > cannot be attached by an agent; the human adds them (08:178), and `D-775`'s minute is the only gate

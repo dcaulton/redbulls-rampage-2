@@ -6,8 +6,12 @@ another workstream (`packages/content/**` is Content's, `packages/render-three/*
 going; the owner grants, defers or declines it; the wave records which. **No packet in this wave writes
 the file itself** — a diff that reaches into someone else's tree is a rejected PR, not a clever shortcut.
 
-Two requests, both **non-blocking**: each packet ships without its answer and records the gap on the
+Three requests, all **non-blocking**: each packet ships without its answer and records the gap on the
 `boot-zone:` line or in its PR. A declined request is a documented limitation, never a quiet workaround.
+`CR-6-1` and `CR-6-2` were filed when the wave was planned. **`CR-6-3` was filed after `WRLD-006` merged**
+(PR #76, `d301bfb`): it is the first time the north entrance was the first frame, and the frame asked a
+question this wave had no owner for. It is added here rather than to a new wave file so the wave's asks stay
+in one place; the packet it serves is [`../packets/CONTENT-003.md`](../packets/CONTENT-003.md).
 
 ## At a glance
 
@@ -15,9 +19,11 @@ Two requests, both **non-blocking**: each packet ships without its answer and re
 |---|---|---|---|---|
 | `CR-6-1` | Content | one exported summary of the pack manifest (today: unreachable) | nothing | `WRLD-006` keeps `(manifest: not reachable)` forever; TRUE-1 still holds via `fresh_session` |
 | `CR-6-2` | Renderer | an optional initial yaw on `CameraInitialFraming` | nothing | the camera boots as it does today; `PLY-008` records "no camera yaw" instead of pretending |
+| `CR-6-3` | Content (+ the canon list behind its `kind` enum) | three exterior dressing categories — `tree`, `shrub`, `planter` — in `prop.schema.json`'s `kind` enum | nothing | `CONTENT-003` Part A ships and the entrance stays grey; the pack keeps zero planting and `05:364`'s deferral stands |
 
-The wave makes **no request** to Shared, Physics, or UI — §4 lists the four things that look like they
+The wave makes **no request** to Shared, Physics, or UI — §5 lists the four things that look like they
 need one and do not.
+
 
 ## 1. `CR-6-1` — Content: surface the manifest's `bootZoneId`
 
@@ -96,17 +102,71 @@ gap rather than a defect.
 every existing preset into a compile error: the request would have changed the contract instead of
 extending it.
 
-## 3. State and owners
+## 3. `CR-6-3` — Content: three exterior categories in the `kind` enum
+
+**Filed after the wave's first merge, and it is not a repair of this wave's work.** `WRLD-006` did what
+TRUE-1 asked: a fresh session now opens at the north doors. What it revealed is that the doors open onto a
+room. `zone.north_entrance` carries `tags: ["entrance","exterior","morning_arrival"]` and 05:58's card — doors,
+bus stop, students streaming, notice boards — and its prop pack answers with five perimeter walls, four floor
+slabs, a door standing free on the floor at `z −8`, and a bus stop at `z −18`, six metres **inside** the north
+wall. 03:33's rule, *"The north entrance must feel like a lived-in school morning arrival, not an empty lobby"*,
+is false on `main`, and false because of authored data.
+
+**What is true today.** A grep of `packages/content/json/**` for `tree / grass / lawn / sidewalk / shrub / hedge
+/ planter / bench` returns one hit, and it is a hallway prop's `displayName`. The pack contains no planting in any
+form, because `packages/content/schemas/prop.schema.json` closes `kind` to fifteen indoor categories whose
+description says they come from **05:160's "Canon prop categories"** — a list with no exterior line in it. The
+silhouette grammar in `packages/render-three/src/prop-geometry.ts` is `semanticTag`-driven, so a "tree" authored
+as `kind: "generic"` would build; but colour and detail come from `props/kind-palette.ts` and
+`props/prop-dressing.ts`, both keyed by `kind`, so it would build grey, and the renderer would list it as a
+dressing gap it has never heard of.
+
+**What the request is.** Three values in one enum, nothing else:
+
+```jsonc
+"kind": { "enum": [ /* …the existing fifteen… */, "tree", "shrub", "planter" ] }
+```
+
+Three, not a streetscape vocabulary: sidewalk and lawn are `floor` records, and painting a floor green is a
+palette decision rather than a category. Every new record stays `semanticTag: "decoration"` — non-blocking — so a
+mis-authored shrub is a gap you can see rather than a wall you cannot walk through (**D-211**). The renderer's
+union in `props/kind-palette.ts:38-44` and the kind→tag table in `props/prop-visuals.test.ts:106` are closed
+types, so the grant forces its own registration rather than letting the new kinds fall through.
+
+**Why the wave cannot just take it.** Two owners are involved and one of them is canon. `packages/content/**` is
+Content's, and the enum's description cites 05:160; adding categories that canon's list does not carry would make
+the schema the place where content vocabulary is invented. **D-508** (05:14) also defers "parking lot, road,
+sidewalk, grassy area, trees, sky, and clouds" past v0.1, and 05:364 permits it only "unless assigned" — so this
+ask doubles as the assignment question, and only the owner of `docs/context/**` can answer it.
+
+**What ships meanwhile.** `CONTENT-003` Part A — the facade with the doors in it, the forecourt, the bus loop
+outside the doors, the notice boards on the facade, and a lot-edge rail to carry the containment gate the sealed
+north wall currently carries
+([`e2e/visual-smoke.spec.ts:1090-1160`](../../e2e/visual-smoke.spec.ts)). That half needs no schema, no canon and
+no renderer change, and it is the half that answers "why is the front door a wall". Part B — six planting records
+and their dressing — is withheld until this request is answered.
+
+**If declined.** The entrance stays grey, and `CONTENT-003` records that this was chosen rather than missed: the
+deferral is `D-508`'s, and `RNDR-008`'s not-list already refuses trees on the same reading
+(`01_sequence.md:146`). The sealed-facade half is not declined by this answer — it has no dependency on the enum,
+and a "no" here must not be read as a "no" to Part A.
+
+**Falsifier.** Three enum values that no record uses, or `kind: "generic"` records wearing green remaps through
+some new per-record colour field: the second one puts appearance authoring into the shell and ends the vocabulary
+question by deleting it.
+
+## 4. State and owners
+
 
 | Field | Value |
 |---|---|
-| Raised by | Workflow 6 planning (`docs/ws6`) |
-| Raised on | the commit that creates this plan |
-| Owners | Content (`CR-6-1`), Renderer (`CR-6-2`) |
-| Blocking | no — both packets ship and record |
+| Raised by | Workflow 6 planning (`docs/ws6`); `CR-6-3` raised post-merge by `WRLD-006`'s smoke evidence (`CONTENT-003`) |
+| Raised on | the commit that creates this plan; `CR-6-3` on the branch that books `CONTENT-003` |
+| Owners | Content (`CR-6-1`, `CR-6-3`), Renderer (`CR-6-2`) |
+| Blocking | no — every packet ships and records |
 | Merge of a request | by the owning workstream, in its own packet, on its own branch; this wave never carries it |
 
-## 4. Not requested, and why
+## 5. Not requested, and why
 
 Four candidate requests were considered and rejected during the decisions. Listed here so a reviewer can
 see the shape of the wave's restraint rather than infer it:
@@ -123,12 +183,16 @@ see the shape of the wave's restraint rather than infer it:
 would buy less than the constraint costs". Everything else is asked, answered and recorded — a declined
 request is cheaper than a silent one.
 
-## 5. What this wave leaves open for the owners
+## 6. What this wave leaves open for the owners
 
 - `CR-6-1` changes one line of `packages/content/src/index.ts` and one test: cheap, and it retires a gap
   that three waves have now read past.
 - `CR-6-2` changes one interface field and one test in `camera-rig.ts`: cheap too, and it is the only
   thing between "Roger faces the school" and "the frame faces the school".
-- Both are written to be answerable with one word on the day the human reads them, and neither blocks a
+- `CR-6-3` changes three values in one enum, and it is the cheapest of the three — which is why it is filed
+  rather than worked around. The honest one-word answer is either "granted" or "not for v0.1", and both are
+  fine: Part A of `CONTENT-003` ships either way, and the only thing the second answer decides is whether the
+  first frame has anything green in it.
+- All three are written to be answerable with one word on the day the human reads them, and none blocks a
   packet. **A request that cannot be answered with one word is not a request; it is a decision the wave
   should make.**
