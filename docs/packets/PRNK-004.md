@@ -36,8 +36,9 @@ the only thing this packet changes.
   `packages/game-core/src/pranks/executor.ts:102`) and its `verb?` was already optional, so no interface moves.
 - `packages/game-core/src/pranks/**` — the executor's guard is the correct code in this story; not one line of
   `executor.ts` changed, and it still refuses a *supplied* verb that disagrees.
-- `apps/web/**` — `boot()`'s `startPrank` port (`boot.ts:1157`) is one line that forwards the request as-is; a
-  field that is no longer built needs no edit at the forwarding site.
+- `apps/web/**` — `boot()`'s `startPrank` port (`boot.ts:1459`:
+  `startPrank: { start: (prankId, request) => prankExecutor.start(prankId, request) }`) is one line that
+  forwards the request as-is; a field that is no longer built needs no edit at the forwarding site.
 - `packages/ui/**` — the chip copy is unchanged (D-742).
 - `e2e/**`, `tools/**`, `packages/render-three/**`, `packages/physics-rapier/**`, `docs/context/**`,
   `docs/ws6/**`.
