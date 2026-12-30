@@ -2268,12 +2268,16 @@ deliberate act against RNDR-006's gate. Two things follow and neither is decided
 be parked over a sampled box, and nothing masks the chrome layer out of those gates — so the first future e2e case
 that drags the panel and then measures pixels hits the same wall. Ownerless, flagged in the packet's *Notes*.
 
-**All gates re-run on the final tree** (after `9bf2cf1`): lint exit 0 · typecheck exit 0, root across every project
-and `apps/web` alone · unit **97 files / 2,316 tests** (+1 file / **+34** over `CLEAN-003`'s 96 / 2,282, the whole
-delta being `apps/web/src/debug-panel.test.ts`; `boot.test.ts` **107** green, zero assertions edited) · content exit
+**All gates re-run on the final tree**: the e2e row and the web build belong to `9bf2cf1`, the last commit that
+touches code, and the rest were run again at `bcb294f`, a docs-only descendant. lint exit 0 · `pnpm typecheck`
+(root — `pnpm -r typecheck` plus `typecheck:root` over `tsconfig.tests.json`) exit 0, `apps/web`'s own
+`tsc --noEmit` likewise · unit **97 files / 2,316 tests** (+1 file / **+34** over `CLEAN-003`'s 96 / 2,282, the whole
+delta being `apps/web/src/debug-panel.test.ts`; `boot.test.ts` **107** green, zero assertions edited) · integration
+`pnpm test:integration` **23 files / 153 tests**, exit 0, with not one line of `test/**` touched here · content exit
 0 (16 files / 528 records / 0 errors / the same 3 `vfx.*` / `item.bottle_rocket` warnings) · assets exit 0 (1
-manifest / 5 entries / 0 errors) · build exit 0 with `rbr2.debugPanel.position` surviving minification into
-`apps/web/dist/assets/index-*.js` · **e2e 26 passed (1.9 m)**, the targeted `visual-smoke` spec green on its own
+manifest / 5 entries / 0 errors) · root `pnpm build` (`assets:sync` + the web build) exit 0 with
+`rbr2.debugPanel.position` surviving minification into `apps/web/dist/assets/index-*.js` · **e2e 26 passed
+(1.9 m)**, the targeted `visual-smoke` spec green on its own
 first (1 passed, 5.9 s) · `docker:build` **not run** (no daemon, `deploy/**` untouched). `git diff --name-only
 main...HEAD` is the five `apps/web/src/**` files this packet owns plus docs; **`packages/**`, `e2e/**` and
 `test/harness/boot.ts` are empty diffs.** The 34 new tests run in the repo's `node` vitest environment, so
