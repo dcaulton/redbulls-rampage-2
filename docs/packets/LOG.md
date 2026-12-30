@@ -2217,9 +2217,9 @@ outstanding. And `PACKETS.md` §1's debt ledger — "World collision (WS3)", "Co
 imported from `@rbr2/content`, Roger as a capsule, `zone.hallway.main` hardcoded). Those four rows are one follow-up
 packet, not a widening of this diff (08:223): the wave's own rows are current, and the ledger is not.
 
-## DEV-001 — the overlay becomes a panel you can move out of the way, and the wave's pixel gate immediately bills it for standing in one (branch `task/DEV-001-parkable-debug-panel`, cut from **`plan/ws7-tighten-subsystems-for-mvp` at `5965fd2`** — the Wave 7 planning commit, which PR **#83** has since merged into `main` as **`6cf2cfd`**, so the branch needs no rebase, its merge-base is an ancestor of `main`, and the PR base is plain **`main`** rather than the planning branch; code at **`8cbc64e`** (5 files, +1,822/−6), **`9bf2cf1`** (+14/−3) and **`51cc07b`** (+27/−8, the clamp fix below), plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over; the packet file [`DEV-001.md`](./DEV-001.md) is a completion record written after the code)
+## DEV-001 — the overlay becomes a panel you can move out of the way, and the wave's pixel gate immediately bills it for standing in one (branch `task/DEV-001-parkable-debug-panel`, cut from **`plan/ws7-tighten-subsystems-for-mvp` at `5965fd2`** — the Wave 7 planning commit, which PR **#83** has since merged into `main` as **`6cf2cfd`**, so the branch needs no rebase, its merge-base is an ancestor of `main`, and the PR base is plain **`main`** rather than the planning branch; code at **`8cbc64e`** (5 files, +1,822/−6), **`9bf2cf1`** (+14/−3) and **`51cc07b`** (+29/−4, the clamp fix below), plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over; the packet file [`DEV-001.md`](./DEV-001.md) is a completion record written after the code)
 
-Wave 7's first row, and the row three others wait on. `apps/web/src/debug-panel.ts` (735 new lines) owns four
+Wave 7's first row, and the row three others wait on. `apps/web/src/debug-panel.ts` (741 lines on the final tree) owns four
 things now: `writeDebugOverlay`, the **only** writer `#debug-root` has — every `debugRoot.textContent = …` site in
 `boot.ts` goes through it, which is how `boot.test.ts`'s 107 overlay assertions stayed green without one edit;
 `attachDebugPanel`, which builds the handle, three control rows, a verdict line, four status lines and the
@@ -2265,8 +2265,9 @@ so this was this packet's regression, not a flaky renderer gate, and it is fixed
 spec, which is not this packet's owned path and whose assertion is correct. `9bf2cf1` sets
 `max-width: min(30rem, calc(100vw - 16px))`, ending the default park at x = 488, 32 px clear of both sampled boxes,
 and puts the coordinates and the pixel rule into the `.debug-root` comment so widening the panel again is a
-deliberate act against RNDR-006's gate. Two things follow and neither is decided here: a **dragged** panel can still
-be parked over a sampled box, and nothing masks the chrome layer out of those gates — so the first future e2e case
+deliberate act against RNDR-006's gate. Two things follow and neither is decided here: a **dragged** panel can still be parked over a sampled box — the
+smoke session's own +240/+200 drag parks a 480×390 panel over 74,464 of `CHARACTER_BOX`'s 86,400 pixels — and nothing
+masks the chrome layer out of those gates — so the first future e2e case
 that drags the panel and then measures pixels hits the same wall. Ownerless, flagged in the packet's *Notes*.
 
 **The second defect is the one a browser caught and the fake DOM could not (`51cc07b`).** The scripted Chrome session
