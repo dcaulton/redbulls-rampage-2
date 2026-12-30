@@ -61,8 +61,19 @@ body {
  * viewport instead, which is also what lets `attachDebugPanel` move it by writing this element's own
  * `left`/`top`: the 8px inset below is only where a never-dragged panel starts.
  *
- * `max-width`/`max-height`/`overflow` are the other half of that falsifier: a long overlay line now
- * wraps inside the panel and scrolls rather than overflowing the window.
+ * `max-height`/`overflow` are the other half of that falsifier: a long overlay line now wraps inside the
+ * panel and scrolls rather than overflowing the window.
+ *
+ * `max-width` has a second, less obvious employer. `e2e/visual-smoke.spec.ts` samples *composited page
+ * pixels* — `page.screenshot({ clip })`, so DOM chrome counts — at `CONTROL_BOX` `{x: 520, y: 0, w: 240,
+ * h: 200}` and `CHARACTER_BOX` `{x: 520, y: 240, w: 240, h: 360}` on a 1280×720 page it loads with
+ * `?debug=1`, and it calls a pixel warm when `red − blue > 40`. This panel is amber on near-black, so its
+ * glyphs are warm by that definition. A 42rem panel at the 8px inset reached x=680, laid text across the
+ * control box, and moved that gate to 2 792 warm pixels against its 1 500 ceiling — the spec records 549
+ * for that box, and the gate is green at `main` `5965fd2` and red at this branch's first commit. 30rem ends
+ * the default park at x=488, 32px clear of the nearest sampled box. Raising this number is a change to
+ * RNDR-006's pixel gate whether the author means it or not, which is why the number is written down here
+ * rather than left to taste.
  *
  * `pointer-events` flips from `none` to `auto` because the panel hosts real controls. That is only safe
  * because `#debug-root` stays `hidden` unless `settings.showDebugOverlay` is on, and `[hidden]` at the
@@ -74,7 +85,7 @@ body {
   top: 8px;
   left: 8px;
   z-index: 70;
-  max-width: min(42rem, calc(100vw - 16px));
+  max-width: min(30rem, calc(100vw - 16px));
   max-height: min(70vh, calc(100vh - 16px));
   overflow: auto;
   font: 11px/1.4 ui-monospace, monospace;
