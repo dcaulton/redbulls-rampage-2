@@ -781,6 +781,13 @@ export function defaultCharacterAssetSource(
  * than a number guessed from the scene graph. Setting one without the other is how a prop ends up drawn
  * twice or counted twice, so `boot.ts` hands this function the builder and never sets either field itself.
  *
+ * RNDR-008 adds `placeholderExterior`, and it is set here rather than defaulted in the package for the same
+ * reason RNDR-005 sets the placement here: D-771's claim is about *the game's* opening view — "turn north at
+ * the doors and see plate, horizon and a defined edge instead of a colour" (`01_sequence.md:152-153`) — and
+ * `apps/web` is the game. The package's own default stays off, so `apps/character-designer`'s preview and the
+ * budget assertions written before this packet still get the scene they were written against; a shell that
+ * wants the void back passes `placeholderExterior: false` rather than editing the adapter.
+ *
  * RNDR-005 adds the two character options, and this function is the only place in the repository that sets
  * them. `characterVisualPlacement: "camera-rig"` is unconditional: D-735 is a rule about *the game's*
  * characters, `apps/web` is the game, and the renderer's own default stays `"world"` so
@@ -800,6 +807,8 @@ export function createRendererAdapter(
     readonly zonePropStubBuilder?: ZonePropStubBuilder;
     /** Where `char.*` bytes come from; unset means {@link defaultCharacterAssetSource} (RNDR-005). */
     readonly characterAssetSource?: CharacterAssetSource;
+    /** D-771's backdrop and ground plate (RNDR-008); on unless a caller explicitly asks for the void. */
+    readonly placeholderExterior?: boolean;
   } = {},
 ): IRenderer {
   const rendererOptions: ThreeRendererOptions = {
@@ -818,6 +827,9 @@ export function createRendererAdapter(
       : {}),
     characterVisualPlacement: "camera-rig",
     characterSource: options.characterAssetSource ?? defaultCharacterAssetSource(),
+    // D-771's placeholder exterior: unconditional here, opt-in in the package. It is the only geometry this
+    // adapter adds that no content record asked for, which is why it hangs off its own root (`exterior.ts`).
+    ...(options.placeholderExterior === false ? {} : { placeholderExterior: true }),
   };
   return createThreeRenderer(capability, rendererOptions);
 }
