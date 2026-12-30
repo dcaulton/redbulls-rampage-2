@@ -2043,3 +2043,74 @@ rather than folded in (08:223). `docs/packets/PRNK-002.md:237` still records F-1
 boot", which D-768 adjudicated the other way and which that packet's own file should correct.
 `InteractSnapshot.verb` holds a keycap under a verb-shaped name and may want renaming to `keycap`. **F-2** and
 **F-3** stand untouched, and so does the oldest clause of all: nobody has watched the chip in a browser.
+## RNDR-008 — the outside gets two named objects, and the first cut of them drew nothing (branch `task/RNDR-008-placeholder-exterior`, cut from `main` at `90b4043`, code `1d9856c`)
+
+**A placeholder can be green and invisible, and that is this packet's finding.** The first cut stood exactly what
+`D-771:206-212` describes — an origin-centred ground plate and an inward-facing cylinder behind and around it — at
+a 300 m radius, and the renderer's far plane is `CAMERA_FAR = 120` (`camera-rig.ts:30`). A wall 300 m out is
+outside the frustum from every position the chase rig can reach, so the gradient would have shipped drawing
+nothing, and the plate's nearest visible edge would have been the far plane itself: the exact floating-edge
+artefact `D-771:222-223` forbids. It passed `lint`, `typecheck`, 2,270 unit tests, 153 integration tests and the
+build, because **no test in this repository owns a camera** — the whole render-three suite reaches `renderer.camera`
+exactly once, to move it. Two facts chose the fix rather than a patch. `05`'s block is ~170 m of Rodeo Drive and
+`05:364`'s facade 120 m wide, so a wall wide enough to stay behind the player anywhere on the block is by
+definition wider than the frustum, and one narrow enough to fit the frustum is one the player walks out of — the
+wall has to travel with the eye. And the invariant `EXTERIOR_BACKDROP_RADIUS_M + CAMERA_DISTANCE_MAX < CAMERA_FAR`
+(80 + 12 < 120) is only a statement about the wall *in front of the frame* while the group is centred on the eye.
+So `render()` re-centres `rbr2.exterior` on `camera.position.x/z` every frame and never its `y` — the plate is the
+ground plane, and a plate that rode the camera's height would stop being the surface every other height in the
+scene is measured against. `exterior.test.ts` pins the arithmetic against `camera-rig.ts`'s own exports, and
+`render-three.test.ts` pins the follow against `renderer.camera` rather than a hand-placed camera, "so a change to
+the chase rig cannot quietly outrun this". This is declared as **DEV-4**: `D-771` words both objects relative to
+the facade, and a reviewer who meant that literally should say so — the way back is a larger `CAMERA_FAR` or an
+actual skybox, and `camera-rig.ts` is not this packet's file.
+
+**What was built is two meshes and no assets.** `packages/render-three/src/exterior.ts` exports
+`buildPlaceholderExterior(tier)` → one plain `Group` named `rbr2.exterior` holding exactly
+`placeholder.ground_plate` (a `PlaneGeometry` flattened in the *geometry*, 200 m across at `y 0`,
+`MeshStandardMaterial` at `EXTERIOR_GROUND_COLOR 0x2b3340` with `roughness 1`, `metalness 0`, `receiveShadow false`
+so it cannot quietly change a per-zone shadow map) and `placeholder.backdrop` (open-ended 48-segment cylinder, top
+`y 32`, `BackSide`, `MeshBasicMaterial` with `fog: false` so a later fog packet has to opt the sky in
+deliberately). The gradient is **vertex colours, not a texture** — `D-771:214-215` forbids an asset, and a texture
+would have made the placeholder the first thing in the scene needing a pipeline. `exteriorGradientStops(tier)`
+scales `SCENE_BACKGROUND_COLOR` per sRGB channel by `EXTERIOR_BACKDROP_STOP_MULTIPLIERS` (`1.34 / 2.05` low,
+`1.42 / 2.4` medium, `1.5 / 2.75` high), clamping each channel at `0xff`; what rises with the tier is the
+horizon's contrast, not the palette, so TRUE-4's two screenshots are of one placeholder. The first cut derived the
+lower stop's height from the *cylinder's base*, which on the 300 m draft buried the horizon 81 m under the plate
+and left the pixels a player sees a 40 % blend toward the zenith stop; `EXTERIOR_BACKDROP_BASE_Y_M` is now `0`, and
+the build test walks every vertex and refuses to pass until a vertex exists at world `y 0`. The plate deliberately
+does **not** match the sky it meets: the horizon is only a horizon if the two surfaces disagree, which is why the
+ground gets its own constant instead of a fourth multiplier.
+
+**It is a budget statement, and the game is what opts in.** `ThreeRendererOptions.placeholderExterior` is consumed
+as `=== true` and **defaults off in the package** for the reason RNDR-005 gives for `characterVisualPlacement`:
+`sceneRenderables()` is a budget proxy a dozen assertions pin to exact numbers and `preview-runner.ts:122` counts
+`sceneGraph().children` positionally, so an always-on placeholder would have meant editing other workstreams' green
+tests to admit two more draw calls — "how a real regression learns to hide". The root is added after the six
+standing roots so a positional read is unchanged; `sceneRenderables()` adds
+`countVisibleRenderables(this.exterior.root)`, so a lost placeholder fails a count rather than showing up only in
+someone's screenshot; `raycastScene()`'s target list stays `[zoneRoot, entityRoot]`, which is the load-bearing
+detail of mounting a 200 m plate, and the exterior additionally carries **no `userData` at any depth** — a test
+walks the subtree, so the day a placeholder grows a `semanticTag` becomes a decision with a test on it rather than
+a floor nobody knew they were standing on. The game opts in inside `createRendererAdapter`, on unless a caller
+passes `placeholderExterior: false` (the only caller that asks today is the app test pinning the void state),
+because the view being witnessed is the game's opening view; `apps/character-designer` keeps the void.
+`SCENE_BACKGROUND_COLOR`'s assignment at `render-three.ts:487` stays and is documented as the last resort
+`D-771:215-217` make it. Declared as **DEV-1** (`index.ts`), **DEV-2** (this row and `LOG.md`), **DEV-3**
+(`renderer-setup.ts`, whose *test* the sequence names and whose file it does not).
+
+**Gates on the committed tree** (`PATH=$HOME/.local/share/pnpm/bin:$PATH`): `lint` (`eslint .`) exit 0 ·
+`typecheck` exit 0 across every workspace plus the root test project · **unit 96 files / 2,272 tests** (the cut's
+95 files / 2,243 — PRNK-004's row — plus one new file and this packet's 29, 18 + 8 + 3, with no existing assertion
+edited) · **integration 23 files / 153
+tests** · `build` (`✓ built in 5.43s`) · **e2e 25 passed (2.0m)**, and notably `e2e/character-assets.spec.ts:586`,
+the one-tick census read red across WRLD-006, PLY-008 and PRNK-004, *passed* here; no e2e assertion was loosened,
+and `shell-open-world-harness.spec.ts`'s `exteriorOn ? 2 : 0` line is the mechanical half of the claim. Every
+number above was re-measured **after** the camera-relative change, not carried over from before it. **TRUE-4 is
+unwalked**: turning north at the doors and seeing plate, horizon and a defined edge is a human act, and an agent
+attaches neither screenshot (08:178). What is owed after this: `CONTENT-003` inherits the constraint that the
+placeholder plate is not world-aligned and owns the real ground under the doors; `EXTERIOR_GROUND_COLOR` and both
+multiplier tables want art review, being tuned rather than canonical; and no automated TRUE-4 pixel proxy was
+added — `e2e/helpers` can sample pixels, but building a north-view judge here would have been a second, larger
+claim about what the placeholder is supposed to look like.
+
