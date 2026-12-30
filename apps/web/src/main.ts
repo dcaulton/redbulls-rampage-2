@@ -8,7 +8,7 @@ import {
   SHIPPED_PRANKS,
 } from "@rbr2/content";
 import { createDomSurface } from "@rbr2/ui";
-import { boot, resolveShowDebugOverlay, type GameHandle } from "./boot";
+import { boot, type GameHandle } from "./boot";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
 import type { QualityTier } from "@rbr2/shared";
@@ -132,7 +132,8 @@ async function main(): Promise<void> {
   const dom = requireDom();
   const flags = parseDevFlags(location.search);
   // The line exists before boot so `boot()` can already print the save status it is
-  // about to read; the panel's visibility is settled once the envelope is in hand.
+  // about to read. The panel itself stays hidden until boot resolves `settings.showDebugOverlay` against the
+  // `?debug=` default — CORE-003 moved that decision into `boot()`, where the loaded envelope can outrank the flag.
   const saveErrorLine = mountSaveErrorLine(dom.debugRoot);
   dom.debugRoot.hidden = true;
 
@@ -181,14 +182,15 @@ async function main(): Promise<void> {
       ...(flags.requestedCameraFraming !== undefined
         ? { requestedCameraFraming: flags.requestedCameraFraming }
         : {}),
+      // CORE-003: `?debug=` is the *default* for the debug panel, not its state. `boot()` resolves it against
+      // `settings.showDebugOverlay` once the envelope is loaded — the saved setting wins in both directions — and
+      // owns `#debug-root`'s visibility from that point on, including the Backquote toggle. The shell stops here so
+      // there is exactly one writer of that attribute after boot.
+      showDebugDefault: flags.showDebugDefault,
     });
 
     const unbindResize = mountResizeHandler(dom.canvas, handle);
     dom.bootScreen.hidden = true;
-    dom.debugRoot.hidden = !resolveShowDebugOverlay(
-      handle.save.current().settings.showDebugOverlay,
-      flags.showDebugDefault,
-    );
 
     // `#renderer-notice` belongs to boot now — it carries the D-714 device-loss story and stays
     // hidden unless the renderer has something to say. ARCH-001's placeholder notice retires with

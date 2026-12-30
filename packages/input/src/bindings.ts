@@ -10,12 +10,16 @@
  * a `MouseEvent.button` index, or a wheel axis) and, for the analogue half, which end of the vector it
  * pushes (`axis` + `sign`). Four rules, all of them the packet's:
  *
- *   - **Nothing is invented.** Every code in {@link DEFAULT_BINDINGS} is one of the eleven this package has
+ *   - **Nothing is invented.** Every code in {@link DEFAULT_BINDINGS} is one of the twelve this package has
  *     ever named: the scaffold's nine, plus `KeyC` and `KeyV`, which **CR-5-1** added, one each, for
- *     `crouch` and `vault`. {@link LEGACY_ACTION_BINDINGS} below still keeps the original nine verbatim,
+ *     `crouch` and `vault`, plus `` ` `` (`KeyboardEvent.code` `"Backquote"`), which **CORE-003** / **D-772**
+ *     added for `debug` — the twelfth code, and the first one since the scaffold that a packet outside this
+ *     workstream asked for. {@link LEGACY_ACTION_BINDINGS} below still keeps the original nine verbatim,
  *     which is what makes that growth auditable rather than a quiet edit — the legacy row's
  *     `vault: ["ShiftLeft"]` is precisely the binding CR-5-1 moved.
- *   - **`climb`, `throw`, `aim`, `ride`, `hop`, `skip`, `debug` stay unbound.** An unbound action reports
+ *   - **`climb`, `throw`, `aim`, `ride`, `hop`, `skip` stay unbound.** `debug` was the seventh of these until
+ *     **CORE-003** (**D-772**) made the debug overlay a player setting that needed a key; the six named here
+ *     are the ones no shipped system and no dev setting reads. An unbound action reports
  *     inactive (`false` / a zero vector), never `undefined` — that is the difference between "the player
  *     never pressed it" and "this build has no key for it".
  *   - **The wheel has no action.** `ActionValueMap` has no `zoom` key and D-737 deliberately does not add
@@ -75,6 +79,12 @@ export type InputBindings = Partial<Record<InputAction, readonly InputBindingSou
  * not be two actions at once (`bindings.test.ts` now asserts that of the whole table). `crouch` takes
  * `KeyC`. Both new actions are digital sources — no `axis`, no `sign` — so `vectorFor` answers `null` for
  * them and they reach a system as a held level, never as a wish vector.
+ *
+ * `debug` takes `` ` `` (`"Backquote"`), the key **CORE-003** / **D-772** gave the debug overlay when the
+ * panel became a player setting (`save.settings.showDebugOverlay`) instead of a flag only. It is digital for
+ * the same reason, and it is the one row in this table no simulation system reads: `apps/web/src/boot.ts`
+ * samples the press edge on the fixed loop and persists the setting, which is also why the action was legal
+ * in `ActionValueMap` long before it had a key.
  */
 export const DEFAULT_BINDINGS: InputBindings = {
   move: [
@@ -94,6 +104,9 @@ export const DEFAULT_BINDINGS: InputBindings = {
   prank: [{ kind: "key", code: "KeyF" }],
   vault: [{ kind: "key", code: "KeyV" }],
   pause: [{ kind: "key", code: "Escape" }],
+  // CORE-003 / D-772: the debug overlay's key, and the only binding here whose consumer is the composition
+  // root rather than a system — `boot.ts` reads the press edge and writes the save setting.
+  debug: [{ kind: "key", code: "Backquote" }],
   look: [{ kind: "mouseButton", code: "0" }],
 };
 

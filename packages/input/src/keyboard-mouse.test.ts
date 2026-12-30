@@ -158,6 +158,39 @@ describe("action state from the keyboard", () => {
     expect(input.released("jump")).toBe(false);
   });
 
+  it("gives the debug key one press per physical press, so auto-repeat cannot spam the toggle", () => {
+    // CORE-003 / D-772: one physical press of `` ` `` is one change of `save.settings.showDebugOverlay`. The
+    // test above owns the general auto-repeat rule; this is the same claim on the key `apps/web/src/boot.ts`
+    // toggles from, because a toggle is the first consumer where a stray edge is visible to the player — the
+    // panel would flicker on and off under a held key. Reading the edge *before* `beginTick()` is the loop's
+    // order (`boot.ts`'s input system), so a press is visible in the interval it arrived in.
+    const { target, input } = rig();
+    keyDown(target, "Backquote");
+    expect(input.held("debug")).toBe(true);
+    expect(input.pressed("debug")).toBe(true);
+    expect(input.released("debug")).toBe(false);
+    input.beginTick();
+    expect(input.pressed("debug")).toBe(false);
+
+    for (const repeat of [1, 2, 3, 4]) {
+      keyDown(target, "Backquote", { repeat: true });
+      expect(input.held("debug"), `auto-repeat ${String(repeat)} is still a held key`).toBe(true);
+      expect(input.pressed("debug"), `auto-repeat ${String(repeat)} is not another press`).toBe(false);
+      input.beginTick();
+    }
+    expect(input.stats.autoRepeatIgnored).toBe(4);
+
+    // The second toggle needs the key to have come up *and* the pair to have crossed a tick boundary: `pressed` is
+    // `current && !previous`, and `previous` only moves at `beginTick()`, so a release and re-press inside one
+    // interval is the sub-frame tap the test above already says reports no edge.
+    keyUp(target, "Backquote");
+    expect(input.released("debug")).toBe(true);
+    expect(input.held("debug")).toBe(false);
+    input.beginTick();
+    keyDown(target, "Backquote");
+    expect(input.pressed("debug"), "a fresh press after a keyup is a press").toBe(true);
+  });
+
   it("cancels the default of a bound key, and of its release, and never of an unbound key", () => {
     const { target, input } = rig();
     const space = makeKeyEvent("keydown", "Space", {});
@@ -175,7 +208,14 @@ describe("action state from the keyboard", () => {
     const unboundUp = makeKeyEvent("keyup", "KeyQ", {});
     target.dispatchEvent(unboundUp);
     expect(unboundUp.defaultPrevented).toBe(false);
-    expect(input.stats.preventDefaults).toBe(2);
+
+    // CORE-003 / D-772: `` ` `` is a bound key now, so it owes the same cancel — in Chrome it opens the
+    // quick-find bar, so a panel toggle that left the default in place would also move the page's caret.
+    const backquote = makeKeyEvent("keydown", "Backquote", {});
+    target.dispatchEvent(backquote);
+    expect(backquote.defaultPrevented).toBe(true);
+    expect(input.held("debug")).toBe(true);
+    expect(input.stats.preventDefaults).toBe(3);
   });
 
   it("keeps a system modifier chord working, and does not let the bare key press through with it", () => {
@@ -232,17 +272,20 @@ describe("action state from the keyboard", () => {
     expect(input.value("move")).toEqual({ x: 1, y: 0, z: 0 });
   });
 
-  it("reports the seven unbound actions as inactive rather than undefined", () => {
+  it("reports the six unbound actions as inactive rather than undefined", () => {
     const { target, input } = rig();
     // `KeyQ` rather than the scaffold-era `KeyC`: CR-5-1 bound `KeyC` to `crouch`, so it is no longer
     // evidence of anything. These four are the codes this build genuinely has no action for.
     for (const code of ["KeyG", "KeyH", "Digit1", "KeyQ"]) {
       keyDown(target, code);
     }
-    for (const action of ["climb", "throw", "aim", "ride", "hop", "skip", "debug"] as const) {
+    for (const action of ["climb", "throw", "aim", "ride", "hop", "skip"] as const) {
       expect(input.held(action)).toBe(false);
       expect(input.pressed(action)).toBe(false);
     }
+    // CORE-003 / D-772 took `debug` out of this list — it answers `` ` `` now, so an unbound key must not make
+    // it read inactive either. Its own held/press behaviour is the two tests that name it.
+    expect(input.held("debug")).toBe(false);
     expect(input.value("aim")).toBe(false);
     expect(input.value("move")).toEqual({ x: 0, y: 0, z: 0 });
     expect(input.stats.unboundKeyEvents).toBe(4);

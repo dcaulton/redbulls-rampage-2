@@ -683,6 +683,11 @@ interface Rig {
   readonly storage: FakeStorage | null;
   /** The debug panel's text — the one line game-core's formatter owns. */
   panel(): string;
+  /**
+   * Whether `#debug-root` is hidden — CORE-003's toggle writes this attribute, so a case that pins visibility reads
+   * the attribute boot owns instead of guessing from the panel's text.
+   */
+  debugHidden(): boolean;
   /** The line `main.ts` mounts beneath the panel for the full save error. */
   errorLine(): string;
   /** What the renderer notice says; boot fills it on device loss and nothing else. */
@@ -717,7 +722,9 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
   const renderers = fakeRenderers(options.renderer ?? {});
   const physics = options.physics ?? stubPhysics();
   const storage: StorageLike | null = options.storage === undefined ? fakeStorage() : options.storage;
-  const panel: TextRoot = { textContent: "" };
+  // CORE-003: boot takes this element's `hidden` attribute over at the save-loaded stage, so the double carries
+  // it — starting hidden, which is how `main.ts` hands the panel to boot.
+  const panel: TextRoot & { hidden: boolean } = { textContent: "", hidden: true };
   const errorLine: TextRoot = { textContent: "" };
   const notice: NoticeRoot = { textContent: "", hidden: true };
 
@@ -762,6 +769,7 @@ async function rig(options: RigOptions = {}): Promise<Rig> {
         ? (storage as FakeStorage)
         : null,
     panel: (): string => panel.textContent,
+    debugHidden: (): boolean => panel.hidden,
     errorLine: (): string => errorLine.textContent,
     notice: (): string => notice.textContent,
     noticeHidden: (): boolean => notice.hidden,
@@ -1249,6 +1257,262 @@ describe("debug overlay visibility rule", () => {
     expect(resolveShowDebugOverlay(false, true)).toBe(false);
     expect(resolveShowDebugOverlay(undefined, true)).toBe(true);
     expect(resolveShowDebugOverlay(undefined, false)).toBe(false);
+  });
+});
+
+/**
+ * CORE-003: the Backquote toggle at the composition root.
+ *
+ * `packages/input`'s own suite proves the edge semantics — a held key arms `pressed` once and auto-repeat never
+ * re-arms it. What is pinned here is what only the shell can get wrong: that the edge is sampled *before*
+ * `beginTick()` retires it, that flipping the panel also flips `settings.showDebugOverlay` through the save
+ * adapter rather than decorating the DOM, and that the saved setting outranks the `?debug=` default in both
+ * directions. Storage is game-core's own `StorageLike` double, so "the setting persisted" is read back out of what
+ * was written instead of inferred from what the panel currently says.
+ */
+describe("debug overlay toggle (CORE-003)", () => {
+  /** A Backquote event in the shape the adapter reads — node has no `KeyboardEvent` (see INP-001's note below). */
+  const backquote = (target: EventTarget, type: "keydown" | "keyup", repeat = false): void => {
+    target.dispatchEvent(
+      Object.assign(new Event(type, { cancelable: true }), {
+        code: "Backquote",
+        repeat,
+        ctrlKey: false,
+        shiftKey: false,
+        altKey: false,
+        metaKey: false,
+      }),
+    );
+  };
+
+  /**
+   * The `debug:` segment. The overlay is one line of segments joined by game-core's separator, and the shell's own
+   * segments are appended to it, so the segment is matched rather than sliced at a guessed delimiter — slicing is
+   * what made the first draft of this helper read `input:`'s text as `debug:`'s neighbour.
+   */
+  const debugSegment = (overlay: string): string =>
+    /debug: (?:on|off) \((?:save|\?debug=, unrecorded)\)/.exec(overlay)?.[0] ?? "<no debug segment>";
+
+  /**
+   * A save file that has already recorded the setting. `undefined` means the opposite: an envelope with the field
+   * never written, which is the first-run case the dev default speaks for.
+   */
+  const storageWithSetting = (showDebugOverlay: boolean | undefined): FakeStorage =>
+    fakeStorage({
+      [SAVE_STORAGE_KEY]: savedEnvelope({
+        ...(showDebugOverlay === undefined ? { settings: {} } : { settings: { showDebugOverlay } }),
+      }),
+    });
+
+  it("shows a saved-on panel and hides it on the press, writing the setting through", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({
+      storage: storageWithSetting(true),
+      // The default says off; the save says on. The save answers.
+      boot: { inputTarget: target, showDebugDefault: false },
+    });
+
+    // The overlay line is painted by the frame pump rather than by `boot()` (the audio segment's test is the
+    // precedent), so nothing can be read off the panel until a frame has run.
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(false);
+    expect(debugSegment(bootRig.panel())).toBe("debug: on (save)");
+
+    backquote(target, "keydown");
+    bootRig.pump(1);
+
+    expect(bootRig.debugHidden()).toBe(true);
+    expect(bootRig.handle.save.current().settings.showDebugOverlay).toBe(false);
+    expect(debugSegment(bootRig.panel())).toBe("debug: off (save)");
+
+    // Released and pressed again — with a frame between, since `pressed` is `current && !previous` and `previous`
+    // only moves at the boundary (see INP-001's sub-frame tap).
+    backquote(target, "keyup");
+    bootRig.pump(1);
+    backquote(target, "keydown");
+    bootRig.pump(1);
+
+    expect(bootRig.debugHidden()).toBe(false);
+    expect(bootRig.handle.save.current().settings.showDebugOverlay).toBe(true);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("keeps a saved-off panel off in a default-on build until it is pressed", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({
+      storage: storageWithSetting(false),
+      boot: { inputTarget: target, showDebugDefault: true },
+    });
+
+    // The other half of the rule: `?debug=` — and the on-by-default shipped build — does not override a player who
+    // turned the panel off, in either direction.
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(true);
+    expect(debugSegment(bootRig.panel())).toBe("debug: off (save)");
+
+    backquote(target, "keydown");
+    bootRig.pump(1);
+
+    expect(bootRig.debugHidden()).toBe(false);
+    expect(bootRig.handle.save.current().settings.showDebugOverlay).toBe(true);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("names the default as the source until a press records a setting", async () => {
+    const target = new EventTarget();
+    const storage = fakeStorage();
+    const bootRig = await rig({ storage, boot: { inputTarget: target, showDebugDefault: false } });
+
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(true);
+    expect(debugSegment(bootRig.panel())).toBe("debug: off (?debug=, unrecorded)");
+
+    backquote(target, "keydown");
+    bootRig.pump(1);
+
+    expect(bootRig.debugHidden()).toBe(false);
+    // The press is what makes this `(save)`: the envelope now carries the setting the default only guessed at.
+    expect(debugSegment(bootRig.panel())).toBe("debug: on (save)");
+
+    // `save.updateSettings` marks the envelope dirty and lets the adapter's debounce choose the moment, so the
+    // read-back asks for the write now rather than losing a race with it.
+    await bootRig.handle.save.flush();
+    const persisted = JSON.parse(storage.raw() ?? "{}") as SaveEnvelope;
+    expect(persisted.settings.showDebugOverlay).toBe(true);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("writes the toggle through the save adapter under the debug.toggle reason", async () => {
+    const target = new EventTarget();
+    const storage = fakeStorage();
+    const bootRig = await rig({
+      storage,
+      boot: { inputTarget: target, showDebugDefault: true },
+    });
+    const reasons: string[] = [];
+    const offBus = bootRig.handle.bus.on("save.requested", (payload) => {
+      const { reason } = (payload ?? {}) as { reason?: string };
+      if (reason !== undefined) reasons.push(reason);
+    });
+
+    expect(bootRig.debugHidden()).toBe(false);
+    backquote(target, "keydown");
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(true);
+
+    // The reason is the audit trail the packet names: the toggle goes through the save adapter, not a
+    // `config.debug` event, because panel visibility is shell state rather than simulation state (D-708).
+    expect(reasons).toContain("debug.toggle");
+    await bootRig.handle.save.flush();
+    const persisted = JSON.parse(storage.raw() ?? "{}") as SaveEnvelope;
+    expect(persisted.settings.showDebugOverlay).toBe(false);
+
+    offBus();
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("shows the panel on a first run of a default-on build and says where that came from", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({
+      storage: storageWithSetting(undefined),
+      boot: { inputTarget: target, showDebugDefault: true },
+    });
+
+    bootRig.pump(1);
+    // A build served with the default on shows the panel on a save that never recorded it, and the panel names the
+    // flag as the source rather than pretending a player chose it.
+    expect(bootRig.debugHidden()).toBe(false);
+    expect(debugSegment(bootRig.panel())).toBe("debug: on (?debug=, unrecorded)");
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("holds the key for twenty frames without repeating the toggle", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({
+      storage: storageWithSetting(true),
+      boot: { inputTarget: target, showDebugDefault: false },
+    });
+
+    backquote(target, "keydown");
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(true);
+
+    // What a browser actually sends while a key is held. Each of these would be a fresh `pressed` without the
+    // adapter's `#seenDown` latch, and the panel would strobe for as long as the key sat down.
+    for (let i = 0; i < 20; i += 1) {
+      backquote(target, "keydown", true);
+      bootRig.pump(1);
+    }
+    expect(bootRig.debugHidden()).toBe(true);
+
+    // Released and pressed again: a second physical press is a second toggle.
+    backquote(target, "keyup");
+    bootRig.pump(1);
+    backquote(target, "keydown");
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(false);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("toggles while a cutscene holds the simulation", async () => {
+    // The shortest timeline that freezes the sim, in the shape `parseCutsceneTimeline` accepts — INP-001's record.
+    const FREEZE_RECORD: Record<string, unknown> = {
+      cutscenes: [
+        {
+          id: "cutscene.freeze_frame",
+          cast: ["char.roger"],
+          steps: [{ type: "pauseGame" }, { type: "wait", ms: 60000 }, { type: "resumeGame" }],
+        },
+      ],
+    };
+    const target = new EventTarget();
+    const bootRig = await rig({
+      storage: storageWithSetting(false),
+      boot: { inputTarget: target, showDebugDefault: true, cutsceneDefinitions: [FREEZE_RECORD] },
+    });
+
+    expect(bootRig.handle.cutscene.request("cutscene.freeze_frame" as CutsceneId)).toBe(true);
+    expect(bootRig.handle.cutscene.simulationPaused).toBe(true);
+    expect(bootRig.debugHidden()).toBe(true);
+
+    // The toggle rides the ungated half of the input system, which is what lets a frozen frame still be inspected.
+    // Panel visibility is shell state, so holding simulated time does not hold the panel with it.
+    backquote(target, "keydown");
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(false);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("stops toggling once the handle is disposed", async () => {
+    const target = new EventTarget();
+    const bootRig = await rig({
+      storage: storageWithSetting(true),
+      boot: { inputTarget: target, showDebugDefault: false },
+    });
+
+    backquote(target, "keydown");
+    bootRig.pump(1);
+    expect(bootRig.debugHidden()).toBe(true);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+
+    // A hot reload that forgot to unbind would leave a dead boot flipping the live one's panel.
+    backquote(target, "keydown");
+    expect(bootRig.debugHidden()).toBe(true);
   });
 });
 
@@ -2057,8 +2321,10 @@ describe("input adapter at the composition root (INP-001)", () => {
     const line = handle.report.messages.find((message) => message.startsWith("input-initialised:")) ?? "";
     expect(line).toContain("keyboard+mouse");
     expect(line).toMatch(/\d+ of \d+ actions bound on \d+ sources/);
-    // Not zero bound: the shell resolved `SHIPPED_BINDINGS` rather than constructing an empty adapter.
-    expect(line).not.toMatch(/0 of \d+ actions bound/);
+    // Not zero bound: the shell resolved `SHIPPED_BINDINGS` rather than constructing an empty adapter. The `\b`
+    // matters — CORE-003's Backquote row takes the count to ten, and a bare `/0 of \d+/` is a substring of
+    // "10 of 16", so the sloppy pattern reads a healthy boot as the empty one.
+    expect(line).not.toMatch(/\b0 of \d+ actions bound/);
     // CR-1's placeholder admitted there was no adapter; INP-001 removes the gap, so neither wording survives.
     expect(line).not.toMatch(/stub|not implemented/i);
     // No host here — the shape of every other case in this file, so the no-DOM boot path stays the default.

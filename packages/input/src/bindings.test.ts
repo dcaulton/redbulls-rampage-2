@@ -54,6 +54,9 @@ describe("the default table speaks canonical action names", () => {
       "interact",
       "prank",
       "pause",
+      // CORE-003 / D-772: `debug` left the unbound set for `` ` ``, and keeps `ALL_INPUT_ACTIONS`' slot at
+      // the end of the list — the order is the canonical one, not the table's declaration order.
+      "debug",
     ]);
     expect(table.sourcesFor("move").map((source) => source.code)).toEqual([
       "KeyW",
@@ -65,13 +68,15 @@ describe("the default table speaks canonical action names", () => {
       "ArrowLeft",
       "ArrowRight",
     ]);
-    expect(boundActionCount(DEFAULT_BINDINGS)).toBe(9);
-    expect(bindingSourceCount(DEFAULT_BINDINGS)).toBe(16);
+    expect(boundActionCount(DEFAULT_BINDINGS)).toBe(10);
+    expect(bindingSourceCount(DEFAULT_BINDINGS)).toBe(17);
   });
 
-  it("reports the seven actions it binds nothing to instead of inventing a key for them", () => {
+  it("reports the six actions it binds nothing to instead of inventing a key for them", () => {
     expect(table.unboundActions).toEqual(unboundActions(DEFAULT_BINDINGS));
-    expect(table.unboundActions).toEqual(["climb", "throw", "aim", "ride", "hop", "skip", "debug"]);
+    // CORE-003 / D-772 took `debug` out of this list: it is the one action that used to sit here and now has
+    // `` ` ``. The six left are the ones neither a shipped system nor a player setting reads.
+    expect(table.unboundActions).toEqual(["climb", "throw", "aim", "ride", "hop", "skip"]);
     for (const action of table.unboundActions) expect(table.sourcesFor(action)).toEqual([]);
   });
 
@@ -82,7 +87,7 @@ describe("the default table speaks canonical action names", () => {
     expect(table.sourcesFor("look")).toEqual([{ kind: "mouseButton", code: "0" }]);
     expect(table.actionsFor(mouseButtonSourceKey(0))).toEqual(["look"]);
     expect(table.actionsForButton(2)).toEqual([]);
-    expect(table.sourceCount).toBe(16);
+    expect(table.sourceCount).toBe(17);
   });
 
   it("carries the wheel as a legal source kind that no shipped binding uses", () => {
@@ -101,6 +106,8 @@ describe("the resolved index", () => {
     expect(table.actionsForCode("KeyW")).toEqual(["move"]);
     expect(table.actionsForCode("Space")).toEqual(["jump"]);
     expect(table.actionsForCode("Escape")).toEqual(["pause"]);
+    // CORE-003 / D-772: the debug key resolves like any other bound code — one code, one action.
+    expect(table.actionsForCode("Backquote")).toEqual(["debug"]);
     expect(table.actionsForCode("F13")).toEqual([]);
     expect(table.actionsForCode("")).toEqual([]);
     expect(actionsForCode("KeyE")).toEqual(["interact"]);
@@ -194,6 +201,18 @@ describe("CR-5-1's gaits are held levels, and one control never fires two action
     expect(table.actionsForCode("KeyC")).toEqual(["crouch"]);
     // The migration note stays exactly what the scaffold wrote, which is what makes the move auditable.
     expect(LEGACY_ACTION_BINDINGS.vault).toEqual(["ShiftLeft"]);
+  });
+
+  it("adds Backquote for debug, a twelfth code and still one control per action (CORE-003 / D-772)", () => {
+    // D-772's audit clause: the debug key is checkable in the same place as CR-5-1's tenth code (`KeyC`) and
+    // eleventh (`KeyV`), and the table-wide "no control fires two actions" assertion below is what stops this
+    // row doubling up. It is digital because its consumer reads a press edge, not a value — `boot.ts` toggles
+    // the panel, no simulation system reads `ActionValueMap.debug`.
+    expect(table.sourcesFor("debug")).toEqual([{ kind: "key", code: "Backquote" }]);
+    expect(table.actionsForCode("Backquote")).toEqual(["debug"]);
+    expect(table.isVectorial("debug")).toBe(false);
+    expect(table.vectorFor("debug", down(["Backquote"]))).toBeNull();
+    expect(isSampledAction("debug")).toBe(false);
   });
 
   it("binds no physical control to more than one action", () => {
