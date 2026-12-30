@@ -44,6 +44,8 @@ packet's Findings, in `STATE_OF_THE_GAME.md`, or as a CCR — and let a human ap
 | [RUNNING.md](RUNNING.md) | Every command, port, URL flag and env var, plus what each one builds and how long it takes. |
 | [packets/](packets/README.md) | One file per packet: objective, owned paths, deviations, findings, verification. Plus [LOG.md](packets/LOG.md), the delivery log. |
 | [ws2/](ws2/README.md) | The Wave 2 plan: decisions, sequence, specs, the parameter schema, the designer and converter contracts, the mobile deck. |
+| [ws6/](ws6/README.md) | The Wave 6 plan: the school tells the truth. |
+| [ws7/](ws7/README.md) | The Wave 7 plan: make the foundation observable and exercisable. |
 
 ## Directory guides
 
