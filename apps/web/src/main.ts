@@ -9,6 +9,7 @@ import {
 } from "@rbr2/content";
 import { createDomSurface } from "@rbr2/ui";
 import { boot, type GameHandle } from "./boot";
+import { attachDebugPanel, type DebugPanelControls } from "./debug-panel";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
 import type { QualityTier } from "@rbr2/shared";
@@ -128,6 +129,68 @@ function mountResizeHandler(canvas: HTMLCanvasElement, handle: GameHandle): () =
   return () => globalThis.removeEventListener("resize", apply);
 }
 
+/** The `reason` tag every heat write from the panel is logged with — the audit trail, as for the toggle. */
+const HEAT_WRITE_REASON = "debug.panel";
+
+/** The `reason` tag every score award from the panel is logged with. */
+const SCORE_WRITE_REASON = "debug.panel";
+
+/**
+ * DEV-001: the debug panel's whole view of the game, built from a booted handle.
+ *
+ * Every control forwards to something `boot.ts` already owns, which is the point: the panel does not keep
+ * its own heat number, it moves `HeatSystem`. `setHeat` therefore clears before adding, because `addHeat` is
+ * the only public way to move the accumulator and a typed value has to land *on* that number rather than
+ * beside it. Score keeps the sign the panel typed — `award` already decides what a number means (a negative
+ * lands, zero is a no-op), so the shell adds no filter of its own.
+ *
+ * The prank row forwards to {@link GameHandle.debugFirePrank}, the one debug-only seam into the executor, and
+ * forwards its one-line verdict *unchanged*: `boot.ts` owns translating a `PrankStartResult` into printable
+ * text, so no executor type crosses into the panel and a refusal reaches the row already worded. When the
+ * handle carries no such seam the row reports `refused: not_wired (…)` rather than pretending a prank ran.
+ *
+ * No `storage` is handed over: the panel reads `globalThis.localStorage` itself, because the parked position
+ * is dev chrome and not save state — it lives under `rbr2.debugPanel.position`, outside the save envelope.
+ *
+ * Exported and separate from `main()` for the same reason `dev-flags.ts` and `fatal-screen.ts` exist:
+ * `main.ts` runs `main()` on import, so a helper defined inside it is unreachable from a test.
+ */
+export function debugPanelControlsFor(handle: GameHandle): DebugPanelControls {
+  return {
+    heat: () => handle.heat.value,
+    setHeat: (value: number) => {
+      handle.heat.clearHeat(HEAT_WRITE_REASON);
+      // `addHeat` of a negative is what `clearHeat` already does better, and D-310's reset emits its own
+      // event; a "set to 0" therefore means "clear", not "add the negative of nothing".
+      if (value > 0) handle.heat.addHeat(value, HEAT_WRITE_REASON);
+    },
+    clearHeat: () => {
+      handle.heat.clearHeat(HEAT_WRITE_REASON);
+    },
+    score: () => handle.score.value(),
+    awardScore: (points: number) => {
+      handle.score.award(points, SCORE_WRITE_REASON);
+    },
+    prankIds: () => (handle.debugPrankDefinitions?.() ?? []).map((definition) => definition.id),
+    firePrank: (prankId: string): string => {
+      const fire = handle.debugFirePrank;
+      // A build whose boot returned a handle without the debug seam cannot start a prank; the row says so in
+      // the same shape as every other refusal instead of reporting a run that never started.
+      if (fire === undefined) return `refused: not_wired (${prankId})`;
+      return fire(prankId);
+    },
+    statusLines: () => {
+      const crowd = handle.crowd.snapshot();
+      return [
+        `heat ${handle.heat.value} (${handle.heat.level})`,
+        `score ${handle.score.value()}`,
+        `patrol ${handle.patrol.live ? handle.patrol.state : "none"}`,
+        `crowd ${crowd.live} of ${crowd.target} · ${crowd.distinctBodyCount} bodies · ${crowd.bumpCount} bumps`,
+      ];
+    },
+  };
+}
+
 async function main(): Promise<void> {
   const dom = requireDom();
   const flags = parseDevFlags(location.search);
@@ -190,6 +253,12 @@ async function main(): Promise<void> {
     });
 
     const unbindResize = mountResizeHandler(dom.canvas, handle);
+    // DEV-001: the parkable panel, mounted into the same `#debug-root` boot writes its overlay line to.
+    // Here rather than inside `boot()` because it is shell chrome that needs the finished handle — heat,
+    // score, the executor's registered records, the save service — and `boot()` must stay free of panel
+    // markup. Visibility remains boot's decision alone: the panel never touches `debugRoot.hidden`, so
+    // Backquote still hides the controls together with the overlay line they sit beside.
+    attachDebugPanel(dom.debugRoot, debugPanelControlsFor(handle));
     dom.bootScreen.hidden = true;
 
     // `#renderer-notice` belongs to boot now — it carries the D-714 device-loss story and stays

@@ -52,17 +52,152 @@ body {
   z-index: 55;
 }
 
+/*
+ * DEV-001: the debug overlay is a parkable panel, not a single line of text.
+ *
+ * `position: fixed` and `z-index: 70` are the fix for the packet's falsifier — as an absolutely
+ * positioned child of `.app-root` with no z-index, the long `formatDebugOverlay` line sat under the
+ * `.ui-root` HUD chips (55) and ran off the right edge. Fixed positioning parks the panel against the
+ * viewport instead, which is also what lets `attachDebugPanel` move it by writing this element's own
+ * `left`/`top`: the 8px inset below is only where a never-dragged panel starts.
+ *
+ * `max-width`/`max-height`/`overflow` are the other half of that falsifier: a long overlay line now
+ * wraps inside the panel and scrolls rather than overflowing the window.
+ *
+ * `pointer-events` flips from `none` to `auto` because the panel hosts real controls. That is only safe
+ * because `#debug-root` stays `hidden` unless `settings.showDebugOverlay` is on, and `[hidden]` at the
+ * bottom of this file forces `display: none` — a panel that is not displayed takes no input, so gameplay
+ * gestures never meet this box.
+ */
 .debug-root {
-  position: absolute;
+  position: fixed;
   top: 8px;
   left: 8px;
+  z-index: 70;
+  max-width: min(42rem, calc(100vw - 16px));
+  max-height: min(70vh, calc(100vh - 16px));
+  overflow: auto;
   font: 11px/1.4 ui-monospace, monospace;
   color: var(--accent);
-  background: rgb(0 0 0 / 55%);
-  padding: 6px 8px;
+  background: rgb(0 0 0 / 88%);
+  border: 1px solid rgb(255 210 63 / 45%);
   border-radius: 4px;
-  white-space: pre;
-  pointer-events: none;
+  padding: 0;
+  white-space: normal;
+  pointer-events: auto;
+}
+
+/*
+ * DEV-001: the parts `apps/web/src/debug-panel.ts` emits. The names are the ones
+ * `docs/ws7/01_sequence.md:52-53` lists, so the module and this sheet agree on one vocabulary.
+ *
+ * The panel is sized by its content and never by `inset: 0`, so nothing here can cover the canvas
+ * outside the panel's own box; the handle is the only part that starts a drag, and `cursor: grab` is
+ * what says so. Controls inherit the panel's monospace so a number field reads like the overlay text
+ * it sits beside.
+ */
+.debug-handle {
+  cursor: grab;
+  user-select: none;
+  padding: 3px 8px;
+  color: var(--accent);
+  background: rgb(255 210 63 / 12%);
+  border-bottom: 1px solid rgb(255 210 63 / 30%);
+}
+
+.debug-handle:active {
+  cursor: grabbing;
+}
+
+.debug-text {
+  margin: 0;
+  padding: 6px 8px;
+  color: var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.debug-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  color: var(--fg);
+}
+
+.debug-label {
+  flex: 0 0 3.5rem;
+  color: rgb(244 238 227 / 65%);
+}
+
+.debug-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.debug-outcome {
+  color: rgb(244 238 227 / 55%);
+}
+
+.debug-field {
+  width: 5rem;
+  padding: 1px 4px;
+  font: inherit;
+  color: var(--fg);
+  background: rgb(255 255 255 / 8%);
+  border: 1px solid rgb(244 238 227 / 25%);
+  border-radius: 3px;
+}
+
+.debug-select {
+  max-width: 15rem;
+  padding: 1px 2px;
+  font: inherit;
+  color: var(--fg);
+  background: rgb(255 255 255 / 8%);
+  border: 1px solid rgb(244 238 227 / 25%);
+  border-radius: 3px;
+}
+
+.debug-button {
+  padding: 1px 6px;
+  font: inherit;
+  color: var(--bg);
+  background: var(--accent);
+  border: 1px solid rgb(0 0 0 / 40%);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.debug-button:disabled {
+  color: rgb(244 238 227 / 45%);
+  background: rgb(244 238 227 / 12%);
+  cursor: default;
+}
+
+.debug-field:focus-visible,
+.debug-select:focus-visible,
+.debug-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.debug-status {
+  margin: 4px 0 0;
+  padding: 4px 8px 6px;
+  border-top: 1px solid rgb(244 238 227 / 18%);
+  color: var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* The once-per-panel line that says where the parked position is kept. Not a sim state, so it is quiet. */
+.debug-note {
+  display: block;
+  color: rgb(244 238 227 / 45%);
+  font-style: italic;
 }
 
 /*

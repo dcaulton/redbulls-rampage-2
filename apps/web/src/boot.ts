@@ -29,6 +29,7 @@ import {
 } from "./cutscene-camera-park";
 import { createCutsceneScreen } from "./cutscene-screen";
 import { PAUSE_CATCH, subscribeBustedCutsceneTrigger } from "./cutscene-trigger";
+import { writeDebugOverlay } from "./debug-panel";
 import {
   GameEventBus,
   createBarkDirector,
@@ -60,6 +61,7 @@ import {
   type MusicDirector,
   type PatrolRouteSystem,
   type PlayerMovementSystem,
+  type PrankDefinition,
   type PrankRegistry,
   type SaveService,
   type ScoreSystem,
@@ -184,6 +186,38 @@ export interface GameHandle {
    * `parsePrankDefinition` and reached the executor, which is half of what the packet's wiring has to prove.
    */
   readonly prankRegistry: PrankRegistry;
+  /**
+   * DEV-001: the definitions that actually reached the executor, for the debug panel's prank row. It is a
+   * method rather than another view of {@link GameHandle.prankRegistry} because `definitions()` is the
+   * executor's own answer about what it holds — the same list that gates a `start`, so the panel can only
+   * ever offer an id the executor would accept. Debug-surface read; nothing outside `apps/web` and `test/`
+   * may call it, and reading it changes nothing.
+   */
+  readonly debugPrankDefinitions?: () => readonly PrankDefinition[];
+  /**
+   * DEV-001: ask the real executor to start a prank as if the player had triggered it, and get a one-line
+   * verdict back. This is the packet's "trigger a prank from the debug panel": the panel must not invent a
+   * heat curve or a score line, it must go through {@link GameHandle.prankRegistry}'s owner, so the prank's
+   * five stages, heat witness math, noise and cooldown all behave exactly as they do for `interact`.
+   *
+   * The verdict is a sentence (`fired prank.fire_alarm`, `refused: not_in_range`) rather than the
+   * executor's discriminated `PrankStartResult`, because the only consumer is a panel row that prints it
+   * verbatim; keeping the union out of the shell's public surface also keeps `PrankStartResult` out of
+   * `apps/web`'s import list. A prank the panel is told to fire is run through
+   * {@link PrankExecutor.finishActive} before the verdict is returned, so a click pays out its stages
+   * instead of leaving a run in flight that only the fixed loop could advance.
+   *
+   * Two things make it debug-only rather than a second player path: the actor is always
+   * {@link PLAYER_ENTITY_ID} — there is no parameter for a caller to point a prank at somebody else — and
+   * the position is read live from the physics world, so the range gate judges the player's actual
+   * position instead of a position the caller chose. A `not_in_range` refusal from the panel is the real
+   * rule saying the player is standing away from the prop, which is the information a debug tool should
+   * report rather than paper over.
+   *
+   * Optional because the handle grows it after PRNK-004 shipped: `boot.test.ts` and every existing
+   * `GameHandle` consumer keep compiling, and the panel disables the fire button when it is absent.
+   */
+  readonly debugFirePrank?: (prankId?: string) => string;
   /**
    * PRNK-002: the prompt system INT-001's `interact` edge drives (D-742). Registered on the fixed loop behind the
    * cutscene gate, so `interaction.prompted` has exactly one publisher and it is a sim system, not the shell.
@@ -547,6 +581,27 @@ export const PLAYER_CHARACTER: CharacterDesc = {
   mass: 1.8,
   standingUp: true,
 };
+
+/**
+ * DEV-001: the prank {@link GameHandle.debugFirePrank} fires when the caller names none, and the row the
+ * debug panel always shows. The id lives here rather than being imported because game-core keeps it inside
+ * the content grammar (`pranks/definition.ts`) and exports no constant for a single record's id — and
+ * `packages/**` is Architecture-owned, so inventing one is not this packet's to do. It is the id of
+ * `packages/content/json/pranks/fire_alarm.json`, and it is checked against the registry rather than
+ * assumed: the panel's prank row hides itself when the build's pack does not carry it.
+ */
+export const FIRE_ALARM_PRANK_ID = "prank.fire_alarm";
+
+/**
+ * Whether a string sits in the prank-id namespace the executor's own signatures accept — `` `prank.${string}` ``
+ * (D-721's content grammar). {@link GameHandle.debugFirePrank} takes a plain `string` because the debug panel's
+ * select and a dev-console call both hand over one, so the prefix is *checked* here rather than asserted away:
+ * an id outside the namespace cannot name a registered record, and the seam's job is to say that in the row's
+ * own words instead of throwing through a click handler.
+ */
+function isPrankRecordId(value: string): value is `prank.${string}` {
+  return value.startsWith("prank.");
+}
 
 /** The default physics stage: the one Rapier implementation the engine ships. */
 const defaultPhysicsBinding = (): PhysicsBinding => ({
@@ -2179,7 +2234,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         characterOverlaySegment(characterReport),
       );
     }
-    deps.debugRoot.textContent = overlayText;
+    // DEV-001: written through the panel-aware helper rather than straight onto `textContent`, because the
+    // parkable panel now lives inside this same root. Direct assignment would take the panel's markup with
+    // it every tick — or, on a fake root that is a bare `{ textContent }` object, work as it always has.
+    // Same string, same segment order, same `debugRoot.hidden` gate above and below; only the destination
+    // element is chosen. `boot.test.ts`'s overlay assertions read `textContent` and keep passing on both
+    // paths, which is the compatibility clause of this packet.
+    writeDebugOverlay(deps.debugRoot, overlayText);
     if (deps.debugErrorRoot) {
       deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);
     }
@@ -2203,6 +2264,39 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // there so a test can see which pack records reached the executor, not so anything outside `apps/web` can call
     // `start`/`register` and be a second start path (D-743 forbids exactly that).
     prankRegistry: prankRegistryFor(prankExecutor),
+    // DEV-001: the panel's prank row. `definitions()` is the executor's own list, so the select can only
+    // offer a record whose gates a `start` will actually judge. The array is the executor's live registry
+    // order and is read-only by type; the panel copies it into its own list of ids and never sorts it.
+    debugPrankDefinitions: () => prankExecutor.definitions(),
+    debugFirePrank: (prankId = FIRE_ALARM_PRANK_ID) => {
+      // Everything past the id is read off the record and the world, never handed in by the caller: the verb
+      // and prop the definition names, the player's live position for the range gate. A call therefore asks
+      // "may this player pull this station right now", which is the question whose answer the panel prints.
+      if (!isPrankRecordId(prankId)) return `refused: not_registered (${prankId})`;
+      const definition = prankExecutor.definition(prankId);
+      // `start` answers an unregistered id by throwing (`pranks/executor.ts:351-355`), so an id the pack
+      // never authored is settled here. The panel can only offer registered ones, which makes reaching this
+      // line a hand-typed dev-console call — worth a word back, not an exception through a click handler.
+      if (definition === undefined) return `refused: not_registered (${prankId})`;
+      const propId = definition.requiredProps[0];
+      const verb = definition.triggerVerb;
+      const result = prankExecutor.start(prankId, {
+        position: physics.world.getTransform(PLAYER_ENTITY_ID).position,
+        ...(propId === undefined ? {} : { propId }),
+        ...(verb === undefined ? {} : { verb }),
+      });
+      // The gates are the executor's own, so a refusal is a real rule (`not_in_range`, `cooldown`,
+      // `already_active`, …) reported by the system that owns it rather than a shell guess about it.
+      if (!result.ok) return `refused: ${result.refusal} (${prankId})`;
+      // DEV-001's spec pairs the start with `finishActive()`: it drains the accepted run's stages
+      // (`executor.ts:406-412`), so the React stage's score award and the heat write land inside the click.
+      // A panel that only started a run would show nothing in its readouts, and it has no fixed-loop seam to
+      // advance one with. The production path is untouched — the interaction prompt still starts a run the
+      // loop walks stage by stage (D-743).
+      const finished = prankExecutor.finishActive();
+      const awarded = finished?.awardedPoints ?? result.run.awardedPoints;
+      return `fired ${result.run.definition.id} (+${String(awarded)} pts)`;
+    },
     interaction: interactionPrompt,
     crowd,
     patrol,
