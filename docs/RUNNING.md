@@ -47,7 +47,7 @@ changes behaviour — it prints a note and falls back to "not requested".
 | --- | --- |
 | `?renderer=webgpu` / `webgl2` / `auto` | Authoritative backend request. Boot **refuses to substitute** and shows the 07:399 error screen if the machine cannot run it. `auto` = ignore memory, use detection. |
 | `?quality=high` / `medium` / `low` / `auto` | Pins a quality tier and persists it to the save. `auto` = ignore the saved preference. |
-| `?debug=0` / `1` | Default for the debug panel, but a saved `settings.showDebugOverlay` wins in both directions. |
+| `?debug=0` / `1` | Default for the debug panel, but a saved `settings.showDebugOverlay` wins in both directions. It is a **default, never a live override** — the in-page key below is the only thing that changes the panel once a save has recorded a value (CORE-003, D-772). |
 | `?cam=over_shoulder` / `classic` / `close` / `wide`, `?cam=wide:9`, or a bare `?cam=6` | Boots the camera rig framed as that preset (RNDR-004, D-726). `preset:distance` — and a bare distance, which keeps the shipped `over_shoulder` — also sets the arm length, clamped to 0.5–40 m. `?cam=pitch:…` — the spelling this packet's first draft used — is **not** accepted: pitch travels with the preset now, so it only prints a note. `?cam=` itself is new on `RNDR-004`; `main` had no camera flag at all. The boot line reports the winner and what chose it (`camera-framing: close — ?cam=`). The middle row of the rule, `settings.cameraPreset`, is read but not yet writable: `SaveSettings` declares no such field (RNDR-004 finding **F-1**). |
 
 The debug panel is the one flag with an in-game counterpart: the **backtick** key (`` ` ``, `KeyboardEvent.code`
@@ -58,17 +58,20 @@ in both directions. The panel reports which of the two is showing: `debug: on (s
 
 ## CI gates
 
+Baselines re-measured by `CLEAN-003` on `a8b2cc4` (2026-12-30), one `pnpm <gate>` per row. `docker:build`
+was **not run** on this box — no Docker daemon — and keeps the row it had.
+
 | Command | Proves | Baseline on trunk |
 | --- | --- | --- |
 | `pnpm lint` | Style **and** the import-boundary rules | clean |
 | `pnpm typecheck` | 16 workspace projects + the root test config | clean |
-| `pnpm test` | 53 files / 1137 unit tests | green |
-| `pnpm test:integration` | 6 files / 39 cross-package tests | green |
-| `pnpm content:validate` | The shipped pack validates: 12 files, 316 records, 0 errors | 13 warnings, a named debt ledger |
-| `pnpm assets:validate` | `assets/**/manifest.json` ids and paths resolve | 1 manifest, 2 entries |
-| `pnpm build` | The web bundle: 78 modules, ~4.3 MB of it Rapier WASM | `rapier-*` 4,336.73 kB, `index-*` 831.84 kB, `gltf-loader-*` 47.05 kB |
+| `pnpm test` | 96 files / 2,282 unit tests | green |
+| `pnpm test:integration` | 23 files / 153 cross-package tests | green |
+| `pnpm content:validate` | The shipped pack validates: 16 files, 528 records, 0 errors | 3 warnings — `vfx.steam_burst`, `vfx.stink_cloud`, `item.bottle_rocket`, all unresolved content references |
+| `pnpm assets:validate` | `assets/**/manifest.json` ids and paths resolve | 1 manifest, 5 entries, 0 errors, 0 warnings |
+| `pnpm build` | The web bundle: 146 modules, ~4.3 MB of it Rapier WASM | `rapier-*` 4,336.73 kB, `index-*` 1,051.13 kB, `gltf-loader-*` 47.05 kB |
 | `pnpm docker:build` | The nginx image builds and runs as uid 101 | needs a Docker daemon |
-| `pnpm test:e2e` | 7 Playwright smoke tests against `vite preview` of the built app | 7/7 |
+| `pnpm test:e2e` | 26 Playwright smoke tests against `vite preview` of the built app | 26/26 in ~2.1 min |
 
 Only two gates may still skip, and only loudly: `perf` and `assets`
 ([tools/ci/README.md](../tools/ci/README.md)). `RBR2_NO_SKIPS=1 <gate>` turns any permitted skip red —

@@ -298,9 +298,10 @@ describe("prompt candidates from prop records (D-742's hook-gated offer)", () =>
   it("carries the fields the start request is built from", () => {
     const [candidate] = promptCandidatesFromPropRecords([alarmRecord]);
 
-    // `propId` and `requiredVerb` are the two fields D-743 says the executor matches (`wrong_verb` is a refusal
-    // reason), and `hookRef` is what INT-001's `prankIdForHook` resolves. `id === propId` because the candidate is
-    // the prop: `kind: "prop"` is what keeps the system's entity/prop split honest.
+    // `propId` is the field D-743 says the executor matches; `requiredVerb` is prompt copy and the interact
+    // snapshot's keycap only — since PRNK-004 nothing carries a prank's `triggerVerb` to the executor, so
+    // `wrong_verb` is unreachable from this path. `hookRef` is what INT-001's `prankIdForHook` resolves.
+    // `id === propId` because the candidate is the prop: `kind: "prop"` keeps the entity/prop split honest.
     expect(candidate).toEqual({
       id: "prop.fire_alarm.basic",
       kind: "prop",

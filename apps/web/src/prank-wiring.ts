@@ -15,8 +15,9 @@
  *     copy in the shell is the "prompt that does nothing" defect those criteria exist to prevent;
  *   - no cooldown, budget or heat-gate pre-check — D-745 puts the cooldown in exactly one place, and the
  *     `cooldown` refusal reaching the player through the HUD is the *point* (D-743's "visible, never thrown");
- *   - no prompt copy — D-742's `${requiredVerb} — ${displayName}` join is INT-001's, and a prank's own
- *     `triggerVerb` reaches the executor as `PrankStartRequest.verb` and nowhere else;
+ *   - no prompt copy — D-742's `${requiredVerb} — ${displayName}` join is INT-001's, and since PRNK-004 a
+ *     prank's own `triggerVerb` reaches the executor nowhere at all: the request the shell sends carries
+ *     `{propId, position}`, `PrankStartRequest.verb` stays absent, and an absent verb is left unchecked;
  *   - no score ledger — `SCI-001`'s `ScoreSystem` (`packages/game-core/src/score/score.ts`) sits on the
  *     executor's `score` port and is the only publisher of `score.awarded`. PRNK-002 kept an interim bridge
  *     here (SD-6 orphaned it, `CLEAN-001` deleted it); a second accumulator in the shell is exactly the
@@ -147,8 +148,11 @@ export function interactInputPort(input: Pick<IInput, "pressed" | "held">): Inte
  * The fields are the ones D-742 and D-743 read: `id` is what the prompt publishes as `targetId` and what the
  * executor's `PrankStartRequest.entityId` is set to, `propId` is the content record the executor's
  * `targeting.prop_id` matcher compares against (`propId`, not `id` — feeding the record id into `entityId` would
- * refuse every prank with `wrong_prop`), `hookRef` is the eligibility key, and `requiredVerb` is the prompt's
- * first half. A record with no `hooks.on_interact` is not offered: it can never resolve to a prank, and
+ * refuse every prank with `wrong_prop`) and `hookRef` is the eligibility key, while `requiredVerb` and
+ * `displayName` are prompt copy only — since PRNK-004 the chip prints the keycap the binding resolves to, the
+ * verb of a registered prank travels nowhere in the product tree, and `snapshot().interact.verb` reports that
+ * keycap under a verb-shaped name. A record with no `hooks.on_interact` is not offered: it can never resolve to
+ * a prank, and
  * `nearestInteractable`'s diagnostic already counts what it skipped.
  *
  * `position` is the record's `position`, falling back to the centre of its `bounds` — the same geometry
