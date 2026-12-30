@@ -138,6 +138,7 @@ import { DEFAULT_BACKEND_LOADERS } from "./three-backends";
 import { createPooledMarker, VfxLedger } from "./vfx-ledger";
 import { emptyPropGeometryReport, type PropGeometryReport, type ZonePropGeometrySource } from "./prop-geometry";
 import { ZoneRoots, type ZoneStubBuilder } from "./zone-roots";
+import { buildPlaceholderExterior, disposePlaceholderExterior, type PlaceholderExterior } from "./exterior";
 import { FireAlarmLamp, type FireAlarmLampStatus } from "./props/fire-alarm-lamp";
 
 /** Scene background while the palette work (06 "color palette") is unowned. */
@@ -234,6 +235,28 @@ export interface ThreeRendererOptions {
    * character is in.
    */
   readonly characterVisualPlacement?: CharacterVisualPlacement;
+  /**
+   * Build D-771's named placeholder exterior — a gradient backdrop and a ground plate on `rbr2.exterior`.
+   *
+   * This is what `05_CONTENT_AND_SCHOOL_MAP.md:364`'s "keep placeholder skybox/backdrop" asks for and the tree
+   * never had: until now the outside was only `SCENE_BACKGROUND_COLOR` behind the facade, which D-771:201-202
+   * calls uncheckable ("indistinguishable from 'the backdrop did not build'"). Enabling it does not remove the
+   * background colour: `:487`'s assignment stays and becomes what D-771:215-217 call the **last resort** — the
+   * pixels above the backdrop's rim, and everything a caller who leaves this off still sees.
+   *
+   * Off by default, for the reason RNDR-005 gives for `characterVisualPlacement`: `sceneRenderables()` is a
+   * budget proxy a dozen existing assertions pin to exact numbers (`render-three.test.ts:161,273,320,377,403`,
+   * `gltf-character.test.ts:1140`), and `apps/character-designer` reads `sceneGraph().children` directly
+   * (`character-visuals.ts:49`). An always-on placeholder would have meant editing twelve budget assertions to
+   * admit it, which is how a real regression learns to hide. `apps/web` opts in; the package does not assume.
+   *
+   * The geometry is not content: `D-771:214-215` — "no content JSON, no schema, no props, no new asset" — and
+   * it is not level geometry either, which is why it gets its own root rather than joining `rbr2.zones`.
+   * `raycastScene()` walks `[zoneRoot, entityRoot]` and nothing else (`:904-921`), so hung off its own root the
+   * plate cannot answer a scene query or shorten an occlusion arm; hung under `rbr2.zones` it would do both,
+   * because `collectSceneQueryTargets` collects every visible mesh it is handed.
+   */
+  readonly placeholderExterior?: boolean;
 }
 
 /**
@@ -274,6 +297,15 @@ export interface RendererStats {
   readonly vfxDropped: number;
   /** Renderables the adapter built — the number the draw-call budget is checked against. */
   readonly sceneRenderables: number;
+  /**
+   * D-771's placeholder exterior: whether this adapter built one and what it costs (RNDR-008).
+   *
+   * Reported because the whole point of naming the objects is that something can ask about them
+   * (`00_decisions.md:218-219`) — and because whether the void has been replaced is a claim an overlay line can
+   * settle better than a screenshot can. `renderables` is the same count already folded into
+   * {@link sceneRenderables}, not a second measurement of it.
+   */
+  readonly placeholderExterior: { readonly enabled: boolean; readonly renderables: number };
   /**
    * The zone prop geometry this adapter was given (WRLD-004).
    *
@@ -331,6 +363,8 @@ export class ThreeRenderer implements IRenderer {
   private readonly scene = new Scene();
   private readonly camera: PerspectiveCamera = createCamera(DEFAULT_CAMERA_STATE);
   private readonly zoneRoot = new Group();
+  /** The built exterior, or `null` for an adapter that did not ask for one. */
+  private exterior: PlaceholderExterior | null = null;
   private readonly entityRoot = new Group();
   private readonly vfxRoot = new Group();
   private readonly ledger = new ResourceLedger();
@@ -474,6 +508,17 @@ export class ThreeRenderer implements IRenderer {
     // The camera joins the graph so an inspector (and the tests) can find it by name.
     // A camera renders nothing, so it never affects the draw-call proxy.
     this.scene.add(this.zoneRoot, this.entityRoot, this.vfxRoot, hemisphere, key, this.camera);
+    // RNDR-008: the exterior joins *after* the standing roots so a caller reading `sceneGraph().children`
+    // positionally sees the same first four children it always did. It is built from the adapter's own
+    // constants and the tier alone — no zone record, no content pack, no asset (`D-771:206,214-215`) — and it
+    // is built synchronously here rather than on first render, because D-771:216-217 wants the honest fallback
+    // to be "a boot-screen state", which only works if there is a moment at which it either exists or does not.
+    // The builder's own group is the root, so the name in the graph is `RENDERER_EXTERIOR_NAMES.root` and this
+    // file holds no literal for it: a second, adapter-side wrapper group would be a third name for one object.
+    if (options.placeholderExterior === true) {
+      this.exterior = buildPlaceholderExterior(qualityTier);
+      this.scene.add(this.exterior.root);
+    }
 
     this.zones = new ZoneRoots(this.zoneRoot, options.zoneStubFor ?? DEFAULT_ZONE_STUB_FOR, this.ledger, warn);
     // PRNK-003: the lamp looks for the alarm's prop parts under the whole zone root rather than one zone, because
@@ -621,6 +666,14 @@ export class ThreeRenderer implements IRenderer {
   render(frame: RenderFrame): void {
     this.assertUsable("render");
     this.stepCamera(frame, false);
+    // RNDR-008: the exterior is framed, not placed. The wall only hides the plate's far edge if it stands
+    // between the eye and the far plane, and `EXTERIOR_BACKDROP_RADIUS_M + CAMERA_DISTANCE_MAX < CAMERA_FAR`
+    // holds from *every* position only because the group is kept centred on the eye — the player walks ~170 m
+    // of strip, so an origin-anchored backdrop is out of the frustum at one end and behind the player at the
+    // other. x/z only, `y` stays 0: the plate is the ground plane, and a plate that rode the camera's height
+    // would stop being the surface everything else is measured against. Done here rather than in `update`
+    // because a draw is the only thing it exists for — the copy lands on the path that pays for it.
+    if (this.exterior) this.exterior.root.position.set(this.camera.position.x, 0, this.camera.position.z);
     if (this.backendRenderer) {
       this.backendRenderer.render(this.scene, this.camera);
       this.backendStats = this.backendRenderer.info();
@@ -669,6 +722,11 @@ export class ThreeRenderer implements IRenderer {
     // PRNK-003: the lamp borrows the alarm prop's materials, so it hands them back before the zone subtrees that
     // hold those meshes are disposed — after this point the meshes are gone and a restore would be pointless.
     this.fireAlarmLamp.dispose();
+    // RNDR-008: disposed here rather than by `disposeSubtree(this.zoneRoot, ...)` below, because the exterior
+    // deliberately hangs off its own root — and its geometry/material are its own, never ledger-adopted, so
+    // nothing else in this method would ever free them.
+    disposePlaceholderExterior(this.exterior);
+    this.exterior = null;
     this.zones.dispose();
     this.vfx.clear();
     // Detach from whichever root actually holds the node: under `"camera-rig"` a resolved instance is a
@@ -860,6 +918,13 @@ export class ThreeRenderer implements IRenderer {
     // translation rides *with* the lens, so letting the occlusion probe hit the body the camera is
     // following would shorten the spring's arm against exactly the entity it is tracking. Its draw calls
     // still count, in `sceneRenderables()`.
+    //
+    // RNDR-008 keeps the placeholder exterior out of this list the same way, and it matters more here: the
+    // ground plate is 200 m across and centred on the eye, so a probe that could see it would answer
+    // every downward ray with a placeholder a few metres from the lens. That is this packet's own
+    // false-condition made literal — a placeholder answering a scene query as though it were authored geometry —
+    // and it is why the two objects hang off `RENDERER_EXTERIOR_NAMES.root` rather than joining `rbr2.zones`.
+    // Their two draws still count.
     for (const root of [this.zoneRoot, this.entityRoot]) {
       collectSceneQueryTargets(root, null, null, excluded, onlyTags, targets, ids);
     }
@@ -990,6 +1055,10 @@ export class ThreeRenderer implements IRenderer {
       vfxActive: this.vfx.activeCount(),
       vfxDropped: this.vfx.droppedCount(),
       sceneRenderables: this.sceneRenderables(),
+      placeholderExterior: {
+        enabled: this.exterior !== null,
+        renderables: this.exterior === null ? 0 : countVisibleRenderables(this.exterior.root),
+      },
       propGeometry: this.propGeometrySource?.totalReport() ?? emptyPropGeometryReport(),
       characterAssets: this.characters?.stats.assets ?? 0,
       characterInstances: this.characterInstances(),
@@ -1042,7 +1111,11 @@ export class ThreeRenderer implements IRenderer {
       // RNDR-005: rig characters are not in `entityRoot`, and their draw calls are real. Under the
       // default placement the anchor is childless, so this term is 0 and the sum is what it was.
       countVisibleRenderables(this.characterRig.anchor) +
-      countVisibleRenderables(this.vfxRoot)
+      countVisibleRenderables(this.vfxRoot) +
+      // RNDR-008: two draws when enabled, zero when not — an adapter that did not ask for a placeholder
+      // mounts nothing, so its budget is exactly what it was. The plate and the backdrop are real geometry and
+      // the draw-call budget has to see them, the same way it had to see the rig's characters (RNDR-005).
+      (this.exterior === null ? 0 : countVisibleRenderables(this.exterior.root))
     );
   }
 

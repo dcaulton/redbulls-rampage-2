@@ -1050,5 +1050,67 @@ describe("crowd bodies and lanes at the renderer seam (CRWD-002)", () => {
   });
 });
 
+/**
+ * RNDR-008 / D-771: the shell is the one caller that asks for the placeholder exterior, so the claim that the
+ * game boots with an outside rather than a colour is checked here rather than in the package.
+ *
+ * The names are spelled out because this file may not import `@rbr2/render-three` (see the note at the top of
+ * the camera section): the canonical spellings are pinned in `packages/render-three/src/exterior.ts`'s own
+ * test, so a rename fails there first and this file fails second, with a message about a missing node.
+ */
+describe("placeholder exterior", () => {
+  const EXTERIOR_ROOT = "rbr2.exterior";
+  const EXTERIOR_PARTS = ["placeholder.ground_plate", "placeholder.backdrop"] as const;
 
+  interface NodeView {
+    readonly name: string;
+    readonly children: readonly NodeView[];
+    getObjectByName(name: string): NodeView | undefined;
+  }
 
+  function graphOf(adapter: unknown): NodeView {
+    return (adapter as unknown as { sceneGraph(): NodeView }).sceneGraph();
+  }
+
+  function renderablesOf(adapter: unknown): number {
+    return (adapter as unknown as { sceneRenderables(): number }).sceneRenderables();
+  }
+
+  it("is mounted once per adapter, as one root holding the two named objects", () => {
+    const adapter = createRendererAdapter(capability, loaders);
+    const graph = graphOf(adapter);
+    const roots = graph.children.filter((child) => child.name === EXTERIOR_ROOT);
+    expect(roots).toHaveLength(1);
+    const parts = roots[0]?.children.map((child) => child.name).sort();
+    expect(parts).toEqual([...EXTERIOR_PARTS].sort());
+    // "Once per renderer" is a statement about the scene graph, not about the builder being called once: the
+    // root is added in the constructor, so no zone load, frame, or prop batch can grow a second one.
+    const second = createRendererAdapter(capability, loaders);
+    expect(graphOf(second).children.filter((child) => child.name === EXTERIOR_ROOT)).toHaveLength(1);
+  });
+
+  it("costs the shell two draw calls, and the placeholder is what the budget sees", () => {
+    expect(renderablesOf(createRendererAdapter(capability, loaders))).toBe(2);
+    // The package's own default is off, which is what this adapter overrides: an adapter built without the
+    // shell's decision is the void, and the two numbers being different is the whole point.
+    const voided = createRendererAdapter(capability, loaders, { placeholderExterior: false });
+    expect(renderablesOf(voided)).toBe(0);
+    expect(graphOf(voided).getObjectByName(EXTERIOR_ROOT)).toBeUndefined();
+  });
+
+  it("goes away with `dispose()` and comes back on a rebuilt adapter", () => {
+    const adapter = createRendererAdapter(capability, loaders);
+    const graph = graphOf(adapter);
+    const root = graph.getObjectByName(EXTERIOR_ROOT);
+    expect(root).toBeDefined();
+    (adapter as unknown as { dispose(): void }).dispose();
+    expect(graph.getObjectByName(EXTERIOR_ROOT)).toBeUndefined();
+
+    const rebuilt = createRendererAdapter(capability, loaders);
+    const rebuiltRoot = graphOf(rebuilt).getObjectByName(EXTERIOR_ROOT);
+    expect(rebuiltRoot).toBeDefined();
+    expect(rebuiltRoot?.children).toHaveLength(2);
+    expect(rebuiltRoot).not.toBe(root);
+    expect(renderablesOf(rebuilt)).toBe(2);
+  });
+});

@@ -25,6 +25,7 @@ import {
   DEFAULT_CAMERA_STATE,
 } from "./camera-rig";
 import { HALLWAY_MAIN_ZONE, HALLWAY_MAIN_ZONE_LITERAL, HALLWAY_STUB_RENDERABLES } from "./hallway-stub";
+import { exteriorGradientStops, RENDERER_EXTERIOR_NAMES } from "./exterior";
 import {
   createThreeRenderer,
   DEFAULT_ZONE_STUB_FOR,
@@ -842,5 +843,164 @@ describe("renderer factory helpers", () => {
     expect(DEFAULT_ZONE_STUB_FOR(HALLWAY)).not.toBeNull();
     expect(DEFAULT_ZONE_STUB_FOR(HALLWAY_MAIN_ZONE_LITERAL as ZoneId)).not.toBeNull();
     expect(DEFAULT_ZONE_STUB_FOR("zone.gymnasium" as ZoneId)).toBeNull();
+  });
+});
+
+/**
+ * RNDR-008 / D-771: the placeholder exterior is the one renderer option that adds *geometry*, so these tests
+ * are mostly about what it must not disturb. `sceneRenderables()` is the draw-call proxy a dozen assertions
+ * elsewhere pin to exact numbers, `apps/character-designer` reads `sceneGraph().children` positionally, and
+ * `raycastScene()` is what the camera's occlusion arm and the pranks' targeting both read — an 800 m plate
+ * that joined that target list would answer every downward probe, which is this packet's own false-condition
+ * and the reason the exterior hangs off `rbr2.exterior` rather than `rbr2.zones`.
+ */
+describe("ThreeRenderer placeholder exterior", () => {
+  const STANDING_CHILDREN = [
+    "rbr2.zones",
+    "rbr2.entities",
+    "rbr2.vfx",
+    "rbr2.light.hemisphere",
+    "rbr2.light.key",
+    "rbr2.camera",
+  ] as const;
+
+  function childNames(renderer: ThreeRenderer): string[] {
+    return renderer.sceneGraph().children.map((child) => child.name);
+  }
+
+  it("leaves the scene graph, the budget and the stats alone when the option is off", () => {
+    const { renderer } = rig();
+    expect(childNames(renderer)).toEqual([...STANDING_CHILDREN]);
+    expect(named(renderer.sceneGraph(), RENDERER_EXTERIOR_NAMES.root)).toBeUndefined();
+    expect(renderer.sceneRenderables()).toBe(0);
+    expect(renderer.stats.placeholderExterior).toEqual({ enabled: false, renderables: 0 });
+    renderer.dispose();
+  });
+
+  it("mounts one named root holding the two named objects, after the standing roots", () => {
+    const { renderer } = rig("webgl2", "high", { placeholderExterior: true });
+    const scene = renderer.sceneGraph();
+    expect(childNames(renderer)).toEqual([...STANDING_CHILDREN, RENDERER_EXTERIOR_NAMES.root]);
+    const root = named(scene, RENDERER_EXTERIOR_NAMES.root);
+    expect(root?.children).toHaveLength(2);
+    for (const name of [RENDERER_EXTERIOR_NAMES.ground, RENDERER_EXTERIOR_NAMES.backdrop]) {
+      expect(named(scene, name)?.parent).toBe(root);
+    }
+    renderer.dispose();
+  });
+
+  it("costs exactly two renderables, and does not disturb an entity's count", () => {
+    const bare = rig("webgl2", "high", { placeholderExterior: true }).renderer;
+    expect(bare.sceneRenderables()).toBe(2);
+    bare.createOrUpdateEntity(boxAt("entity.roger", 3));
+    expect(bare.sceneRenderables()).toBe(3);
+    bare.dispose();
+  });
+
+  it("reports itself in stats, which is how the overlay and a PR screenshot agree it is on", () => {
+    const { renderer } = rig("webgl2", "low", { placeholderExterior: true });
+    expect(renderer.stats.placeholderExterior).toEqual({ enabled: true, renderables: 2 });
+    renderer.dispose();
+  });
+
+  it("takes the gradient from the adapter's quality tier, not a default of its own", () => {
+    // The `qualityTier` seam D-771:209-210 asks for, asserted where the tier is actually held. A builder that
+    // ignored the tier it was handed would still pass `exterior.test.ts` — that file calls the builder
+    // directly — and give every machine the same sky. Compared as a *set* of colours rather than per vertex:
+    // `CylinderGeometry`'s ring order is three's business, and `exterior.test.ts` already binds each stop to
+    // its own latitude, so this test only has to prove the adapter's tier reached the geometry.
+    const coloursOf = (tier: QualityTier): string[] => {
+      const renderer = rig("webgl2", tier, { placeholderExterior: true }).renderer;
+      const backdrop = renderer.sceneGraph().getObjectByName(RENDERER_EXTERIOR_NAMES.backdrop) as Mesh;
+      const attribute = backdrop.geometry.getAttribute("color");
+      const seen = new Set<string>();
+      for (let vertex = 0; vertex < attribute.count; vertex += 1) {
+        seen.add(
+          [
+            attribute.getX(vertex).toFixed(6),
+            attribute.getY(vertex).toFixed(6),
+            attribute.getZ(vertex).toFixed(6),
+          ].join(","),
+        );
+      }
+      renderer.dispose();
+      return [...seen].sort();
+    };
+
+    for (const tier of ["low", "high"] as const) {
+      const stops = exteriorGradientStops(tier);
+      const want = [new Color(stops.horizonHex), new Color(stops.zenithHex)]
+        .map((colour) =>
+          [colour.r, colour.g, colour.b].map((channel) => channel.toFixed(6)).join(","),
+        )
+        .sort();
+      // Exactly two authored values, and they are this tier's — not `low`'s by default.
+      expect(coloursOf(tier)).toEqual(want);
+    }
+    expect(coloursOf("low")).not.toEqual(coloursOf("high"));
+  });
+
+  it("is invisible to scene queries, which is what keeps the plate from being the ground", () => {
+    const { renderer } = rig("webgl2", "high", { placeholderExterior: true });
+    renderer.update(frame(1, 0));
+    // Straight down, well away from anything real, and long enough to reach the plate if it were a target.
+    expect(renderer.raycastScene({ x: 40, y: 5, z: -40 }, { x: 0, y: -1, z: 0 }, 1000)).toBeNull();
+    // And up, into the backdrop's inside face.
+    expect(renderer.raycastScene({ x: 0, y: 1.6, z: 0 }, { x: 0, y: 1, z: 0 }, 5000)).toBeNull();
+    // A real entity in the same path still answers, so the null above is the root list, not a broken probe.
+    renderer.createOrUpdateEntity(boxAt("entity.crate", 40, 2));
+    const hit = renderer.raycastScene({ x: 40, y: 5, z: 0 }, { x: 0, y: -1, z: 0 }, 1000);
+    expect(hit?.entityId).toBe("entity.crate");
+    renderer.dispose();
+  });
+
+  it("rides with the camera, so the wall is wherever the eye can reach it", () => {
+    // The exterior is framed, not placed. `EXTERIOR_BACKDROP_RADIUS_M + CAMERA_DISTANCE_MAX < CAMERA_FAR` is a
+    // guarantee about the wall in *front of the frame* only while the group stays centred on the eye; centred on
+    // the origin instead, the far end of the strip leaves the backdrop outside the frustum and the player is
+    // looking at `SCENE_BACKGROUND_COLOR` — the exact thing D-771 exists to end. Asserted against the rig's own
+    // camera, so a change to the chase rig cannot quietly outrun this.
+    const { renderer } = rig("webgl2", "high", { placeholderExterior: true });
+    const scene = renderer.sceneGraph();
+    const root = named(scene, RENDERER_EXTERIOR_NAMES.root);
+    expect(root).toBeDefined();
+    const camera = cameraOf(renderer);
+
+    renderer.render(frame(1, 0));
+    expect(root!.position.x).toBeCloseTo(camera.position.x, 6);
+    expect(root!.position.z).toBeCloseTo(camera.position.z, 6);
+    // x/z only, and always: the plate is the ground plane, and a plate that rode the camera's height would stop
+    // being the surface every other height in this scene is measured against.
+    expect(root!.position.y).toBe(0);
+
+    // A different framing must mean a different centre — a new state, not a nudge, so this is about following.
+    renderer.render(
+      frame(2, 0, { ...DEFAULT_CAMERA_STATE, target: { x: 22, y: 1, z: -37 }, distance: 9, yaw: 0.8 }),
+    );
+    expect(root!.position.x).toBeCloseTo(camera.position.x, 6);
+    expect(root!.position.z).toBeCloseTo(camera.position.z, 6);
+    expect(root!.position.y).toBe(0);
+    renderer.dispose();
+  });
+
+  it("is detached and disposed with the renderer, leaving no orphan behind", () => {
+    const { renderer } = rig("webgl2", "high", { placeholderExterior: true });
+    const scene = renderer.sceneGraph();
+    const root = named(scene, RENDERER_EXTERIOR_NAMES.root);
+    const ground = named(scene, RENDERER_EXTERIOR_NAMES.ground) as Mesh;
+    const backdrop = named(scene, RENDERER_EXTERIOR_NAMES.backdrop) as Mesh;
+    const disposed: string[] = [];
+    for (const [label, mesh] of [["ground", ground], ["backdrop", backdrop]] as const) {
+      mesh.geometry.dispose = () => void disposed.push(`${label}.geometry`);
+      (mesh.material as Material).dispose = () => void disposed.push(`${label}.material`);
+    }
+
+    renderer.dispose();
+
+    expect(root?.parent).toBeNull();
+    expect(named(scene, RENDERER_EXTERIOR_NAMES.root)).toBeUndefined();
+    expect(disposed.sort()).toEqual(
+      ["backdrop.geometry", "backdrop.material", "ground.geometry", "ground.material"].sort(),
+    );
   });
 });

@@ -202,6 +202,26 @@ export {
   type ZoneStubBuilder,
 } from "./zone-roots";
 
+// RNDR-008 — D-771's placeholder exterior. Exported for the same reason the zone tables above are: what a
+// review has to check (what the two objects are called, how far the plate reaches, what the gradient's two
+// stops actually are) is a set of facts about constants, and a caller that has to re-derive them from the
+// scene graph ends up asserting against a copy of the implementation instead.
+export {
+  buildPlaceholderExterior,
+  disposePlaceholderExterior,
+  exteriorGradientStops,
+  EXTERIOR_BACKDROP_RADIUS_M,
+  EXTERIOR_BACKDROP_SEGMENTS,
+  EXTERIOR_BACKDROP_STOP_MULTIPLIERS,
+  EXTERIOR_GROUND_COLOR,
+  EXTERIOR_GROUND_EXTENT_M,
+  RENDERER_EXTERIOR_NAMES,
+  type ExteriorGradientStops,
+  type ExteriorObjectName,
+  type ExteriorStops,
+  type PlaceholderExterior,
+} from "./exterior";
+
 // WRLD-004: content-driven zone prop geometry. `zonePropStubBuilder()` is the only entry point
 // `apps/web` needs; the rest is exported so the counts a report claims can be asserted without
 // going through the scene graph.
