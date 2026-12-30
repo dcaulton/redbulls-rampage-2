@@ -2217,3 +2217,131 @@ outstanding. And `PACKETS.md` §1's debt ledger — "World collision (WS3)", "Co
 imported from `@rbr2/content`, Roger as a capsule, `zone.hallway.main` hardcoded). Those four rows are one follow-up
 packet, not a widening of this diff (08:223): the wave's own rows are current, and the ledger is not.
 
+## DEV-001 — the overlay becomes a panel you can move out of the way, and the wave's pixel gate immediately bills it for standing in one (branch `task/DEV-001-parkable-debug-panel`, cut from **`plan/ws7-tighten-subsystems-for-mvp` at `5965fd2`** — the Wave 7 planning commit, which PR **#83** has since merged into `main` as **`6cf2cfd`**, so the branch needs no rebase, its merge-base is an ancestor of `main`, and the PR base is plain **`main`** rather than the planning branch; code at **`8cbc64e`** (5 files, +1,822/−6), **`9bf2cf1`** (+14/−3) and **`51cc07b`** (+29/−4, the clamp fix below), plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over; the packet file [`DEV-001.md`](./DEV-001.md) is a completion record written after the code)
+
+Wave 7's first row, and the row three others wait on. `apps/web/src/debug-panel.ts` (741 lines on the final tree) owns four
+things now: `writeDebugOverlay`, the **only** writer `#debug-root` has — every `debugRoot.textContent = …` site in
+`boot.ts` goes through it, which is how `boot.test.ts`'s 107 overlay assertions stayed green without one edit;
+`attachDebugPanel`, which builds the handle, three control rows, a verdict line, four status lines and the
+disclaimer out of `document.createElement`, because `apps/web/index.html` is ARCH-005's pending owned path;
+`startDrag`, a handle-only `mousedown` with `mousemove`/`mouseup` riding the window so a fast drag keeps following the
+cursor, clamping on all four edges, **one** storage write on `mouseup`, and a `resize`
+listener that re-clamps the parked panel without rewriting storage; and `debugPanelPositionFrom` plus
+`DEBUG_PANEL_POSITION_KEY = "rbr2.debugPanel.position"`, whose payload is **`{x, y}` and nothing else** — no heat, no
+score, no selected prank, no status text. That limit is the packet's, and three tests hold it: a toggle, a failed
+`fire` and a successful `fire` between them write the key **zero** times, and the save store's one key is
+`SAVE_STORAGE_KEY = "rbr2.save.v1"` (`packages/game-core/src/core/save/local-save-store.ts:42`) — `grep -rn
+"debugPanel" packages/` comes back empty, so this sits outside the save envelope on purpose.
+Controls forward rather than imitate: `debugPanelControlsFor(handle)` in `main.ts` sends heat to `handle.heat`
+(`setHeat` clears then adds, because `addHeat` is the only public way to move the accumulator and a typed `0`
+therefore means "clear"), score to `handle.score` with the sign the panel typed, and status to heat + score +
+`patrol` + `crowd.snapshot()`; the panel keeps no heat number of its own, so its row cannot drift from the HUD
+chip's. The prank row reaches the **real executor** through two new **optional** `GameHandle` members,
+`debugPrankDefinitions()` and `debugFirePrank()` — optional so every existing handle consumer keeps compiling and so
+the button disables itself on a build without the seam. They answer in sentences (`fired prank.fire_alarm
+(+150 pts)`, `refused: not_in_range (prank.fire_alarm)`, `refused: not_registered (…)`, `no prank registered`), take
+`requiredProps[0]` and `triggerVerb` off the record rather than from the caller, and read Roger's live position from
+`physics.world.getTransform(PLAYER_ENTITY_ID)` so the range gate judges where he actually stands — which is what
+keeps this a debug seam and not a second prank start path (`D-743`). `finishActive()` drains the accepted run inside
+the click, because a panel that only *started* a run would show nothing in its own readouts and has no fixed-loop
+seam to advance it with; the production path, where the loop walks the stages, is untouched. `.debug-root` goes
+`position: absolute` + `pointer-events: none` + no z-index → `position: fixed`, `z-index: 70` (above `.ui-root`'s
+55), `max-width`/`max-height`/`overflow: auto`, `pointer-events: auto` — the last safe only because `#debug-root`
+stays `hidden` unless CORE-003's `settings.showDebugOverlay` is on and `[hidden]` forces `display: none`. Visibility
+stays CORE-003's: no second switch here, and a test pins that `attachDebugPanel` writes neither `hidden` nor
+`display`.
+
+**The finding is the reason to read this entry, and it belongs to `AUTH-004`/`PRNK-005`/`CRWD-004` as much as to this
+row.** `e2e/visual-smoke.spec.ts` does not inspect the DOM; it counts **composited page pixels**
+(`page.screenshot({ clip })`, a pixel warm when `red − blue > 40`) on a page it loads with `?debug=1`, and its boxes
+are `CONTROL_BOX {x: 520, y: 0, w: 240, h: 200}` (must stay cool) and `CHARACTER_BOX {x: 520, y: 240, w: 240, h: 360}`
+(must go warm) at 1280×720. Shell chrome therefore counts as frame content. The first code commit's
+`max-width: min(42rem, …)` made the panel 672 px wide at an 8 px inset, so it reached x = 680 and laid amber overlay
+text straight across `CONTROL_BOX`: `the frame the WebGL2 backend paints contains a character, in pixels` went from
+green at the base to **"the control box holds 2 792 warm pixels — the floor would pass without Roger"** against a
+1 500 ceiling, and the failing run's own screenshot shows the panel sitting in the box. A/B with a rebuild for each
+side — base `5965fd2` (docs-only above `main`, so code-identical to `9505924`) **1 passed**, `8cbc64e` **1 failed** —
+so this was this packet's regression, not a flaky renderer gate, and it is fixed in `apps/web` rather than in the
+spec, which is not this packet's owned path and whose assertion is correct. `9bf2cf1` sets
+`max-width: min(30rem, calc(100vw - 16px))`, ending the default park at x = 488, 32 px clear of both sampled boxes,
+and puts the coordinates and the pixel rule into the `.debug-root` comment so widening the panel again is a
+deliberate act against RNDR-006's gate. Two things follow and neither is decided here: a **dragged** panel can still be parked over a sampled box — the
+smoke session's own +240/+200 drag parks a 480×390 panel over 74,464 of `CHARACTER_BOX`'s 86,400 pixels — and nothing
+masks the chrome layer out of those gates — so the first future e2e case
+that drags the panel and then measures pixels hits the same wall. Ownerless, flagged in the packet's *Notes*.
+
+**The second defect is the one a browser caught and the fake DOM could not (`51cc07b`).** The scripted Chrome session
+in `DEV-001.md`'s *An agent drove it in Chrome* section parked the panel by mouse at a real 1280×720 and found the
+body off the bottom of the page: `startDrag` had measured the panel's extent **once** at drag start and subtracted
+that stale box from the viewport on every `mousemove`. A `position: fixed` root with `width: auto` is shrink-to-fit,
+so the same panel measures **480×374** at the default park and **384×504** once squeezed against the right edge — and
+the extent captured at mount, before the status readout had been polled, measured **376×205**. The bottom-right drag
+therefore parked the body at **y ≈ 506** in a 720 px viewport: handle visible, roughly 290 px of panel below the
+fold, and `clampAxis` itself was innocent — the unit fake answers one constant rect for the life of a test, so a
+stale extent and a live extent are the same object there. The fix moves measurement to the use site: `extentNow()`
+wraps `panelExtent(panel)` and the restore
+clamp, every `mousemove` and the `resize` handler each take a fresh box. The new parking test rewrites the fake's
+`layout` mid-drag (240×160 → 200×400) and expects `left: 1072px / top: 312px`; pre-fix code answers `1032px / 552px`,
+so it fails on the measurement. Panel tests 34 → **35**, unit suite 2,316 → **2,317**. Re-run in Chrome, the same
+drag parks at **x 792, y 287.406** with the panel **480×425** — right edge 1272, bottom edge 712, in by 8 on both
+axes, and clear of both sampled boxes. That session also confirmed the rest of the contract end to end: default park
+8/8 with empty storage, a +240/+200 mouse drag landing at 248/208 and leaving exactly one key in the whole origin,
+`rbr2.debugPanel.position`, the park back after a reload, Backquote closing and re-opening the
+panel **in place**, heat `60` → `heat → 3.00 (clamped from 60)` (correct — `HEAT_MAX_VALUE = HEAT_MAX_LEVEL = 3`),
+`award 250` → overlay `score: 250`, `fire` → `fired prank.fire_alarm (+150 pts)` → overlay `score: 400`, seventeen
+phases `ok` and `pageErrors: []`. It is not a human: nobody has judged the layout or felt the drag.
+
+**All gates re-run on the final tree**: the lint, typecheck, unit, integration and build rows plus e2e were re-run at
+**`51cc07b`**, the clamp fix and the last commit that touches code; the earlier sweep ran at `bcb294f`, a docs-only
+descendant of `9bf2cf1`. lint exit 0 · `pnpm typecheck`
+(root — `pnpm -r typecheck` plus `typecheck:root` over `tsconfig.tests.json`) exit 0, `apps/web`'s own
+`tsc --noEmit` likewise · unit **97 files / 2,317 tests** (+1 file / **+35** over `CLEAN-003`'s 96 / 2,282, the whole
+delta being `apps/web/src/debug-panel.test.ts`; `boot.test.ts` **107** green, zero assertions edited) · integration
+`pnpm test:integration` **23 files / 153 tests**, exit 0, with not one line of `test/**` touched here · content exit
+0 at `bcb294f`, not re-run at `51cc07b` because this branch touches no content record and no asset manifest
+(16 files / 528 records / 0 errors / the same 3 `vfx.*` / `item.bottle_rocket` warnings) · assets exit 0 (1
+manifest / 5 entries / 0 errors) · root `pnpm build` (`assets:sync` + the web build) exit 0 with
+`rbr2.debugPanel.position` surviving minification into `apps/web/dist/assets/index-*.js` · **e2e 26 passed
+(2.1 m)**, the targeted `visual-smoke` spec green on its own
+first (1 passed, 5.9 s) · `docker:build` **not run** (no daemon, `deploy/**` untouched). `git diff --name-only
+main...HEAD` is the five `apps/web/src/**` files this packet owns, plus docs, plus the one `e2e/**` file the addendum
+at the end of this entry names; **`packages/**` and `test/harness/boot.ts` are empty diffs.** The 35 new tests run in
+the repo's `node` vitest environment, so
+`debug-panel.test.ts` carries its own ~300-line fake DOM and the module speaks through attributes, `classList` and
+`style.setProperty` rather than `className`/`cssText`/`dataset` — recorded as a deviation rather than switching the
+repo to jsdom on a debug packet's authority.
+
+**What is not done.** No human has used the panel. A machine has: the scripted Chrome session above grabbed the
+handle with real mouse input, dragged, reloaded, closed and re-opened the panel with Backquote, typed heat and score
+values, fired `prank.fire_alarm`, read the overlay's own line back, and saved five 1280×720 frames — but nobody has
+*judged* those frames, felt whether the drag is pleasant, watched the HUD chip move while Roger stands beside the
+pull station, or decided whether the panel is in the way during play, and the packet's falsifier is written in those
+words. An agent cannot attach a PNG or a recording to a PR (08:178): the five `/tmp/dev001-shot-*.png` frames and the
+`/tmp/dev001-browser-smoke2.txt` capture live on this box for a reviewer to open, and the gitignored
+`artifacts/playwright/` tree that held the pre-fix failing `visual-smoke` run's `test-failed-1.png` and
+`error-context.md` snapshot of the mounted panel has since been rewritten by the green runs that followed it. Also
+open, in the packet's *Notes*: the frame-pixel coupling above wants an owner (an `e2e`
+mask for the chrome layer, or a contract the neighbours can rely on); `debugFirePrank`'s finish-on-click means the
+panel sees a prank's **verdict** but never its **stages**, which may be the wrong shape for `PRNK-005`; and the next
+three Wave 7 rows inherit `DebugPanelControls`' shape with no registration API — their call to change, not this
+row's.
+
+**Addendum — the first CI run, and the one `e2e` file this branch then touched.** GitHub's e2e job came back
+**1 failed / 25 passed (3.3 m)** on head `d384c09`, and the red was not the panel:
+`e2e/character-assets.spec.ts:586` polls the page's *live* `renderer.characterVisualReport()` until it names both bound
+records as fallbacks, then does its arithmetic on the panel's `chars:` line — a line boot writes **once per rendered
+frame** from `renderOverlay` (`apps/web/src/boot.ts:2058-2243`). Two clocks, one read. Sampling that same page under
+`Emulation.setCPUThrottlingRate` shows the written line trailing the live report by whole frames on this branch **and,
+identically, on `main` at `6cf2cfd`, where this panel does not exist** — at 6× and at 20×: live 5 ids / 14 entries
+against a panel line still reading `2 fallbacks` at `ticks 9`, `fps 4`. CI landed a frame earlier still: `1 fallback`
+against a floor of 2. That floor is CRWD-002's (`32fdb9c`), and the block already carried WRLD-006's scar for the same
+condition — a fix to the *parse* that left the single *read* in place. DEV-001 moved which element the line is written
+into, never what it says or when it is written, so the race is not this packet's; the human approved fixing it here
+anyway, as the declared deviation it is. `e2e/character-assets.spec.ts` now `expect.poll`s the segment until the count
+it prints has reached both the bound-record floor and the assets that same tick's report names, then runs the same
+arithmetic on the settled tick — no assertion loosened, no `apps/web` source touched. Gates on that tree: lint exit
+**0** · `pnpm typecheck` exit **0** · unit **97 files / 2,317 tests** · integration **23 files / 153 tests** · root
+`pnpm build` exit **0** with the park key still in the bundle · **e2e 26 passed (2.0 m)**, the formerly red case among
+them at **623 ms**. What the product does not change is worth saying plainly: a debug line written once per frame still
+describes the frame that wrote it, and any future case that compares it with a live read owes the same poll.
+

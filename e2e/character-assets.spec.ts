@@ -656,7 +656,43 @@ test("an unreachable character tree names every bound character instead of falli
   // is the bound records — with the crowd bound, the exact number is the bound records plus one per live student, and
   // students arrive and retire while this case runs, so the crowd's share is asserted where it can be named (above)
   // rather than counted here.
-  const segment = state.overlayChars;
+  //
+  // DEV-001 CI fix (declared deviation, test-only — see the PR's no-touch section; no product change): the segment is
+  // boot's *per-frame* write, since `renderOverlay` composes it inside the loop's `onFrame`
+  // (`apps/web/src/boot.ts:2058-2243`), while the report read above is the adapter's answer at the moment of the read.
+  // A character joins `report.fallbacks` the moment its fetch rejects, so between two frames the live list grows and
+  // the written line has not caught up: reading the pair once can name fewer fallbacks than the report of the same
+  // `evaluate`, with nothing broken. Measured against this gate's own Chrome args with
+  // `Emulation.setCPUThrottlingRate` at 6x and 20x — on `main` and on this branch identically — the live report held
+  // 5 asset ids / 14 fallback entries while the panel line still read `2 fallbacks` (`ticks 9`, `fps 4`). The runner
+  // caught the same page one frame earlier, at `1 fallback` against a floor of 2. Polling the segment until *its own*
+  // count has caught up with the tick it is judged against is what this block has always meant to assert; the single
+  // read was the flake, and it predates DEV-001 by the same margin as `toBeGreaterThanOrEqual(boundAssets.length)`
+  // (`32fdb9c`, CRWD-002) — DEV-001 changed which element the line is written into, never what it says or when.
+  let panelTick = state;
+  await expect
+    .poll(
+      async () => {
+        panelTick = await readCharacterState(page);
+        const printedYet = /· (\d+) fallbacks? \(/.exec(panelTick.overlayChars);
+        if (printedYet === null) {
+          return `the panel prints no fallback count yet: ${panelTick.overlayChars}`;
+        }
+        const countedYet = Number(printedYet[1]);
+        const liveIds = new Set((panelTick.report?.fallbacks ?? []).map((entry) => entry.assetId)).size;
+        if (countedYet < boundAssets.length) {
+          return `the panel counts ${String(countedYet)}, the floor is ${String(boundAssets.length)} bound records`;
+        }
+        if (countedYet < liveIds) {
+          return `the panel counts ${String(countedYet)} of the ${String(liveIds)} assets this tick names`;
+        }
+        return HEALTHY;
+      },
+      { timeout: 30_000 },
+    )
+    .toBe(HEALTHY);
+
+  const segment = panelTick.overlayChars;
   // WRLD-006 test fix (declared DEV-4, no product change): the shell's own copy has two forms and this parse only
   // accepted one. `characterOverlaySegment` (`apps/web/src/boot.ts:1932-1933`) prints `counted(n, "fallback")` —
   // `1 fallback`, not `1 fallbacks` — and appends ` +N more` only `report.fallbacks.length > 1`. The census's floor
@@ -667,8 +703,14 @@ test("an unreachable character tree names every bound character instead of falli
   expect(printed, `panel segment: ${segment}`).not.toBeNull();
   const printedCount = Number(printed?.[1] ?? "0");
   expect(printedCount, `panel segment: ${segment}`).toBeGreaterThanOrEqual(boundAssets.length);
-  const namedOnPanel = [...new Set([...boundAssets, ...state.bodies])].filter((id) => segment.includes(id));
-  expect(namedOnPanel, `the overlay names none of ${[...boundAssets, ...state.bodies].join(", ")}: ${segment}`).not.toHaveLength(0);
+  // Both ticks' bodies are candidates, because the crowd turns over while this case runs: the claim is that the
+  // overlay names a character the page has actually held, and which student that is belongs to the walk, not to here.
+  const heldBodies = [...new Set([...state.bodies, ...panelTick.bodies])];
+  const namedOnPanel = [...new Set([...boundAssets, ...heldBodies])].filter((id) => segment.includes(id));
+  expect(
+    namedOnPanel,
+    `the overlay names none of ${[...boundAssets, ...heldBodies].join(", ")}: ${segment}`,
+  ).not.toHaveLength(0);
   if (printedCount > 1) {
     expect(segment, `panel segment: ${segment}`).toContain(`+${String(printedCount - 1)} more`);
   } else {
