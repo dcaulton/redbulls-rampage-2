@@ -542,7 +542,13 @@ function startDrag(
   storage: DebugPanelStorage | undefined,
 ): void {
   const win = debugPanelWindowOf();
-  const extent = panelExtent(panel);
+  // The extent is measured at every use, never snapshotted here. DEV-001's browser smoke in real Chrome is
+  // what found the difference: a `position: fixed` root with `width: auto` is shrink-to-fit, so parking it
+  // near the right edge narrows it (480px → 384px) and the narrower lines wrap it taller (374px → 504px),
+  // and at mount the status readout has not been polled yet. A snapshot taken on this line measured 376x205
+  // against a settled panel, `clampAxis` then subtracted a height the panel no longer had, and one drag
+  // toward the bottom-right parked the body at y 506 in a 720px viewport — ~290px of panel below the fold.
+  const extentNow = (): DebugPanelExtent => panelExtent(panel);
   // `left`/`top` are the two properties a `position: fixed` root is parked by, written through
   // `setProperty` because that is the one `CSSStyleDeclaration` member both a browser and this module's
   // structural test fake are certain to have; `style.left = …` would lean on a property setter.
@@ -554,7 +560,7 @@ function startDrag(
   // tool whose handle is off-screen cannot be un-parked. An un-parked panel is left at the stylesheet's
   // inset with no inline style written for it, which keeps the default park owned by `styles.css`.
   let position: DebugPanelPosition | undefined =
-    initial === undefined ? undefined : clampToViewport(initial, extent, win);
+    initial === undefined ? undefined : clampToViewport(initial, extentNow(), win);
   if (position !== undefined) park(position);
 
   if (win === null || typeof handle.addEventListener !== "function") return;
@@ -574,7 +580,7 @@ function startDrag(
         x: drag.originX + (event.clientX - drag.pointerX),
         y: drag.originY + (event.clientY - drag.pointerY),
       },
-      extent,
+      extentNow(),
       win,
     );
     park(position);
@@ -588,7 +594,7 @@ function startDrag(
   // the handle slip out of reach. The park is not rewritten here — the next drag stores the corrected spot.
   win.addEventListener("resize", () => {
     if (position === undefined) return;
-    position = clampToViewport(position, extent, win);
+    position = clampToViewport(position, extentNow(), win);
     park(position);
   });
 }

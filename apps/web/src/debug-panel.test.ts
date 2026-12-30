@@ -503,6 +503,25 @@ describe("DEV-001 parking: restore, clamp, persist", () => {
     expect(storage.parked()).toEqual({ x: 900, y: 100 });
   });
 
+  it("clamps a drag against how big the panel is now, not how big it was at mount", () => {
+    const { root, win } = mount({ stored: { x: 300, y: 200 } });
+    const handle = handleOf(root);
+
+    handle.fire("mousedown", { clientX: 400, clientY: 300, preventDefault: () => undefined });
+
+    // What a real page does to a `position: fixed` root with `width: auto` once it is parked near the right
+    // edge: shrink-to-fit narrows it, and the narrower lines wrap it taller. DEV-001's browser smoke watched
+    // exactly that happen mid-drag in Chrome (480x374 → 384x504); the extent snapshot the first cut took at
+    // mount measured 376x205, so one drag to the bottom-right parked the body at y 506 in a 720px viewport.
+    root.layout = { left: 300, top: 200, width: 200, height: 400 };
+    win.fire("mousemove", { clientX: 1400, clientY: 1000 });
+
+    // Legal against the *current* box: x ≤ 1280 − 200 − 8, y ≤ 720 − 400 − 8. Against the mount-time 240x160
+    // the same drag answers 1032/552 — flush against a box the panel has already outgrown.
+    expect(root.styles.get("left")).toBe(`${String(1280 - 200 - MARGIN)}px`);
+    expect(root.styles.get("top")).toBe(`${String(720 - 400 - MARGIN)}px`);
+  });
+
   it("drags by the handle only, and moves the root by the same delta", () => {
     const { root, win } = mount({ stored: { x: 300, y: 200 } });
     const handle = handleOf(root);
