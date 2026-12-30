@@ -62,3 +62,23 @@ Body rules:
 Before the PR, update `docs/packets/<PACKET-ID>.md` (verification record, gate results, Definition of
 done ticks) and the packet's row in `PACKETS.md`, matching what earlier packets do. Keep the reply's
 own summary short: what shipped, which commands verified it, what is still open.
+
+## 4. Scratch files stay out of the tree
+
+Shell output on this machine is often swallowed by the terminal, so the reliable move is
+`… > /tmp/<name>.txt` and read it back. Doing that is fine; **where it lands is a repo-shape rule**
+(D-773), and a plan that keeps its greps in `docs/` looks like documentation and is not.
+
+1. Command output, greps, diffs and probes are written to `/tmp/<packet-or-wave>-<what>.txt` — never
+   into `docs/`, never into the repo root, never into a packet's owned paths.
+2. Nothing under `docs/` is produced by a shell redirect, ever. A document is written; a probe is
+   captured.
+3. A `/tmp` file may be **quoted** in a PR — the excerpt, not the path as if it were a deliverable — and
+   the quote names the command that produced it.
+4. A file whose only reader was the agent is a **deviation** on the next PR that touches it: list it
+   under no-touch confirmation and delete it in the follow-up packet. Do not fold it into the diff that
+   finds it.
+
+This is agent operation, not canon: `docs/context/08_AGENT_WORKFLOW.md` already governs the workflow
+(08:199-223) and stays unedited. **Falsifier:** a PR diff that adds `tmp/`, a `.log`, a `notes.md`, or a
+`docs/**/*.txt` capture — the rule was read and ignored.

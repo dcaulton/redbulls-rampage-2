@@ -18,11 +18,19 @@ pnpm dev:designer        # character designer  -> http://localhost:5174
 Every other command — gates, the model converter, the container, the browser smoke — is in
 [docs/RUNNING.md](docs/RUNNING.md).
 
-**What you should expect on first load:** a grey hallway, a pale blue capsule sliding down it and
-away, a notebook HUD in the corner reading heat 0 / score 0, and a debug panel counting ticks. The
-capsule is Roger (a physics capsule drawn in the renderer's default entity colour `0xb8c2cc`) and it
-really is free-falling: the hallway you can see is decorative geometry with no colliders under it.
-That is not a broken build, it is where the project is.
+**What you should expect on first load:** the north entrance, at the door. Roger is standing on the
+lobby floor — the boot zone resolves to `zone.north_entrance`, he is placed once at the authored
+`north_doors` spawn (`x 0, z −6`, facing `yaw 0`, centre `y 1.15` above a floor slab whose top is
+`0.2`) and he stays there, because `WRLD-003` gave the zone real static colliders and the renderer draws
+the zone's own props from the pack — the hallway stub survives only as the labelled empty-pack fallback.
+Behind him is the placeholder outside `RNDR-008`
+shipped: a ground plate and a gradient backdrop, nothing more. The notebook HUD reads heat 0 / score 0,
+and the score is a real accumulator — it moves when a prank pays. `E` at a fire-alarm pull station is wired
+straight into the five-stage prank: that composition is tested, and nobody has watched the page do it yet.
+The debug panel is on for a first run and **yours** after that: `` ` `` toggles it,
+the press is written to `settings.showDebugOverlay`, and the saved value outranks `?debug=`. What is not
+there yet: a clock, buses, a PA announcement, a teacher walking a route in this zone, or a modelled
+street. Every number above is pinned by a test, and the scorecard says which ones nobody has watched.
 [Why, and what is missing →](docs/STATE_OF_THE_GAME.md)
 
 ## Where to read next
@@ -74,7 +82,12 @@ pushes, and opens exactly one PR. Agents never merge their own PR. The workflow 
 [08_AGENT_WORKFLOW.md](docs/context/08_AGENT_WORKFLOW.md); the short list of things agents keep
 getting wrong here is [AGENTS.md](AGENTS.md).
 
-**Where the project stands.** Wave 1 (engine skeleton, 14 packets) and Wave 2 (character visual
-pipeline, 11 packets) are fully merged across 30 PRs. Wave 3 is not planned yet —
-[PACKETS.md says what that decision is](PACKETS.md#current-packet), and
-[STATE_OF_THE_GAME.md](docs/STATE_OF_THE_GAME.md) says what it has to buy.
+**Where the project stands.** `main` carries eighty-one merged PRs. Waves 1–2 built the engine skeleton
+and the character visual pipeline; Wave 3 put third-person control, world containment and a
+content-bound Roger on screen; Waves 4–5 put the school's systems on the loop — score, crowd, music
+beds, barks, the monitor's sight cone, the fire alarm's lamp, bell and witnessed-heat gate. Wave 6 is
+the repair wave: the boot zone resolved from content, the spawn placement, the keycap prompt that lets
+the alarm answer `E`, the placeholder outside, and the overlay as a saved setting — its five code
+packets are merged (PRs #76 and #78–#81) and this document's own cleanup is the bookend. What that adds
+up to in the running page is [STATE_OF_THE_GAME.md](docs/STATE_OF_THE_GAME.md); what is booked next is
+in [PACKETS.md](PACKETS.md).

@@ -2175,3 +2175,45 @@ carries. **Flagged, not fixed, for `CLEAN-003`**: `docs/STATE_OF_THE_GAME.md:48`
 bound, 9 listeners" when the table is now `10 of 16 actions bound on 17 sources`, and `docs/RUNNING.md`'s CI-gates
 table still carries a `53 files / 1137 unit tests` baseline against the tree's 96 / 2,282.
 
+
+## CLEAN-003 — the prose catches up with the merged wave: five rows moved to MERGED, four documents corrected against lines, and the three `D-743` comments this packet's own row named (branch `task/CLEAN-003-truth-cleanup`, cut from **`main` at `a8b2cc4`** — PR #81, `CORE-003`'s merge, and `origin/main`'s tip at cut time, so nothing here stacks on an unmerged branch; the docs commit plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`CLEAN-003.md`](./CLEAN-003.md) is a completion record written after the prose it describes)
+
+The flag `CORE-003` left at the bottom of this file is this packet's brief, and it is closed here: `PACKETS.md` had
+five Wave 6 rows still saying "committed and pushed, PR not opened" for work that had since merged as #76 `d301bfb`,
+#78 `92f5b45`, #79 `90b4043`, #80 `2434d12` and #81 `a8b2cc4`; `docs/RUNNING.md`'s CI-gates table still carried the
+`53 files / 1137 unit tests` baseline; and `docs/STATE_OF_THE_GAME.md` still named `WRLD-005` as the boot zone,
+counted fourteen input actions, promised the exterior `D-771` forbids, and kept `D-743`'s verb-matching rule alive in
+prose that `PRNK-004` had already retired. `README.md`'s first-load paragraph lost its free-fall and
+decorative-geometry claims per `D-774`, and `AGENTS.md` gained §4, `D-773`'s four lines on where an agent's scratch
+may and may not land — every probe this pass used stayed in `/tmp`, so this file gained prose and no captures.
+
+Two claims written into `STATE_OF_THE_GAME.md` are **findings, not decisions**, and both are new to this pass. The
+prank zone gate is inert on the page: `allowedZones` is read only against `save.current().progress.currentZoneId`
+(`apps/web/src/boot.ts:1424`), whose only writer is `SaveService.setCurrentZone`
+(`packages/game-core/src/core/save/save-service.ts:167-170`) — **not** `recordZone`, which is what the previous
+edition of that document asserted, and is the kind of citation `D-774` exists to catch — and that writer has no
+caller outside its own tests, so `zoneAllowsPrank` receives `undefined` and answers `true`
+(`packages/game-core/src/pranks/definition.ts:197`). Second, the shipped pull station is authored into
+`zone.hallway_north_1` at `(-1.9, 0, 39.7)` (`packages/content/json/props/hallway_north_1.json:186-199`) while the
+boot spawn sits at `z −6` in `zone.north_entrance`
+(`packages/content/json/zones/north_entrance.json:20-27`), and no test walks the connection between them. Neither is
+fixed here; both are flagged for whichever packet takes them.
+
+**All eight gates re-run on the final tree**: lint exit 0 · typecheck exit 0 (15 projects) · unit **96 files /
+2,282 tests** · integration **23 files / 153 tests** · **e2e 26 passed in 2.0 m** · content **16 files / 528 records
+/ 0 errors / 3 warnings** · assets **1 manifest / 5 entries / 0 errors** · build exit 0 · `docker:build` **not run**
+(no daemon, `deploy/**` untouched). The e2e row earns its footnote: the first attempt exited 1 on
+`e2e/smoke.spec.ts:712` with a Playwright trace-write `ENOENT` during `browserContext.close` — no assertion failed —
+and the targeted rerun (2/2) and the full rerun (26/26) are both green, so it is recorded as a tooling flake rather
+than smoothed into a clean line. `e2e/**` is an **empty diff**, which is the exit gate's clause that a cleanup may
+not change this wave's contract; `grep -n "free-fall" README.md` returns nothing, as its other clause demands. The
+three `D-743` comments this row named went too — comment-only edits in `apps/web/src/prank-wiring.ts:18-19,150` and
+`apps/web/src/prank-wiring.test.ts:301`, no assertion touched.
+
+**What is not done.** `TRUE-1…TRUE-6` remain un-walked: no human has watched the page, so every claim in these
+documents is line-by-line rather than eyes-on, and the whole-minute re-walk this packet's exit gate asks for is
+outstanding. And `PACKETS.md` §1's debt ledger — "World collision (WS3)", "Content pack (WS7)", "Character models
+(WS8/WS2)", "Zone streaming (WS1/WS7)" — still describes a pre-Wave-6 world (free-falling player, one constant
+imported from `@rbr2/content`, Roger as a capsule, `zone.hallway.main` hardcoded). Those four rows are one follow-up
+packet, not a widening of this diff (08:223): the wave's own rows are current, and the ledger is not.
+
