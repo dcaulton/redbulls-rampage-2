@@ -2114,3 +2114,64 @@ multiplier tables want art review, being tuned rather than canonical; and no aut
 added — `e2e/helpers` can sample pixels, but building a north-view judge here would have been a second, larger
 claim about what the placeholder is supposed to look like.
 
+
+## CORE-003 — the panel gets the twelfth key this repository has named, and the save gets the answer (branch `task/CORE-003-overlay-setting`, cut from **`main` at `2434d12`** — PR #80, RNDR-008's merge, and `origin/main`'s tip at cut time, so nothing here stacks on an unmerged branch; code at **`fd6bf30`** (9 files, +493/−22), the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`CORE-003.md`](./CORE-003.md) is a completion record written after the code)
+
+**The packet's size was decided before it started.** `settings.showDebugOverlay` has been a field in the saved
+envelope since `packages/shared/src/save.ts:17`, the precedence rule has been a sentence at `docs/RUNNING.md:50` and a
+function (`resolveShowDebugOverlay`) since the settings work, and `debug` has been a canonical action with no key
+since `D-737` — so `D-772`'s "a binding, an edge and one write" was literally true, and **no file under
+`packages/shared/**` was touched**. What shipped: `DEFAULT_BINDINGS` gains
+`debug: [{ kind: "key", code: "Backquote" }]` as the twelfth code this repo has ever named (`LEGACY_ACTION_BINDINGS`
+untouched, per the file's own audit rule), the unbound list dropping from seven actions to six; `boot()` resolves the
+saved value against `?debug=` **after** the save-loaded stage and owns `#debug-root.hidden` from there on; one press of
+`` ` `` on the fixed loop flips the flag, mirrors it into the DOM and writes
+`save.updateSettings({ showDebugOverlay }, "debug.toggle")`; and the overlay grows a segment of `D-772:256-257`'s own
+wording — `debug: on (save)` / `debug: off (save)` / `debug: on (?debug=, unrecorded)` — inserted ahead of `audio:` and
+`input:` because INP-001's assertion reads its segment to end-of-line.
+
+**The one change nobody asked for, and could not avoid.** `main.ts` used to decide the panel's visibility after
+`boot()` returned (`dom.debugRoot.hidden = !resolveShowDebugOverlay(…)`), from a shell that could never see a keypress,
+and nothing re-resolved it afterwards. `D-772:252-253` puts that authority in boot, so the shell's line is **deleted**
+and `?debug=` arrives as `BootOptions.showDebugDefault` — a default, never a live override; boot cannot parse
+`location.search` itself because it must stay bootable in the `node` vitest project. One writer per attribute is what
+makes the falsifier mean something: with two writers, "toggle it off, reload, it is back" is replaced by "toggle it
+**on**, reload, it is off", and both read as the save not working. The toggle's sample point is the other half of the
+detail work — `input.pressed("debug")` read **before** `input.beginTick()`, outside the cutscene/device-loss guard,
+because `pressed()` is the edge the previous boundary armed and this one clears, and because panel visibility is shell
+state: freezing the simulation must not swallow the only key that lets someone watch the freeze.
+
+
+**The finding worth reading is about the test, not the game.** `pressed()` is `current && !previous`
+(`packages/input/src/keyboard-mouse.ts:296`), so a key whose down and up both land between two `beginTick()`s was never
+held at a boundary and reports **no edge at all**. That is INP-001's deliberate boundary semantics and a real finger
+cannot lose the race — 50–150 ms against a 16.7 ms fixed step — but `page.keyboard.press()` sends down and up
+back-to-back, and the first full `pnpm test:e2e` on this branch failed `toBeHidden()` after 15 s with the panel still
+counting ticks at 12–20 fps under eight workers. The test now holds the key across a boundary and releases it after,
+which is what a press means in the world. It is the same class of trap as RNDR-008's far plane: a correct rule, a
+harness that cannot see it, and a red run that looks like a product bug.
+
+**Gates on the committed tree** (`PATH=$HOME/.local/share/pnpm/bin:$PATH`): `lint` (`eslint .`) exit 0 · `typecheck`
+exit 0 across every workspace plus the root test project, which is what covers `e2e/` · **unit 96 files / 2,282 tests**
+(the cut's 96 / 2,272 plus **+10 tests, no new file** — 8 in `boot.test.ts`'s new rig `describe` taking it to 107, one
+`Backquote` test in `bindings.test.ts` (17), one auto-repeat-latch test in `keyboard-mouse.test.ts` (28); the only
+existing assertions edited are the two seven-unbound → six-unbound rewordings) · **integration 23 files / 153 tests** · `build`
+(`✓ built in 4.91s`) · **e2e 26 passed (1.9m)**, the cut's 25 plus the toggle-and-reload case `01_sequence.md:179`
+asked for by name: it asserts the panel hidden, the segment reading `debug: off (save)`, and
+`__rbr2__.save.current().settings.showDebugOverlay === false` in the page, then reloads, then boots a third time with
+`?debug=1` to prove the recorded `false` outranks the flag in that direction too. Every gate but the unit total was
+re-measured after the keyboard-timing change; the unit run predates it, and the only file changed afterwards is an
+`e2e/` spec no unit project imports. **TRUE-5 is unwalked**: pressing `` ` ``,
+watching the panel hide, reloading and typing `?debug=1` is a human act, and an agent attaches neither screenshot
+(08:178) — the e2e case performs the same steps headlessly and leaves its trace under `artifacts/playwright/`.
+
+**Deviations, five, all in the packet file.** `apps/web/src/main.ts` (**DEV-1**) and `e2e/smoke.spec.ts` (**DEV-2**) are
+outside `docs/ws6/01_sequence.md:27`'s owned-paths row — the first because one-writer is unavoidable, the second because
+the row's own exit gate demands a toggle-and-reload case and there is nowhere else to press a key in a real browser;
+`boot.test.ts`, `keyboard-mouse.test.ts` and `packages/input/README.md` (**DEV-3**) sit beside the two files the row
+does name; `BootOptions.showDebugDefault` (**DEV-4**) is a new field on `apps/web`'s own boot interface because the
+plan never said who carries `?debug=`; and this row plus `LOG.md` (**DEV-5**) are the bookkeeping every merged packet
+carries. **Flagged, not fixed, for `CLEAN-003`**: `docs/STATE_OF_THE_GAME.md:48` and `:80` still say "7 of 14 actions
+bound, 9 listeners" when the table is now `10 of 16 actions bound on 17 sources`, and `docs/RUNNING.md`'s CI-gates
+table still carries a `53 files / 1137 unit tests` baseline against the tree's 96 / 2,282.
+

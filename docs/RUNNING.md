@@ -50,6 +50,12 @@ changes behaviour — it prints a note and falls back to "not requested".
 | `?debug=0` / `1` | Default for the debug panel, but a saved `settings.showDebugOverlay` wins in both directions. |
 | `?cam=over_shoulder` / `classic` / `close` / `wide`, `?cam=wide:9`, or a bare `?cam=6` | Boots the camera rig framed as that preset (RNDR-004, D-726). `preset:distance` — and a bare distance, which keeps the shipped `over_shoulder` — also sets the arm length, clamped to 0.5–40 m. `?cam=pitch:…` — the spelling this packet's first draft used — is **not** accepted: pitch travels with the preset now, so it only prints a note. `?cam=` itself is new on `RNDR-004`; `main` had no camera flag at all. The boot line reports the winner and what chose it (`camera-framing: close — ?cam=`). The middle row of the rule, `settings.cameraPreset`, is read but not yet writable: `SaveSettings` declares no such field (RNDR-004 finding **F-1**). |
 
+The debug panel is the one flag with an in-game counterpart: the **backtick** key (`` ` ``, `KeyboardEvent.code`
+`Backquote`) toggles it — on the fixed loop, during a cutscene included, one toggle per physical press however long
+the key is held. The press writes `settings.showDebugOverlay`, so the choice survives a reload and outranks the flag
+in both directions. The panel reports which of the two is showing: `debug: on (save)` once a player has decided,
+`debug: off (?debug=, unrecorded)` while the build is still answering for it (CORE-003, D-772).
+
 ## CI gates
 
 | Command | Proves | Baseline on trunk |

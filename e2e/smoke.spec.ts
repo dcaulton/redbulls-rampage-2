@@ -106,6 +106,15 @@ interface Rbr2Handle {
     skip(): void;
   };
   readonly bus: { on(name: string, listener: (payload: never) => void): () => void };
+  /**
+   * `GameHandle.save` (`apps/web/src/boot.ts`) and `ISaveStore.current()` (`packages/shared/src/save.ts:13`)
+   * — the loaded envelope, read structurally like everything else here. CORE-003 reads one field of it: the
+   * panel going hidden is not the claim that the setting was written, and only the second of those two
+   * survives a reload.
+   */
+  readonly save: {
+    current(): { readonly settings: { readonly showDebugOverlay?: boolean } };
+  };
 }
 
 declare global {
@@ -721,6 +730,50 @@ test("the debug overlay can be switched off, and is on without being asked", asy
   // the same as asking for off.
   await bootGame(page, "?renderer=webgl2");
   await expect(page.locator("#debug-root")).toBeVisible();
+});
+
+test("backquote toggles the debug panel, and the next page load obeys the save, not the flag", async ({
+  page,
+}) => {
+  // CORE-003 / D-772, and TRUE-5 walked in a browser rather than asserted in a rig: press the key, the
+  // panel goes away, reload, it stays away, and `?debug=1` no longer brings it back. `?renderer=webgl2`
+  // with no `debug=` is the only honest starting point — the panel is up because the build defaulted it,
+  // and the save has recorded nothing yet, which is the state the flag is allowed to decide.
+  await bootGame(page, "?renderer=webgl2");
+
+  const overlay = page.locator("#debug-root");
+  await expect(overlay).toBeVisible();
+  // `on` from a default and `on` from a setting are the same pixels, so the line names its source. Polled
+  // because `bootGame` returns when `__rbr2__` exists, which is before the loop's first painted frame.
+  await expect.poll(() => overlay.textContent()).toContain("debug: on (?debug=, unrecorded)");
+
+  // Held and released across a tick boundary rather than `keyboard.press`: `pressed()` is
+  // `current && !previous` (`packages/input/src/keyboard-mouse.ts:296`), so a key that goes down and up
+  // between two `beginTick()`s was never held at a boundary and reports no edge at all. A real tap is
+  // 50–150 ms against a 16.7 ms fixed step and cannot lose that race; `press()` sends down and up
+  // back-to-back and loses it under a loaded runner — which is how this line was written.
+  await page.keyboard.down("Backquote");
+  await expect(overlay).toBeHidden();
+  // Hidden, not blank: the panel keeps painting behind the `hidden` attribute, and one press has now
+  // written the setting, which is what turns the bracketed word from the flag into the save.
+  await expect.poll(() => overlay.textContent()).toContain("debug: off (save)");
+  await expect
+    .poll(() => page.evaluate(() => globalThis.__rbr2__!.save.current().settings.showDebugOverlay))
+    .toBe(false);
+  await page.keyboard.up("Backquote");
+
+  // The reload is the claim: the envelope in storage, not the URL and not the in-memory flag, decides.
+  // `main.ts:205`'s `beforeunload` runs the localStorage `setItem` synchronously, so the write has landed
+  // by the time the navigation starts.
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => globalThis.__rbr2__ !== undefined, null, { timeout: 45_000 });
+  await expect(overlay).toBeHidden();
+  await expect.poll(() => overlay.textContent()).toContain("debug: off (save)");
+
+  // And the flag loses in the direction that used to win: a recorded `false` outranks `?debug=1`.
+  await bootGame(page, "?renderer=webgl2&debug=1");
+  await expect(overlay).toBeHidden();
+  await expect.poll(() => overlay.textContent()).toContain("debug: off (save)");
 });
 
 test("a cutscene freezes the simulation, and a real click on the HUD skip button resumes it", async ({

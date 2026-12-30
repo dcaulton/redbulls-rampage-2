@@ -504,6 +504,14 @@ export interface BootOptions extends BootDependencies {
    */
   readonly devBarkKey?: boolean;
   readonly contentCues?: readonly Record<string, unknown>[];
+  /**
+   * CORE-003: the first-run default behind `settings.showDebugOverlay`. `main.ts` passes `?debug=`, whose default
+   * is on. It is a default and nothing more — once the envelope records the setting the envelope wins (see
+   * {@link resolveShowDebugOverlay}), which is what the Backquote toggle writes through `save.updateSettings`.
+   * It is an option rather than something boot reads itself because boot has to stay bootable in vitest's `node`
+   * project, where there is no `location.search` to parse; the URL is the shell's business.
+   */
+  readonly showDebugDefault?: boolean;
 }
 
 /**
@@ -678,6 +686,31 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     messages.push(`save: unexpected load failure — ${String(cause)}`);
   }
   record("save-loaded", describeSaveLoad(envelope, saveStore.status()));
+
+  // CORE-003: from this line on, the debug panel's visibility is boot's. The rule 07:131 step 4 pins — and what
+  // {@link resolveShowDebugOverlay} exists to express — is that the *saved* setting wins in both directions:
+  // `?debug=` decides a first run only, so a player who switched the panel off gets a quiet game however the build
+  // was served. The read is of the envelope the stage above just loaded, never of `debugRoot.hidden`, so a host
+  // that mounted the panel differently (a test, a hot reload, `main.ts`'s pre-boot placeholder) cannot decide the
+  // game's state by accident. `main.ts` keeps the panel hidden until here, which is also why the toggle has to
+  // mirror the flag into the DOM rather than trust an element it already owns.
+  let showDebugOverlay = resolveShowDebugOverlay(
+    save.current().settings.showDebugOverlay,
+    deps.showDebugDefault ?? true,
+  );
+  deps.debugRoot.hidden = !showDebugOverlay;
+  /**
+   * CORE-003: flip the panel, mirror it into the DOM, and record it. One physical Backquote press calls this once
+   * — the adapter's `#seenDown` latch (`packages/input/src/keyboard-mouse.ts`) keeps browser auto-repeat out of
+   * `pressed()`, and the call site below sits before `beginTick()` for the reason documented there. The write
+   * reason is the audit trail the packet names: this is a shell action, not simulation state, so it goes through
+   * the save adapter and not through a `config.debug` event (D-708 keeps `game.core` as the sim's logger).
+   */
+  const toggleDebugOverlay = (): void => {
+    showDebugOverlay = !showDebugOverlay;
+    deps.debugRoot.hidden = !showDebugOverlay;
+    save.updateSettings({ showDebugOverlay }, "debug.toggle");
+  };
 
   // 5. Audio user-gesture gate (AUD-001, 07:131 step 2's "audio unlock"). The adapter is constructed inert:
   //    `AudioAdapter` reads no browser global until `unlock()` asks it to, so the composition root builds the real
@@ -1860,6 +1893,15 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           renderer.sendCameraCommand(command);
         }
       }
+      // CORE-003: the Backquote debug toggle, sampled before the boundary for the reason the gesture above
+      // documents — `pressed` is the edge the *previous* `beginTick()` armed and this one clears, so read after the
+      // reset it would always be false and the key would never fire. It sits outside the cutscene/rebuild guard on
+      // purpose: panel visibility is shell state, not simulated state, and reading input advances nothing (the note
+      // on this system). Auto-repeat needs no second guard here — the adapter's `#seenDown` latch means one
+      // physical press arms the edge once, so one press is one toggle however long the key is held.
+      if (input.pressed("debug")) {
+        toggleDebugOverlay();
+      }
       input.beginTick();
     },
   };
@@ -2114,6 +2156,17 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           `${fireAlarm.wiring.status.ringing ? " · ringing" : ""}`,
       );
     }
+    // CORE-003: the panel's own visibility and what decided it. `(save)` versus `(?debug=, unrecorded)` is the
+    // half the panel cannot tell from its own `hidden` attribute — a saved `false` and a first-run default `false`
+    // look identical on screen, and the packet asks which of the two a viewer is looking at. Swapped in ahead of
+    // `audio:` and `input:` for the reason `interact:` gives above: INP-001's assertion reads its segment to the
+    // end of the line, so a segment the shell appends must land in front of it. The state is the same variable the
+    // toggle writes, not a re-derivation, so the panel and the segment cannot disagree.
+    overlayText = withOverlaySegment(
+      overlayText,
+      "debug:",
+      debugOverlaySegment(save.current().settings.showDebugOverlay, showDebugOverlay),
+    );
     overlayText = withOverlaySegment(overlayText, "audio:", audioOverlaySegment(audio));
     overlayText = withOverlaySegment(overlayText, "input:", inputOverlaySegment());
     // RNDR-005 (R5-5): `chars:` is suppressed when the renderer cannot answer (see `characterVisualReport`)
@@ -2418,6 +2471,20 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
  */
 export function resolveShowDebugOverlay(saved: boolean | undefined, devDefault: boolean): boolean {
   return saved ?? devDefault;
+}
+
+/**
+ * CORE-003: the overlay's `debug:` segment — the panel's own visibility plus the source that decided it, in the
+ * wording `docs/ws6/01_sequence.md` §6 fixes: `debug: on (save)` / `debug: off (save)` once the save carries a
+ * value, `debug: on (?debug=, unrecorded)` / `debug: off (?debug=, unrecorded)` while it does not. The source is
+ * the part a viewer cannot recover from the screen: a saved `false` and a first-run default `false` paint the
+ * same `off`, and the packet wants the panel to say which of the two is showing. `savedSetting` is read from the
+ * live envelope rather than carried from boot time, so the label follows any other write path
+ * (`?quality=`-style flag writes, a save loaded by a later packet) the way the `save:` segment already does.
+ */
+export function debugOverlaySegment(savedSetting: boolean | undefined, visible: boolean): string {
+  const source = savedSetting === undefined ? "?debug=, unrecorded" : "save";
+  return `debug: ${visible ? "on" : "off"} (${source})`;
 }
 
 /**
