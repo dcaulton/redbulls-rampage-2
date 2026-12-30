@@ -370,6 +370,28 @@ planting at all (`CR-6-3`, under **D-508** and 05:364's "unless assigned") — t
 > cannot be attached by an agent; the human adds them (08:178), and `D-775`'s minute is the only gate
 > that can show TRUE-1…TRUE-6 at once.
 
+## Wave 7 — foundation observable and exercisable (planning)
+
+Planned in [`docs/ws7/README.md`](docs/ws7/README.md), ratified in
+[`docs/ws7/00_decisions.md`](docs/ws7/00_decisions.md) — Wave 7 opens **D-801…D-805** — and sequenced in
+[`docs/ws7/01_sequence.md`](docs/ws7/01_sequence.md). The wave makes the existing foundation observable
+and exercisable. It does not close the five experience gaps; it makes them driveable and visible so
+later waves can. Five packets: `DEV-001` (parkable debug panel), `AUTH-004` (readable authority),
+`PRNK-005` (visible prank effect), `CRWD-004` (legible crowd), `VIS-001` (prefer glTF when present).
+`DEV-001` is first; `AUTH-004`, `PRNK-005`, and `CRWD-004` need it. `VIS-001` may run in parallel.
+Change requests are in [`docs/ws7/02_change_requests.md`](docs/ws7/02_change_requests.md).
+
+**Five packets are booked; every row is `PLANNED`.** Packet files exist in `docs/packets/` as pickup
+briefs. No code has been written for any row.
+
+| # | Packet | What it makes true | Status |
+|---|--------|--------------------|--------|
+| 1 | [`DEV-001`](docs/packets/DEV-001.md) | Parkable debug panel with heat/score/prank controls | **PLANNED** |
+| 2 | [`AUTH-004`](docs/packets/AUTH-004.md) | Authority state visible and forceable from the panel | **PLANNED** |
+| 3 | [`PRNK-005`](docs/packets/PRNK-005.md) | Fire alarm produces a visible named effect | **PLANNED** |
+| 4 | [`CRWD-004`](docs/packets/CRWD-004.md) | Crowd count legible; panel explains zero | **PLANNED** |
+| 5 | [`VIS-001`](docs/packets/VIS-001.md) | glTF preferred when asset resolves; capsule labelled fallback | **PLANNED** |
+
 ## Off-wave packets (off the Wave 3 sequence)
 
 Nothing here appears in `docs/ws3/01_sequence.md` or in 08's wave tables. Each row is a packet opened
