@@ -10,9 +10,13 @@
  *    prompts locked lockers and classroom doors.
  *  - **D-742** — the copy is `` `${requiredVerb} — ${displayName}` `` from the record, and the payload is the
  *    event map's four fields. Pinned against the shipped string, not a re-derived one.
- *  - **D-743** — a press with an active target hands the prop's record id and verb to the start port; a press
- *    with none does *nothing*. The no-op is asserted as loudly as the success, because a build that "helpfully"
- *    falls back to the nearest prop regardless of range passes every success assertion.
+ *  - **D-743** as amended by **D-768** — a press with an active target hands the start port the prop's record id
+ *    and its placement, and **no verb**. D-743's "the prompt target's `propId` and `requiredVerb` are passed to
+ *    `PrankExecutor.start()`" is superseded on the `requiredVerb` half by D-768, "A keycap is not a verb": the
+ *    keycap belongs to the copy, not to the request, and handing it over as `verb` is what made the shipped
+ *    fire-alarm pair answer `wrong_verb` (`PACKETS.md` F-1). A press with none does *nothing*. The no-op is
+ *    asserted as loudly as the success, because a build that "helpfully" falls back to the nearest prop
+ *    regardless of range passes every success assertion.
  *  - **D-745** — the prompt asks only "does the registry resolve this hook"; the executor's gates are asserted
  *    as *passed through* (a `cooldown` refusal appears in the snapshot and is not retried), never pre-checked.
  *  - Publication cadence: `packages/ui/src/hud-state.ts` re-stamps its 5000 ms TTL on every event, so a prompt
@@ -303,7 +307,7 @@ describe("prankIdForHook — D-745's one hook parser", () => {
 });
 
 describe("promptTextFor — D-742's copy", () => {
-  it("is the record's own verb and display name joined by the em dash", () => {
+  it("is the record's own keycap and display name joined by the em dash", () => {
     const alarm = propRecord("prop.fire_alarm.basic");
     expect(alarm.requiredVerb).toBe("E");
     expect(alarm.displayName).toBe("Fire Alarm Pull Station");
@@ -311,8 +315,8 @@ describe("promptTextFor — D-742's copy", () => {
     expect(promptTextFor("Q", "Water Fountain")).toBe(`Q${INTERACTION_PROMPT_SEPARATOR}Water Fountain`);
   });
 
-  it("authors a verb on every shipped interactable, because nothing here invents one", () => {
-    // `promptTextFor` has no default verb — the rule lives in the content pack, so the pack has to hold it.
+  it("authors a keycap on every shipped interactable, because nothing here invents one", () => {
+    // `promptTextFor` has no default keycap — the rule lives in the content pack, so the pack has to hold it.
     const missing = hallwayCandidates()
       .filter((candidate) => candidate.requiredVerb === undefined || candidate.requiredVerb.trim() === "")
       .map((candidate) => candidate.id);
@@ -569,9 +573,10 @@ describe("the hook gate — D-745's one question, asked before any measurement",
     expect(reversed.system.snapshot().targetId).toBe("entity.alarm.placement_a");
   });
 
-  it("refuses a prop whose hook resolves but that carries no verb of its own", () => {
-    // The prompt is the record's verb and nothing else, so there is no copy to publish — and publishing
-    // `" — Fire Alarm"` would be the UI inventing a fallback through the back door.
+  it("refuses a prop whose hook resolves but that carries no keycap of its own", () => {
+    // The copy leads with the record's keycap and nothing else, so there is no copy to publish — and publishing
+    // `" — Fire Alarm"` would be the UI inventing a fallback through the back door. Since **D-768** this is the
+    // only use a keycap is put to here: it never reaches the start request.
     const mute: PrankInteractable = { ...fakeProp({ id: "prop.fire_alarm.no_verb", z: 39.7 }), requiredVerb: undefined };
     const world = harness({ candidates: [mute], player: AT_FIRE_ALARM });
     world.ticks();
@@ -630,21 +635,29 @@ describe("publication — one payload per change, no re-assert at loop rate", ()
   });
 });
 
-describe("the interact press — D-743's two halves", () => {
-  it("hands the prop's own record id, verb and position to the start port", () => {
+describe("the interact press — D-743's two halves, D-768's request shape", () => {
+  it("hands the prop's own record id and position to the start port — and no verb", () => {
     const world = harness({ player: AT_FIRE_ALARM });
     world.ticks();
     world.press();
     expect(world.starts).toHaveLength(1);
     expect(world.starts[0]?.prankId).toBe("prank.fire_alarm");
-    expect(world.starts[0]?.request).toEqual({
+    const request = world.starts[0]?.request;
+    expect(request).toEqual({
       propId: "prop.fire_alarm.basic",
-      // The prop's `requiredVerb`, which is what `prank.fire_alarm` authors as `triggerVerb` — the executor
-      // compares them, and a verb invented here would read as the player pressing the wrong key.
-      verb: "E",
       position: propRecord("prop.fire_alarm.basic").position,
     });
+    // **D-768** — "A keycap is not a verb". `prop.fire_alarm.basic` authors the keycap `E`;
+    // `prank.fire_alarm` authors `triggerVerb: "pull"`. Handing the keycap over as `verb` is what made the
+    // shipped pair answer `wrong_verb` (`PACKETS.md` F-1), so the request carries no verb at all and the
+    // executor's guard (`pranks/executor.ts:365-367`, "an absent verb is not a refusal") takes its absent branch.
+    // `toEqual` above would pass on `verb: undefined`, so the key set is asserted directly.
+    expect(request).not.toHaveProperty("verb");
+    expect(Object.keys(request ?? {}).sort()).toEqual(["position", "propId"]);
     const snap = world.system.snapshot();
+    // The keycap still reaches the player — the copy is unchanged, and the debug snapshot still names the key.
+    expect(snap.prompt).toBe(FIRE_ALARM_PROMPT);
+    expect(snap.interact.verb).toBe("E");
     expect(snap.interact.pressed).toBe(true);
     expect(snap.interact.acted).toBe(true);
     expect(snap.interact.skipped).toBeNull();
@@ -653,6 +666,28 @@ describe("the interact press — D-743's two halves", () => {
     expect(snap.interact.refusalReason).toBeNull();
     expect(snap.startRequests).toBe(1);
     expect(snap.lastStartError).toBeNull();
+  });
+
+  it("sends no verb for a prop whose keycap is not the prank's verb either", () => {
+    // The general case behind the shipped alarm, with the two vocabularies pushed as far apart as the pack's own
+    // field will go: a `Q` keycap on a prop hooked to a prank whose `triggerVerb` is `pull`. Before **D-768** the
+    // request would have read `verb: "Q"` and the executor's guard would refuse a press at a prop the player is
+    // standing at doing exactly what the chip told them to do.
+    const odd = fakeProp({ id: "prop.fire_alarm.q_key", z: 39.7, verb: "Q", displayName: "Fire Alarm Pull Station" });
+    // 0.90 m east of it, facing west — the same pose the shipped alarm is tested at, so only the keycap differs.
+    const world = harness({ candidates: [odd], player: AT_FIRE_ALARM });
+    world.ticks();
+    expect(world.system.snapshot().prompt).toBe(`Q${INTERACTION_PROMPT_SEPARATOR}Fire Alarm Pull Station`);
+    world.press();
+    expect(world.starts).toHaveLength(1);
+    expect(world.starts[0]?.request).toEqual({
+      propId: "prop.fire_alarm.q_key",
+      position: { x: -1.9, y: 0, z: 39.7 },
+    });
+    const interact = world.system.snapshot().interact;
+    expect(interact.verb).toBe("Q");
+    expect(interact.request).not.toHaveProperty("verb");
+    expect(interact.refusalReason).toBeNull();
   });
 
   it("consumes one press as one request, however many ticks follow", () => {

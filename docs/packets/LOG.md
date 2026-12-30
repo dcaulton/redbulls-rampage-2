@@ -1993,3 +1993,53 @@ stay authored and unconsumed pending Q3. Branch `task/PLY-008-spawn-placement`, 
 `a1d0ca1`** (PR #77 — the tree that already carries WRLD-006, so this is not stacked on an unmerged branch);
 pushed, and the PR is opened by hand from it (no `gh` CLI and no `GITHUB_TOKEN` on this box; AGENTS §1).
 
+## PRNK-004 — the keycap stops being the verb: the prompt sends the prop, the executor decides the prank (branch `task/PRNK-004-prompt-verb`, cut from `main` at `92f5b45`, code `27afc3e`)
+
+**The oldest live finding in the tracker was a wrong diagnosis, and the test that proved it was enforcing the
+bug.** `PACKETS.md` recorded **F-1** as content disagreeing with itself — `prop.fire_alarm.basic`
+(`requiredVerb: "E"`) versus `prank.fire_alarm` (`triggerVerb: "pull"`), refusing as `wrong_verb`. The records
+were right. `InteractionPromptSystem.press()` was putting the prop's *keycap* into `PrankStartRequest.verb`,
+so the prompt itself was the only thing asking the alarm to prove it knows how to be pulled. D-768 supersedes
+that half of D-743; D-743's other half — an accepted press, never the nearest prop behind you — is untouched
+and still asserted.
+
+**The diff is one field and one request literal.** `InteractionStartRequest` loses `readonly verb: string` —
+absent, not optional, because a field that exists gets refilled by the next person reading D-743 — and
+`press()` builds `{ propId, position }`. `snapshot().interact.verb` still reports the keycap, re-documented as
+HUD/debug copy with nothing comparing it to a `triggerVerb` any more, so D-742's chip is byte-identical and
+`snapshot().request` remains the seam the tests pin. Nothing else moved: `executor.ts:365-368` already admitted
+an absent verb, `packages/content/**` and the schemas were never touched (`prop.schema.json` still enumerates
+`E F G Q`), and `packages/shared/**` was not touched — `PrankStartRequest` lives in game-core and its `verb?`
+was already optional, so **CR-6-1's gate never bound this packet**, which is the sentence D-768's Consequences
+predicted rather than assumed.
+
+**A pinned refusal had to be flipped, and that is the evidence.** `test/prank-executor-boot.test.ts` asserted
+`refusalReason: "wrong_verb"` for the shipped pair under a comment calling it intended behaviour, so a naive
+fix would have had to break a green test; it now asserts `interact → setup → trigger → effect → react` and the
+`vfx.fire_alarm_steam` call for a prop whose authored keycap is the real `"E"`. The unit suite adds the case
+that makes the rule general rather than parochial: a prop keyed **`Q`** hooked to a `pull` prank, asserting the
+two vocabularies are never joined — and because `toEqual` passes on a `verb: undefined` key, the absence is
+pinned twice, by `not.toHaveProperty("verb")` and by `Object.keys(request).sort()`.
+
+**Gates on the committed tree** (`PATH=$HOME/.local/share/pnpm/bin:$PATH`): `lint` · `typecheck` (shell and
+root) · **unit 95 files / 2,243 tests** (PLY-008's 2,242 plus the new `Q`-keycap case) · **integration
+23 files / 153 tests** (same count as `main`: a refusal case became a run case) · `build` (`✓ built in 2.52s`)
+· `content:validate` (*528 records, 0 errors, 3 warnings* — the inherited three) · `assets:validate` (*5
+entries, 0 errors*) · `pnpm exec playwright test` **24 passed / 1 failed**, the red once again
+`e2e/character-assets.spec.ts:586`. That case's history is now three packets long: WRLD-006 logged it, PLY-008
+ran it red on `main` at `a1d0ca1` with its own diff stashed and the bundle rebuilt, and on this tree it
+*passed* in an earlier partial run of the same suite — a one-tick census read, named for a follow-up, with no
+assertion loosened here and no claim that this packet's browser gate is green — and re-run **alone** on this
+branch the same case is green (`pnpm exec playwright test e2e/character-assets.spec.ts:586` → `1 passed
+(915ms)`), which is the one-tick read misbehaving under load rather than a second packet inheriting a
+reputation. Container build **not run** (no
+`deploy/**` or build-config file touched), and **TRUE-3 — press `E`, watch the alarm — is unrun**: no e2e spec
+drives the interaction prompt, and writing one is PRNK-003's ground, not this packet's.
+
+**What is owed after this.** Three comments still state D-743's superseded half —
+`apps/web/src/prank-wiring.ts:18-19` and `:150`, and `apps/web/src/prank-wiring.test.ts:301` — none of them
+load-bearing, all of them now describing a rule that no longer exists; they are `CLEAN-003`'s prose, named
+rather than folded in (08:223). `docs/packets/PRNK-002.md:237` still records F-1 as "a content mismatch, not
+boot", which D-768 adjudicated the other way and which that packet's own file should correct.
+`InteractSnapshot.verb` holds a keycap under a verb-shaped name and may want renaming to `keycap`. **F-2** and
+**F-3** stand untouched, and so does the oldest clause of all: nobody has watched the chip in a browser.
