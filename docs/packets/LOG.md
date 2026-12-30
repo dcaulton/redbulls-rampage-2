@@ -2304,8 +2304,9 @@ manifest / 5 entries / 0 errors) · root `pnpm build` (`assets:sync` + the web b
 `rbr2.debugPanel.position` surviving minification into `apps/web/dist/assets/index-*.js` · **e2e 26 passed
 (2.1 m)**, the targeted `visual-smoke` spec green on its own
 first (1 passed, 5.9 s) · `docker:build` **not run** (no daemon, `deploy/**` untouched). `git diff --name-only
-main...HEAD` is the five `apps/web/src/**` files this packet owns plus docs; **`packages/**`, `e2e/**` and
-`test/harness/boot.ts` are empty diffs.** The 35 new tests run in the repo's `node` vitest environment, so
+main...HEAD` is the five `apps/web/src/**` files this packet owns, plus docs, plus the one `e2e/**` file the addendum
+at the end of this entry names; **`packages/**` and `test/harness/boot.ts` are empty diffs.** The 35 new tests run in
+the repo's `node` vitest environment, so
 `debug-panel.test.ts` carries its own ~300-line fake DOM and the module speaks through attributes, `classList` and
 `style.setProperty` rather than `className`/`cssText`/`dataset` — recorded as a deviation rather than switching the
 repo to jsdom on a debug packet's authority.
@@ -2324,4 +2325,23 @@ mask for the chrome layer, or a contract the neighbours can rely on); `debugFire
 panel sees a prank's **verdict** but never its **stages**, which may be the wrong shape for `PRNK-005`; and the next
 three Wave 7 rows inherit `DebugPanelControls`' shape with no registration API — their call to change, not this
 row's.
+
+**Addendum — the first CI run, and the one `e2e` file this branch then touched.** GitHub's e2e job came back
+**1 failed / 25 passed (3.3 m)** on head `d384c09`, and the red was not the panel:
+`e2e/character-assets.spec.ts:586` polls the page's *live* `renderer.characterVisualReport()` until it names both bound
+records as fallbacks, then does its arithmetic on the panel's `chars:` line — a line boot writes **once per rendered
+frame** from `renderOverlay` (`apps/web/src/boot.ts:2058-2243`). Two clocks, one read. Sampling that same page under
+`Emulation.setCPUThrottlingRate` shows the written line trailing the live report by whole frames on this branch **and,
+identically, on `main` at `6cf2cfd`, where this panel does not exist** — at 6× and at 20×: live 5 ids / 14 entries
+against a panel line still reading `2 fallbacks` at `ticks 9`, `fps 4`. CI landed a frame earlier still: `1 fallback`
+against a floor of 2. That floor is CRWD-002's (`32fdb9c`), and the block already carried WRLD-006's scar for the same
+condition — a fix to the *parse* that left the single *read* in place. DEV-001 moved which element the line is written
+into, never what it says or when it is written, so the race is not this packet's; the human approved fixing it here
+anyway, as the declared deviation it is. `e2e/character-assets.spec.ts` now `expect.poll`s the segment until the count
+it prints has reached both the bound-record floor and the assets that same tick's report names, then runs the same
+arithmetic on the settled tick — no assertion loosened, no `apps/web` source touched. Gates on that tree: lint exit
+**0** · `pnpm typecheck` exit **0** · unit **97 files / 2,317 tests** · integration **23 files / 153 tests** · root
+`pnpm build` exit **0** with the park key still in the bundle · **e2e 26 passed (2.0 m)**, the formerly red case among
+them at **623 ms**. What the product does not change is worth saying plainly: a debug line written once per frame still
+describes the frame that wrote it, and any future case that compares it with a live read owes the same poll.
 
