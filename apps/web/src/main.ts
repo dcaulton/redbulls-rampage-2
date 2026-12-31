@@ -12,6 +12,7 @@ import { boot, type GameHandle } from "./boot";
 import { attachDebugPanel, type DebugPanelControls } from "./debug-panel";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
+import { PRANK_EFFECT_FLASH_LAYER_ATTRIBUTE, stylePrankEffectFlashLayer } from "./prank-effect-flash";
 import type { QualityTier } from "@rbr2/shared";
 
 /**
@@ -120,6 +121,31 @@ function mountAuthorityCue(): HTMLElement {
   });
   document.body.appendChild(chip);
   return chip;
+}
+
+/**
+ * The screen flash — the fire alarm's one visible effect (PRNK-005, `docs/ws7/01_sequence.md:134-145`).
+ *
+ * Built here for `mountAuthorityCue`'s reason, stated twice now because it is how this app gains chrome: `index.html`
+ * and `styles.css` are Architecture's (that function's note is the precedent), and a prank effect is exactly the
+ * piece of chrome a shell is meant to own. The element carries only the marker and whatever
+ * `stylePrankEffectFlashLayer` gives it — the colour, the timing and the effect's name all live in
+ * `prank-effect-flash.ts` and `fire-alarm-wiring.ts`, so a second prank that wants a wash needs no mount of its own.
+ *
+ * It is `aria-hidden` rather than `aria-live`: a full-frame wash is atmosphere, and a screen reader announcing
+ * "flash" on every pulled alarm would be noise where AUTH-004's chip announces a fact. `pointer-events: none` and
+ * z-index 60 are that module's decision for the same reason.
+ */
+function mountPrankEffectFlashLayer(): HTMLElement {
+  const existing = document.querySelector(`[${PRANK_EFFECT_FLASH_LAYER_ATTRIBUTE}]`);
+  if (existing instanceof HTMLElement) return existing;
+  const layer = document.createElement("div");
+  layer.id = "prank-effect-flash";
+  layer.dataset[PRANK_EFFECT_FLASH_LAYER_ATTRIBUTE] = "";
+  layer.setAttribute("aria-hidden", "true");
+  stylePrankEffectFlashLayer(layer);
+  document.body.appendChild(layer);
+  return layer;
 }
 
 /**
@@ -248,6 +274,9 @@ async function main(): Promise<void> {
   // AUTH-004: the corner chip exists before boot for the same reason the save-error line does — boot paints it from
   // the first rendered frame, and an element created after `boot()` resolved would leave the opening beats blank.
   const authorityCue = mountAuthorityCue();
+  // PRNK-005: the flash layer exists before boot for the same reason — an alarm pulled on the opening beat must have
+  // something to paint on, and a layer appended after `boot()` resolved would let the first ring flash nothing.
+  const prankEffectLayer = mountPrankEffectFlashLayer();
 
   try {
     const handle = await boot({
@@ -284,6 +313,10 @@ async function main(): Promise<void> {
       debugErrorRoot: saveErrorLine,
       // AUTH-004 (D-803): the element boot paints the authority state onto, every rendered frame.
       authorityCueRoot: authorityCue,
+      // PRNK-005: the layer the fire alarm's named screen flash is painted on. `boot()` builds the port and
+      // hands it to the alarm's wiring, so the debug panel's fire button and the in-game prompt light the same element
+      // through the same code path — the packet's exit gate, decided by there being only one path to take.
+      prankEffectRoot: prankEffectLayer,
       rendererNoticeRoot: dom.rendererNotice,
       ...(flags.forceBackend !== undefined ? { forceBackend: flags.forceBackend } : {}),
       ...(flags.requestedQualityTier !== undefined

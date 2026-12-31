@@ -48,6 +48,7 @@ import {
   type OfferedLoopingCue,
   type WitnessedHeatPort,
 } from "./fire-alarm-wiring";
+import { FIRE_ALARM_FLASH_EFFECT_ID, FIRE_ALARM_FLASH_MS, type PrankEffectFlashPort } from "./prank-effect-flash";
 
 const ALARM: GroundPoint = { x: 0, z: 0 };
 const NO_POSITION: Vector3 = { x: 0, y: 1.4, z: 0 };
@@ -69,6 +70,33 @@ const lampDouble = (): { port: FireAlarmLampPort; toggles: boolean[] } => {
   const toggles: boolean[] = [];
   return { port: { setBlinking: (active: boolean) => void toggles.push(active) }, toggles };
 };
+
+/**
+ * PRNK-005's other renderer half: every wash asked for, by name, and every time one was put down. The port is the
+ * whole seam (`prank-effect-flash.ts:165-170`), so this fake cannot reach for a duration or a mix control the wiring
+ * does not own — which is also what makes it a fair stand-in for the real layer in the boot case
+ * (`test/fire-alarm-visible-effect.test.ts`).
+ */
+interface FlashRig {
+  port: PrankEffectFlashPort;
+  /** `show(effectId)` calls, in order. The id is the assertion: PRNK-005's gate is a *named* effect. */
+  readonly shown: string[];
+  /** How many times the wash was told to come down. */
+  hides(): number;
+}
+
+const flashDouble = (): FlashRig => {
+  const shown: string[] = [];
+  let hidden = 0;
+  const port: PrankEffectFlashPort = {
+    show: (effectId: string) => void shown.push(effectId),
+    hide: () => {
+      hidden += 1;
+    },
+  };
+  return { port, shown, hides: () => hidden };
+};
+
 
 interface AudioRig {
   port: FireAlarmAudioPort;
@@ -336,27 +364,39 @@ describe("the witnessed-heat gate", () => {
 
 const BELL = { cueId: FIRE_ALARM_BELL_CUE_ID as AudioCueId, bus: "ambience" as const, loop: true };
 
-/** The alarm under test: a lamp recorder, a chosen audio seam, and a short ring so a boundary is not a wait. */
+/**
+ * The alarm under test: a lamp recorder, a chosen audio seam, an optional flash layer, and a short ring so a boundary
+ * is not a wait.
+ */
 const wiringRig = (
-  options: { audio?: "looping" | "plain" | "none"; durationMs?: number; bellGain?: number } = {},
+  options: {
+    audio?: "looping" | "plain" | "none";
+    durationMs?: number;
+    bellGain?: number;
+    /** Attaches PRNK-005's flash layer. Off by default so the ring cases stay about the ring. */
+    flash?: boolean;
+  } = {},
 ): {
   wiring: FireAlarmWiring;
   lamp: { port: FireAlarmLampPort; toggles: boolean[] };
   audio: AudioRig | undefined;
+  flash: FlashRig | undefined;
   messages: string[];
 } => {
   const lamp = lampDouble();
   const audio = options.audio === "none" ? undefined : audioRig({ looping: options.audio !== "plain" });
+  const flash = options.flash === true ? flashDouble() : undefined;
   const out = reporter();
   const wiring = new FireAlarmWiring({
     alarm: lamp.port,
     alarmPosition: ALARM,
     ...(audio === undefined ? {} : { audio: audio.port }),
+    ...(flash === undefined ? {} : { flash: flash.port }),
     ...(options.bellGain === undefined ? {} : { bellGain: options.bellGain }),
     durationMs: options.durationMs ?? 1000,
     report: out.report,
   });
-  return { wiring, lamp, audio, messages: out.messages };
+  return { wiring, lamp, audio, flash, messages: out.messages };
 };
 
 describe("the alarm's ring", () => {
@@ -511,24 +551,98 @@ describe("the alarm's ring", () => {
   });
 });
 
+describe("the alarm's one visible effect (PRNK-005)", () => {
+  it("raises the named wash on the pull and puts it down on the shipped 300 ms window", () => {
+    const { wiring, flash } = wiringRig({ flash: true });
+    wiring.start();
+    expect(flash!.shown).toEqual([FIRE_ALARM_FLASH_EFFECT_ID]);
+    expect(wiring.status).toMatchObject({ flashing: true, flashRequests: 1 });
+
+    // One millisecond short of the window and it is still up. The window is the flash's own clock fed by the same
+    // delta as the ring's, so a pause stops this wash on the frame it stops the bell.
+    wiring.update(FIRE_ALARM_FLASH_MS - 1);
+    expect(wiring.status.flashing).toBe(true);
+    expect(flash!.hides()).toBe(0);
+
+    wiring.update(1);
+    expect(wiring.status.flashing).toBe(false);
+    expect(flash!.hides()).toBe(1);
+
+    // …and the ring outlives the wash: the ten-second alarm is the state, the flash is the moment.
+    wiring.update(600);
+    expect(wiring.status.ringing).toBe(true);
+    expect(flash!.hides()).toBe(1);
+  });
+
+  it("counts one wash per ring when a pull reaches `start` twice", () => {
+    const { wiring, flash } = wiringRig({ flash: true });
+    // The `prank.effect` listener and the dispatcher's bell offer are two listeners on one publish and both call
+    // `start()`; `triggers` counts that pair off the not-ringing edge, and `flashRequests` off the wash being up.
+    wiring.takeBell(BELL);
+    wiring.update(150);
+    wiring.start();
+    expect(wiring.status).toMatchObject({ triggers: 1, flashRequests: 1 });
+    expect(flash!.shown).toEqual([FIRE_ALARM_FLASH_EFFECT_ID]);
+
+    // The late request re-opens the window from that pull instead of raising a second wash — so the window still runs
+    // the full 300 ms from the second request, then closes once.
+    wiring.update(FIRE_ALARM_FLASH_MS - 1);
+    expect(wiring.status.flashing).toBe(true);
+    wiring.update(1);
+    expect(wiring.status.flashing).toBe(false);
+    expect(flash!.hides()).toBe(1);
+  });
+
+  it("puts the wash down when the ring ends early or the alarm is silenced", () => {
+    // A ring shorter than the flash: the flash never got its own boundary, and still must not outlive the alarm.
+    const ended = wiringRig({ flash: true, durationMs: 100 });
+    ended.wiring.start();
+    expect(ended.wiring.status.flashing).toBe(true);
+    ended.wiring.update(100);
+    expect(ended.wiring.status).toMatchObject({ ringing: false, flashing: false });
+    expect(ended.flash!.hides()).toBe(1);
+
+    const silenced = wiringRig({ flash: true });
+    silenced.wiring.start();
+    silenced.wiring.dispose();
+    expect(silenced.wiring.status.flashing).toBe(false);
+    expect(silenced.flash!.hides()).toBe(1);
+  });
+
+  it("rings without a flash layer, and claims no wash it had nowhere to paint", () => {
+    const wiring = new FireAlarmWiring({ durationMs: 100 });
+    expect(() => wiring.start()).not.toThrow();
+    // `flashing` / `flashRequests` describe a wash a player was shown. With no layer there was none, so the status
+    // says so instead of reporting a request that painted nothing.
+    expect(wiring.status).toMatchObject({ ringing: true, flashing: false, flashRequests: 0 });
+    expect(() => wiring.update(100)).not.toThrow();
+    expect(() => wiring.dispose()).not.toThrow();
+    expect(wiring.status.ringing).toBe(false);
+  });
+});
+
+
 const PULLED = {
   prankId: FIRE_ALARM_PRANK_ID as PrankId,
   position: NO_POSITION,
   noisePriority: 5,
 };
 
-/** The alarm as boot composes it: a real bus, a lamp recorder, a real audio seam, and a subscriber that plays nothing. */
+/** The alarm as boot composes it: a real bus, a lamp recorder, a real audio seam, a flash layer, and a subscriber that plays nothing. */
 const subscriptionRig = (options: { durationMs?: number } = {}): {
   bus: GameEventBus;
   wiring: FireAlarmWiring;
   lamp: { port: FireAlarmLampPort; toggles: boolean[] };
   audio: AudioRig;
+  /** The wash layer boot would hand the subscription (`BootOptions.prankEffectRoot`'s stand-in). */
+  flash: FlashRig;
   subscription: FireAlarmSubscription;
   messages: string[];
 } => {
   const bus = new GameEventBus();
   const lamp = lampDouble();
   const audio = audioRig();
+  const flash = flashDouble();
   const out = reporter();
   // One composition, drawn the way `boot.ts` draws it: `subscribeFireAlarm` builds the wiring over the lamp port and
   // the audio seam, and hands the wiring back so the frame loop's `update` and a test's `start()` reach the same
@@ -537,11 +651,12 @@ const subscriptionRig = (options: { durationMs?: number } = {}): {
     bus,
     alarm: lamp.port,
     audio: audio.port,
+    flash: flash.port,
     alarmPosition: ALARM,
     durationMs: options.durationMs ?? 1000,
     report: out.report,
   });
-  return { bus, wiring: subscription.wiring, lamp, audio, subscription, messages: out.messages };
+  return { bus, wiring: subscription.wiring, lamp, audio, flash, subscription, messages: out.messages };
 };
 
 describe("the event subscription", () => {
@@ -624,6 +739,40 @@ describe("the event subscription", () => {
     expect(messages.at(-1)).toContain("dropped");
     expect(audio.loops).toHaveLength(1);
   });
+
+  it("raises the alarm's named wash for the one effect event both fire routes publish", () => {
+    const { bus, wiring, flash } = subscriptionRig();
+    // The debug panel's fire button and the in-game prompt both end at the prank executor, and the executor publishes
+    // this one event — so the assertion below is the pair's shared line, and `apps/web/src/boot.ts` holds the only
+    // `prank.effect` listener that answers to it. `test/fire-alarm-visible-effect.test.ts` walks both routes.
+    bus.emit("prank.effect", PULLED);
+    expect(flash.shown).toEqual([FIRE_ALARM_FLASH_EFFECT_ID]);
+    expect(wiring.status).toMatchObject({ ringing: true, flashRequests: 1 });
+
+    // A re-pull inside the wash is the same visual moment: the window re-opens, the count does not move, and no
+    // second layer is raised.
+    bus.emit("prank.effect", PULLED);
+    expect(flash.shown).toEqual([FIRE_ALARM_FLASH_EFFECT_ID]);
+    expect(wiring.status.flashRequests).toBe(1);
+
+    // Another prank's effect buys this alarm nothing — not a lamp toggle, not a wash.
+    bus.emit("prank.effect", { ...PULLED, prankId: "prank.pull_my_finger" as PrankId });
+    expect(flash.shown).toEqual([FIRE_ALARM_FLASH_EFFECT_ID]);
+    expect(wiring.status.flashRequests).toBe(1);
+
+    wiring.update(FIRE_ALARM_FLASH_MS);
+    expect(flash.hides()).toBe(1);
+  });
+
+  it("puts the wash down with the subscription, so a boot teardown cannot strand a lit frame", () => {
+    const { bus, wiring, flash, subscription } = subscriptionRig();
+    bus.emit("prank.effect", PULLED);
+    expect(flash.shown).toEqual([FIRE_ALARM_FLASH_EFFECT_ID]);
+    subscription.dispose();
+    expect(flash.hides()).toBe(1);
+    expect(wiring.status.flashing).toBe(false);
+  });
+
 });
 
 /** One shipped pack, parsed — so a constant that copies a number the content owns is checked against the content. */

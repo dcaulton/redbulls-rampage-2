@@ -143,6 +143,7 @@ import {
   type FireAlarmLampPort,
 } from "./fire-alarm-wiring";
 import { subscribePrankAudio } from "./prank-audio-wiring";
+import { createPrankEffectFlashPort } from "./prank-effect-flash";
 
 /**
  * Boot sequence.
@@ -485,6 +486,18 @@ export interface BootOptions extends BootDependencies {
    * a crash.
    */
   readonly authorityCueRoot?: HTMLElement;
+
+  /**
+   * PRNK-005: the element the alarm's one visible effect is painted on — the named screen flash
+   * (`docs/ws7/01_sequence.md:134-145`).
+   *
+   * Mounted by `main.ts` for `authorityCueRoot`'s reason below: `index.html` and `styles.css` are Architecture's
+   * (`main.ts:92-97`), so the shell creates the one element it needs rather than editing their markup. Optional for the
+   * same reason {@link authorityCueRoot} is — the unit project boots in `environment: "node"` with no DOM, and a case
+   * that wants the effect hands over an element while every other case boots a game that paints nothing. No element
+   * means no wash and every other fire-alarm behaviour unchanged.
+   */
+  readonly prankEffectRoot?: HTMLElement;
 
   /**
    * The DOM host the HUD mounts into — `createDomSurface(dom.uiRoot)` in `main.ts`, i.e. the
@@ -1660,6 +1673,17 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       target.setFireAlarmLamp(active);
     },
   };
+  // PRNK-005 (docs/ws7/01_sequence.md:134-145): the alarm's one visible effect. The layer is `main.ts`'s element,
+  // `prank-effect-flash.ts` decides what the named effect looks like, and *when* it is up belongs to the wiring
+  // below — so the wash opens on the same `prank.effect` publish as the lamp and closes on the same game-time clock
+  // as the bell, which is what keeps a 300 ms flash from expiring under a pause that is still holding the bell. No
+  // element means no port and no wash: the alarm keeps its lamp, its bell and its heat gate, as it did before this
+  // packet.
+  const prankEffectFlash = deps.prankEffectRoot
+    ? createPrankEffectFlashPort(deps.prankEffectRoot, {
+        report: (message) => reportDegradation(`fire-alarm:${message}`, message),
+      })
+    : null;
   // PRNK-003 (D-764): the alarm itself — the lamp on the prop, the bell that rings for the authored ten seconds, and
   // the ring timer the heat gate's witness is keyed to. `subscribeFireAlarm` holds the `prank.effect` listener for
   // `prank.fire_alarm` (the completion event names no effect, so it cannot be the trigger) and the bell's voice;
@@ -1668,6 +1692,7 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     bus,
     audio,
     alarm: fireAlarmLamp,
+    flash: prankEffectFlash,
     // The alarm's ground point — `fireAlarmAnchor`, the placement off this build's `prop.fire_alarm.basic` record and
     // the shipped pack's position when the record carries none. D-765's rule is a distance-and-cone test against
     // wherever the monitor's route actually goes, and the cone has to be drawn from where the box on the screen
