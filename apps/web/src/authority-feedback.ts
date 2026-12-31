@@ -45,7 +45,7 @@ import { authorityStateCue } from "./renderer-setup";
  * The disc on the floor under the monitor: the state as a hue and a size.
  *
  * `fx.` on purpose. The character-binding rules (D-734, D-748) make a `char.*` id a claim on a content record,
- * and AUTH-001's integration guard (`test/patrol-boot-render.test.ts:308`) fails on any extra `patrol.*` or
+ * and AUTH-001's integration guard (`test/patrol-boot-render.test.ts:318`) fails on any extra `patrol.*` or
  * `authority.*` entity so a second monitor body cannot slip in. This is neither: a flat box with no record behind
  * it, named as an effect so that guard keeps reading as "no second body" rather than "no second anything". Not
  * `prop.` either — prop entities are the pack's, placed once at mount — a per-frame shell write wearing a content
@@ -322,7 +322,7 @@ export interface AuthorityWorldCueTarget {
  * Write this frame's world cue: the one entry point `boot.ts` calls.
  *
  * Absences ride the same frame as presences, and unconditionally: `removeEntity` on an id the adapter never saw
- * does not throw (`render-three.ts:692` — the same reason the crowd's removals are re-sent on every render-only
+ * does not throw (`render-three.ts:795` — the same reason the crowd's removals are re-sent on every render-only
  * frame in `boot.ts`), so a cue that is gone is a cue removed rather than a cue remembered. That is what makes
  * forcing `patrol` after `chase` revert the world instead of stranding a red disc under a calm monitor.
  *

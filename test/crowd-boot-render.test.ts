@@ -388,7 +388,7 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
       const from = calls.entities.length;
       // Scoped to the crowd's own ids, deliberately: "a removal landed this frame" stopped meaning "this student
       // retired" the moment the shell grew a second cue owner. AUTH-005's world cue sweeps its unused `fx.*` ids
-      // on every rendered frame (idempotent per `render-three.ts:692`), so an unscoped counter here would report
+      // on every rendered frame (idempotent per `render-three.ts:795`), so an unscoped counter here would report
       // the retirement on the frame the first marker was swept.
       const removedBefore = crowdRemovedIds(rig.renderer).length;
       rig.frame();
