@@ -10,7 +10,9 @@ import {
 import {
   authorityEntityLabel,
   authorityStateCue,
+  CHARACTER_FALLBACK_CAPSULE,
   characterFeetY,
+  characterVisualLine,
   createRendererAdapter,
   crowdAssetIdFor,
   crowdBodiesFor,
@@ -32,9 +34,11 @@ import {
   playerCameraFraming,
   playerCharacterAssetId,
   playerCharacterRenderEntity,
+  playerRenderEntity,
   writeAuthorityCue,
   writeCrowdCue,
   zonePropSourceFromRecords,
+  type CharacterVisualNote,
   type CrowdCueFacts,
   type CrowdPresenceFacts,
 } from "./renderer-setup";
@@ -892,6 +896,115 @@ describe("authority patrol reads (AUTH-001)", () => {
       const entity = patrolCharacterRenderEntity(snapshot, { assetId: "char.generic_hall_monitor" });
       expect(entity.transform.position).not.toBe(snapshot.position);
     });
+
+    // --- VIS-001: the same body when the deployment does not serve its bytes ------------------------- //
+
+    it("draws the named fallback capsule when the asset source does not serve the body", () => {
+      // `assetId: null` is the *deployment's* answer, not the pack's: `patrolAuthorityFor` always names a record,
+      // and only the boot-level probe gets to say its bytes are absent. D-735's rule is that the missing thing
+      // stays visible as the thing it is — so this is the shared shape, not a silent stand-in and not nothing.
+      const snapshot = patrolSnapshotAt(2);
+      const entity = patrolCharacterRenderEntity(snapshot, {
+        assetId: null,
+        debugLabel: "Hall Monitor",
+      });
+      expect(entity.primitive).toEqual(CHARACTER_FALLBACK_CAPSULE);
+      // The label is what makes it legible as a placeholder for a specific character rather than anonymous
+      // geometry, so it survives the route change with the id.
+      expect(entity.debugLabel).toBe("Hall Monitor");
+      // One authority, one entity (D-748): the fallback is the same entity id the mesh route uses, so switching
+      // routes on a live route re-describes the existing body instead of minting a second monitor.
+      expect(entity.entityId).toBe(snapshot.entityId);
+    });
+
+    it("stands the fallback on the route's ground point, and leaves the glTF route alone", () => {
+      // The two routes differ in one coordinate, for a documented reason: `render-three` centres a built capsule
+      // on its transform, while a glTF hangs its whole body *below* its transform (decision P5-3). So the capsule
+      // needs half its height added to `y` — read off the shape actually drawn, not a magic number — and the mesh
+      // route must keep the raw ground point or every monitor floats.
+      const snapshot = patrolSnapshotAt(1);
+      const worn = patrolCharacterRenderEntity(snapshot, { assetId: "char.generic_hall_monitor" });
+      const placeholder = patrolCharacterRenderEntity(snapshot, { assetId: null });
+      expect(worn.transform.position.y).toBeCloseTo(snapshot.position.y, 9);
+      expect(placeholder.transform.position.y).toBeCloseTo(
+        snapshot.position.y + CHARACTER_FALLBACK_CAPSULE.height / 2,
+        9,
+      );
+      // Same frame, same snapshot: only `y` moved. A fallback that also slid the body along the leg would put this
+      // file's arithmetic into conflict with `test/patrol-boot-render.test.ts`, where the newest descriptor is
+      // asserted equal to the snapshot's position.
+      expect(placeholder.transform.position.x).toBe(worn.transform.position.x);
+      expect(placeholder.transform.position.z).toBe(worn.transform.position.z);
+      // And the turn is the same quaternion on both routes: the placeholder is the same body facing the same way.
+      expect(placeholder.transform.rotation).toEqual(worn.transform.rotation);
+    });
+
+    it("hands the player and the authority the same fallback shape", () => {
+      // The reason `CHARACTER_FALLBACK_CAPSULE` exists: `playerRenderEntity`'s capsule and an unserved authority
+      // are one statement of "there is no body to wear". If they drift, a deployment missing half the tree shows
+      // two different placeholders and a developer cannot tell a missing file from a different bug.
+      const transform: Transform = {
+        position: { x: 1, y: 2, z: 3 },
+        rotation: { x: 0, y: 0, z: 0, w: 1 },
+      };
+      expect(playerRenderEntity("player", transform).primitive).toEqual(CHARACTER_FALLBACK_CAPSULE);
+      expect(playerRenderEntity("player", transform).primitive).toEqual(
+        patrolCharacterRenderEntity(patrolSnapshotAt(0), { assetId: null }).primitive,
+      );
+    });
+  });
+});
+
+// --- VIS-001: what the shell says it decided for the subjects it draws ------------------------------ //
+
+describe("characterVisualLine (VIS-001)", () => {
+  const note = (over: Partial<CharacterVisualNote>): CharacterVisualNote => ({
+    entityId: "player",
+    assetId: "char.roger",
+    route: "gltf",
+    ...over,
+  });
+
+  it("names the body a glTF route is wearing", () => {
+    // The quiet case has to print too: `draws:` is how a developer tells "this deployment serves Roger" apart
+    // from "this boot never asked", and a segment that appears only on failure cannot make that distinction.
+    expect(characterVisualLine([note({})])).toBe("player glTF");
+  });
+
+  it("separates the pack's fault from the deployment's", () => {
+    // Two kinds of capsule, and they send a developer to different places. `no character record` is PLY-005's
+    // content question — nothing in the pack binds the subject. `… not served` is D-736's tree question — the
+    // record binds a body whose bytes the source does not have. Naming the asset is what makes the second one
+    // actionable rather than a mystery capsule.
+    expect(characterVisualLine([note({ route: "capsule", fallback: "asset-not-served" })])).toBe(
+      "player capsule (char.roger not served)",
+    );
+    expect(
+      characterVisualLine([note({ route: "capsule", assetId: null, fallback: "binding-missing" })]),
+    ).toBe("player capsule (no character record)");
+  });
+
+  it("prints one clause per subject, in the order they were decided", () => {
+    // The shell decides two subjects per frame — the player and the boot zone's authority — and the authority's
+    // note is keyed by the record's own id (D-734), so the line says *who* is standing there as a placeholder
+    // rather than reporting a count. `crowd:` owns the students, and this line never speaks for them.
+    expect(
+      characterVisualLine([
+        note({}),
+        note({
+          entityId: "char.generic_hall_monitor",
+          assetId: "char.generic_hall_monitor",
+          route: "capsule",
+          fallback: "asset-not-served",
+        }),
+      ]),
+    ).toBe("player glTF · char.generic_hall_monitor capsule (char.generic_hall_monitor not served)");
+  });
+
+  it("prints nothing when the shell decided nothing", () => {
+    // A content-less boot binds no subject and authors no patrol, so `draws:` has to be able to stay absent
+    // rather than print a placeholder about placeholders.
+    expect(characterVisualLine([])).toBe("");
   });
 });
 

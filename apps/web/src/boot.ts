@@ -95,6 +95,7 @@ import {
   AUTHORITY_FORCE_STATES,
   bootActiveZones,
   characterFeetY,
+  characterVisualLine,
   crowdAssetIdFor,
   crowdBodiesFor,
   crowdBlockForActiveZone,
@@ -104,6 +105,7 @@ import {
   crowdStanceFor,
   createRendererAdapter,
   DEFAULT_BOOT_ZONE_ID,
+  defaultCharacterAssetSource,
   hallwayFallbackStub,
   isAuthorityForceState,
   packZoneIds,
@@ -123,6 +125,7 @@ import {
   writeCrowdCue,
   zonePropSourceFromRecords,
   type AuthorityForceState,
+  type CharacterVisualNote,
   type CrowdPresenceFacts,
 } from "./renderer-setup";
 import {
@@ -1053,6 +1056,53 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         "the player draws as its physics capsule",
     );
   }
+  /**
+   * VIS-001: what the character asset source has proved about a `char.*` body's bytes.
+   *
+   * The shell has to decide, before it hands the renderer an entity, whether a character is drawn as its glTF
+   * body or as the labelled capsule. `@rbr2/render-three` already answers that question for itself once a load
+   * fails — `gltf-character.ts` resolves `null` for "this tree does not carry the asset" and rejects for "the
+   * deployment is broken" — but it answers *after* the entity exists, and gate 4's report has to be on the panel
+   * from the first frame. So the shell asks the same source the renderer is handed, once per bound body, and
+   * reads the answer three ways:
+   *
+   * - resolved non-null → `served`: draw the glTF, which is what the renderer would have built anyway;
+   * - resolved `null` → `absent`: draw the labelled capsule and report it (gate 4's "asset not served");
+   * - rejected or threw → `unknown`: keep the glTF. A node test, an offline dev server or a 500 is not evidence
+   *   that the asset is missing, and defaulting to a placeholder on an unanswered question is how "the .glb is
+   *   served but the entity is a capsule" happens by accident. The renderer's own load then either succeeds or
+   *   lands in `characterVisualReport`'s named fallbacks, which `reportCharacterVisualFallbacks` below reports.
+   *
+   * Two bodies are asked — the player's and the boot zone's authority's — never the crowd (they wear
+   * `crowd.*`/`char.*` bodies the shell does not choose) and never unplaced cast. The asks are fired at boot and
+   * never re-tried; on the served page they are the same two urls the renderer asks for, and because the source
+   * is built here and passed to the adapter, its own cache means one GET per url rather than two. A verdict that
+   * arrives late only swaps one capsule shape for another on the next frame, which is why nothing waits for one.
+   */
+  const characterAssetSource = deps.characterAssetSource ?? defaultCharacterAssetSource();
+  const characterAssetVerdicts = new Map<string, "served" | "absent" | "unknown">();
+  const probeCharacterAsset = (assetId: string): void => {
+    if (characterAssetVerdicts.has(assetId)) return;
+    characterAssetVerdicts.set(assetId, "unknown");
+    let probe: Promise<unknown>;
+    try {
+      probe = characterAssetSource.fetchCharacter(assetId);
+    } catch {
+      return; // a source that throws on being asked keeps the body on the glTF route
+    }
+    probe.then(
+      (bundle) => {
+        characterAssetVerdicts.set(assetId, bundle === null ? "absent" : "served");
+      },
+      () => {
+        characterAssetVerdicts.set(assetId, "unknown");
+      },
+    );
+  };
+  /** False only on the one answer that means "draw the placeholder": the source looked, and it is not there. */
+  const characterAssetIsServed = (assetId: string): boolean =>
+    characterAssetVerdicts.get(assetId) !== "absent";
+  if (playerAssetId !== null) probeCharacterAsset(playerAssetId);
   // The reported total counts both halves: a prop drawn by its own zone is as placed as a prop drawn by the
   // global box path. `propsPlaced === contentProps.length - propPlan.unusable.length` is the identity the
   // smoke test asserts (test/boot-content.test.ts), and this is the line that keeps it honest.
@@ -1114,11 +1164,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         // on the same data — it is what lets the adapter stream a zone's geometry in with the zone — so both
         // seams are passed together, from one builder, or the two would disagree mid-stream.
         zonePropStubBuilder: propSource,
-        // RNDR-005: omitted here means `createRendererAdapter` builds the served-tree source at
-        // /assets/characters; a caller that supplies one is a test wanting a success path or a named fallback.
-        ...(deps.characterAssetSource !== undefined
-          ? { characterAssetSource: deps.characterAssetSource }
-          : {}),
+        // RNDR-005: a caller-supplied source is a test wanting a success path or a named fallback. VIS-001
+        // moves the default from inside `createRendererAdapter` to `characterAssetSource` above, so the shell's
+        // serve probe and the renderer's loader are the same object: one cache, one GET per url, and the verdict
+        // the shell draws with is the verdict the renderer reaches. Same factory, same base url, same D-736 source.
+        characterAssetSource,
       }));
 
   /**
@@ -2001,6 +2051,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     patrolAuthority === null
       ? null
       : { assetId: patrolAuthority.assetId, debugLabel: patrolAuthority.debugLabel };
+  // VIS-001: the authority is the second body the shell asks the asset source about, after the player's. Asked
+  // here, where the draw is planned, so the verdict is in before the route's first live frame. A block naming a
+  // record the pack does not carry is not asked about at all: `patrolAuthority === null` is a content fault the
+  // boot line reports, not a deployment one, and there is no url to probe.
+  if (patrolAuthority !== null) probeCharacterAsset(patrolAuthority.assetId);
   const patrolWaitSeconds = patrolSource?.block.waitSeconds ?? null;
   // The three fields `route.ts` requires are handed its own "unusable" shapes when the pack authored none: an
   // empty id, no polyline and a speed of zero. The system's `live` turns on all three, so this is how a pack that
@@ -2259,6 +2314,60 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   };
 
   /**
+   * VIS-001: which route each character subject the shell draws took this frame, and why.
+   *
+   * Two subjects, because two is what `boot.ts` decides for: the player's entity and the boot zone's authority.
+   * The authority is noted only while it is actually being drawn — the frame write's own condition, spelled out so
+   * `patrolDraw` narrows — because a note for a body the loop never writes would describe an entity that is not on
+   * screen (an inert route leaves PLY-005's mount write standing, and `chars:` counts that). The crowd is absent
+   * on purpose: CRWD-005 owns those bodies, and `crowd:` already reports them.
+   */
+  const characterDrawNotes = (): CharacterVisualNote[] => {
+    const notes: CharacterVisualNote[] = [];
+    if (contentCharacters.length > 0) {
+      notes.push(
+        playerAssetId !== null && characterAssetIsServed(playerAssetId)
+          ? { entityId: PLAYER_ENTITY_ID, assetId: playerAssetId, route: "gltf" }
+          : {
+              entityId: PLAYER_ENTITY_ID,
+              assetId: playerAssetId,
+              route: "capsule",
+              fallback: playerAssetId === null ? "binding-missing" : "asset-not-served",
+            },
+      );
+    }
+    if (patrolDraw !== null && patrol.live) {
+      const entityId = patrol.snapshot().entityId;
+      notes.push(
+        characterAssetIsServed(patrolDraw.assetId)
+          ? { entityId, assetId: patrolDraw.assetId, route: "gltf" }
+          : { entityId, assetId: patrolDraw.assetId, route: "capsule", fallback: "asset-not-served" },
+      );
+    }
+    return notes;
+  };
+
+  /**
+   * VIS-001 (gate 4): a body the deployment does not serve is a degradation, said once on that channel.
+   *
+   * `reportCharacterVisualFallbacks` above reports what the *renderer* gave up on; this reports the shell's own
+   * decision, which exists even when the renderer never answers — a mock adapter, a disposed one, a backend that
+   * refuses the load before the source is asked. A fallback legible only in a `?debug=1` panel would satisfy the
+   * rule's letter and not its purpose. `binding-missing` is deliberately not repeated here: the boot stage says it
+   * once already, in the `character-binding:` line, for the same entity and the same reason.
+   */
+  const reportCharacterDrawFallbacks = (notes: readonly CharacterVisualNote[]): void => {
+    for (const note of notes) {
+      if (note.route !== "capsule" || note.fallback !== "asset-not-served") continue;
+      reportDegradation(
+        `character-draw:${note.entityId}`,
+        `character-draw: ${note.entityId} draws the labelled capsule placeholder — ` +
+          `${note.assetId ?? "its body"} was asked of the character asset source and is not served by it`,
+      );
+    }
+  };
+
+  /**
    * RNDR-005 (R5-5): the `chars:` segment — how many characters ride the rig, and the first named fallback.
    *
    * The counts are the rig's and the renderer's, not `sceneRenderables`, so the line says what placement is
@@ -2287,6 +2396,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // degradation whether or not the panel is mounted, and the renderer's answer is what both the report and
     // the `chars:` segment below are built from.
     reportCharacterVisualFallbacks();
+    // VIS-001 (gate 4): the shell's own character decision, reported beside the renderer's. Read once here
+    // because both the degradation channel and the `draws:` segment below are built from these notes.
+    const characterNotes = characterDrawNotes();
+    reportCharacterDrawFallbacks(characterNotes);
     const status = saveStore.status();
     const world = physics.world.status();
     let overlayText = formatDebugOverlay({
@@ -2433,6 +2546,18 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         `alarm: +${String(alarmVerdict.lastAppliedDelta)} ${seen ? "seen" : "unseen"}` +
           ` · monitor r${alarmVerdict.lastSightRadius.toFixed(1)}m` +
           `${fireAlarm.wiring.status.ringing ? " · ringing" : ""}`,
+      );
+    }
+    // VIS-001 (gate 4): `draws:` — the route the shell's two character subjects took, glTF or labelled capsule, and
+    // which kind of "not there" a capsule stands for. `chars:` below counts what actually rides the rig; this is the
+    // shell's own decision, and it is the character line that stays legible when the renderer cannot answer at all
+    // (the mock adapter, a disposed one). Ahead of `audio:` and `input:` for INP-001's slice reason — that
+    // assertion reads its own segment to the end of the line.
+    if (characterNotes.length > 0) {
+      overlayText = withOverlaySegment(
+        overlayText,
+        "draws:",
+        `draws: ${characterVisualLine(characterNotes)}`,
       );
     }
     // CORE-003: the panel's own visibility and what decided it. `(save)` versus `(?debug=, unrecorded)` is the
@@ -2650,10 +2775,17 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             // which reads as standing.
             const playerStance: CharacterStance =
               playerMovement.lastIntent()?.crouch === true ? "crouch" : "stand";
+            // VIS-001: the primitive is the deployment's answer as much as the pack's. A bound body whose bytes
+            // the character asset source serves is its glTF; a bound body the source says is not there is the
+            // labelled capsule fallback; a pack that binds nothing keeps PLY-005's physics capsule. An unanswered
+            // probe is the glTF route — see the `characterAssetVerdicts` note above for why unknown is never a
+            // placeholder. Either way it stays one entity under `PLAYER_ENTITY_ID`.
+            const playerDrawAsset =
+              playerAssetId !== null && characterAssetIsServed(playerAssetId) ? playerAssetId : null;
             renderer.createOrUpdateEntity(
-              playerAssetId === null
+              playerDrawAsset === null
                 ? playerRenderEntity(PLAYER_ENTITY_ID, player, playerStance)
-                : playerCharacterRenderEntity(PLAYER_ENTITY_ID, playerAssetId, player, playerStance),
+                : playerCharacterRenderEntity(PLAYER_ENTITY_ID, playerDrawAsset, player, playerStance),
             );
             // CRWD-001 (SC-7): the students, re-described every frame. The crowd system ticks in the fixed loop
             // and makes no renderer call of its own, so this is the only place its positions reach the screen —
@@ -2702,6 +2834,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
               renderer.createOrUpdateEntity(
                 patrolCharacterRenderEntity(patrol.snapshot(), {
                   ...patrolDraw,
+                  // VIS-001: the deployment's answer overrides the pack's binding. `null` routes the builder to
+                  // the labelled fallback capsule; the entity id and the route position stay the authority's own,
+                  // so a missing body changes what the one monitor is drawn from, never how many there are (D-748).
+                  assetId: characterAssetIsServed(patrolDraw.assetId) ? patrolDraw.assetId : null,
                   // AUTH-004: the one descriptor field a forced state touches — the debug label. The renderer
                   // draws no label text today (`render-three.ts:1073` registers labels but ships no sprite
                   // pipeline), and `RenderEntity.color` paints built primitives rather than a glTF rig's

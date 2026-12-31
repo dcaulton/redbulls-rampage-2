@@ -60,7 +60,13 @@ import {
   CAMERA_ZOOM_METERS_PER_WHEEL_PIXEL,
   type PointerLockRequestTarget,
 } from "./camera-gestures";
-import { DEFAULT_BOOT_ZONE_ID, playerCameraFraming } from "./renderer-setup";
+import {
+  CHARACTER_FALLBACK_CAPSULE,
+  DEFAULT_BOOT_ZONE_ID,
+  type CharacterVisualNote,
+  characterVisualLine,
+  playerCameraFraming,
+} from "./renderer-setup";
 
 /**
  * Composition-root contract (GRND-001 / GRND-001b / CORE-001b).
@@ -3646,3 +3652,427 @@ describe("BARK-002 bark director wiring", () => {
 
 
 
+
+/**
+ * The source double, restated structurally rather than imported: an `apps/web` test may name `@rbr2/shared`,
+ * `@rbr2/testing`, `@rbr2/game-core` and `@rbr2/ui` only (`eslint.config.js`), and the one field of the bundle boot
+ * itself ever reads is whether the promise resolved to `null`.
+ */
+interface FakeCharacterAssetSource {
+  /** The ids the shell asked for, in ask order — "the crowd is never asked" is checkable from here. */
+  readonly asks: string[];
+  fetchCharacter(assetId: string): Promise<{ glb: ArrayBuffer; binder: unknown } | null>;
+}
+
+/** What the source answers: the bytes, "not here", or "I could not tell you". */
+type AssetAnswer = "served" | "absent" | "unknown";
+
+function fakeCharacterAssetSource(answer: AssetAnswer): FakeCharacterAssetSource {
+  const asks: string[] = [];
+  return {
+    asks,
+    fetchCharacter(assetId: string): Promise<{ glb: ArrayBuffer; binder: unknown } | null> {
+      asks.push(assetId);
+      if (answer === "absent") return Promise.resolve(null);
+      if (answer === "unknown") return Promise.reject(new Error(`${assetId}: the server answered 500`));
+      return Promise.resolve({ glb: new ArrayBuffer(8), binder: {} });
+    },
+  };
+}
+
+/** The asset an entity draws, or `null` when it draws a built primitive instead. */
+function drawnMeshId(entity: RenderEntity | undefined): string | null {
+  return entity !== undefined && entity.primitive.kind === "mesh" ? entity.primitive.meshId : null;
+}
+
+/** Which route an entity landed on, as the renderer saw it. */
+function drawnKind(entity: RenderEntity | undefined): string {
+  return entity?.primitive.kind ?? "<no entity>";
+}
+
+/** Every `character-draw:` line the boot report carries. */
+function drawFallbackLines(handle: GameHandle): string[] {
+  return handle.report.messages.filter((message) => message.startsWith("character-draw:"));
+}
+
+/** The panel's `draws:` segment, or `null` when the panel prints none. */
+function drawsSegment(panel: string): string | null {
+  return panel.split("  ").find((segment) => segment.startsWith("draws:"))?.trim() ?? null;
+}
+
+/** The record the pack marks as the player; under P5-1 its own id is the asset it is bound to. */
+const ROGER_RECORD: Record<string, unknown> = {
+  id: "char.roger",
+  displayName: "Roger Alvarez",
+  playerCharacter: true,
+};
+
+/** A body the pack places but does not mark — enough cast for the binding stage to have spoken. */
+const NPC_RECORD: Record<string, unknown> = {
+  id: "char.generic_hall_monitor",
+  displayName: "Hall Monitor",
+  placement: { zoneId: "zone.hallway_north_1", position: { x: 1.25, y: 0, z: 22.5 }, yawRadians: -1.5708 },
+};
+
+/**
+ * Serve-aware character drawing at the boot seam (VIS-001).
+ *
+ * `renderer-setup.test.ts` pins the sentence (`characterVisualLine`) and the builders that route a `null` asset to
+ * the labelled capsule. What can only be proven here is the decision at the composition root: that the entity
+ * `boot()` hands `IRenderer` is a mesh or a capsule because of what `characterAssetSource` answered, that the two
+ * bodies asked about are the two the shell draws, and that the shell's own give-up reaches the degradation channel
+ * on a key the renderer's report cannot occupy.
+ *
+ * Three answers, because a source can give three (`gltf-character.ts`: bytes, `null`, or a rejection), and the
+ * third carries the trap. A rejection is not evidence that a `.glb` is absent — it is what a node test, an offline
+ * dev server, or a 500 looks like — so an unanswered question keeps the body on the glTF route and stays off
+ * `character-draw:`. Defaulting that case to a placeholder is how "the asset is served and the entity is still a
+ * box" happens by accident, which is the regression this packet exists to prevent.
+ */
+describe("serve-aware character drawing at the boot seam (VIS-001)", () => {
+  it("draws the bound player as its glTF body when the source serves the bytes", async () => {
+    // The happy path, and the regression the packet names: an asset that *is* served must never land on the
+    // placeholder. `meshId` is the proof the shell asked rather than assumed — `playerCharacterRenderEntity` is the
+    // only builder that puts a `char.*` id in that field (PLY-005 decision P5-2).
+    const source = fakeCharacterAssetSource("served");
+    const bootRig = await rig({
+      boot: { contentCharacters: [ROGER_RECORD, NPC_RECORD], characterAssetSource: source },
+    });
+    // The verdict is a promise, and nothing in boot waits for one; `settle` is the frame loop's own chance to see
+    // it land, and the first painted frame is still the one the panel is read from.
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    const player = bootRig.renderers[0]!.entities.get(PLAYER_ENTITY_ID);
+    expect(drawnKind(player)).toBe("mesh");
+    expect(drawnMeshId(player)).toBe("char.roger");
+    expect(drawFallbackLines(bootRig.handle)).toEqual([]);
+    expect(drawsSegment(bootRig.panel())).toBe(`draws: ${PLAYER_ENTITY_ID} glTF`);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("draws the labelled capsule, and reports it, when the source says the bytes are not there", async () => {
+    // `null` from the source is the only answer that means "absent" (`gltf-character.ts`'s own contract), and this
+    // is gate 4's asset-not-served case end to end: the primitive the renderer is handed, the line on the
+    // degradation channel, and the word on the panel all come from that one verdict.
+    const source = fakeCharacterAssetSource("absent");
+    const bootRig = await rig({
+      boot: { contentCharacters: [ROGER_RECORD, NPC_RECORD], characterAssetSource: source },
+    });
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    const player = bootRig.renderers[0]!.entities.get(PLAYER_ENTITY_ID);
+    expect(drawnKind(player)).toBe("capsule");
+    // One line, said once — the report is keyed per entity the way `character-visuals:` is keyed per asset, so a
+    // standing fallback does not become a frame-rate ticker.
+    const lines = drawFallbackLines(bootRig.handle);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`character-draw: ${PLAYER_ENTITY_ID} draws the labelled capsule placeholder`);
+    expect(lines[0]).toContain("char.roger was asked of the character asset source and is not served by it");
+    expect(drawsSegment(bootRig.panel())).toBe(
+      `draws: ${PLAYER_ENTITY_ID} capsule (char.roger not served)`,
+    );
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("keeps the glTF route, and says nothing, when the source cannot answer", async () => {
+    // The trap case. A rejection is what a node test, an offline dev server or a 500 looks like; it is not evidence
+    // a `.glb` is missing. Routing it to the placeholder would let a broken deployment masquerade as an asset gap —
+    // "the file is served and the entity is still a box" — and would report a deployment fault as a content one.
+    const source = fakeCharacterAssetSource("unknown");
+    const bootRig = await rig({
+      boot: { contentCharacters: [ROGER_RECORD, NPC_RECORD], characterAssetSource: source },
+    });
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    // The question was still asked, so the answer is a real "unknown" rather than an untried code path.
+    expect(asksAssets(source)).toEqual(["char.roger"]);
+    const player = bootRig.renderers[0]!.entities.get(PLAYER_ENTITY_ID);
+    expect(drawnKind(player)).toBe("mesh");
+    expect(drawnMeshId(player)).toBe("char.roger");
+    expect(drawFallbackLines(bootRig.handle)).toEqual([]);
+    // The panel says the route the body actually took, which for an unanswered question is still the glTF one.
+    expect(drawsSegment(bootRig.panel())).toBe(`draws: ${PLAYER_ENTITY_ID} glTF`);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("keeps an unbound player on its physics capsule under a different sentence", async () => {
+    // PLY-005's D-735 case and VIS-001's look identical on screen and are not the same fact. No record claims the
+    // player, so there is no asset id to ask about: the source is never touched, `character-draw:` stays silent
+    // (the `character-binding:` line already owns that entity), and the panel says `no character record`.
+    const source = fakeCharacterAssetSource("served");
+    const bootRig = await rig({
+      boot: { contentCharacters: [NPC_RECORD], characterAssetSource: source },
+    });
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    expect(source.asks).toEqual([]);
+    expect(drawnKind(bootRig.renderers[0]!.entities.get(PLAYER_ENTITY_ID))).toBe("capsule");
+    expect(
+      bootRig.handle.report.messages.some((message) => message.startsWith("character-binding:")),
+    ).toBe(true);
+    expect(drawFallbackLines(bootRig.handle)).toEqual([]);
+    expect(drawsSegment(bootRig.panel())).toBe(
+      `draws: ${PLAYER_ENTITY_ID} capsule (no character record)`,
+    );
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("asks the source about the two bodies the shell draws, and about nobody else", async () => {
+    // The ask list *is* the scope rule. The shell picks two bodies' visuals — the player's and the boot zone's
+    // authority's — so those are the two questions; the crowd wears a body `boot()` never chooses (CRWD-005), and a
+    // statically placed NPC is drawn once at mount from the pack's own binding, so neither is asked about. A third
+    // ask would mean the shell is deciding about bodies it does not draw, and paying two GETs per character for it.
+    const source = fakeCharacterAssetSource("served");
+    const pack = patrolStagePack();
+    const bootRig = await rig({
+      storage: stageStorage(),
+      boot: {
+        contentZones: pack.zones,
+        contentProps: pack.props,
+        contentCharacters: [ROGER_RECORD, NPC_RECORD, ...pack.characters],
+        characterAssetSource: source,
+      },
+    });
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    expect(asksAssets(source)).toEqual([AUTHORITY_ENTITY_ID, "char.roger"]);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("changes only the primitive for the authority: same id, same place on the route, same count", async () => {
+    // D-748's "exactly one authority entity" has to survive the deployment answer, so the pair runs the same pack,
+    // the same zone and the same route and differs in one thing — what the source said. The fallback is allowed to
+    // change what the monitor is drawn *from*; if it moves the body or adds a second one, this is the test.
+    const served = await rigPatrolStage("served");
+    const servedEntity = served.rig.renderers[0]!.entities.get(AUTHORITY_ENTITY_ID);
+    const absent = await rigPatrolStage("absent");
+    const absentEntity = absent.rig.renderers[0]!.entities.get(AUTHORITY_ENTITY_ID);
+
+    expect(drawnKind(servedEntity)).toBe("mesh");
+    expect(drawnMeshId(servedEntity)).toBe(AUTHORITY_ENTITY_ID);
+    expect(drawnKind(absentEntity)).toBe("capsule");
+    // Same id (both reads are keyed by it), the same ground point on the authored leg, and the same set of `char.*`
+    // entities on the renderer — the capsule replaces the rig, it does not stand next to it.
+    //
+    // The raw transforms are deliberately *not* equal, and asserting them equal would pin RNDR-005's convention to
+    // this packet: a glTF hangs its whole body below its transform (decision P5-3), so the route's ground point goes
+    // in unchanged, while a built capsule is centred on its own transform and is stood on that same ground point by
+    // lifting it `CHARACTER_FALLBACK_CAPSULE.height / 2` (`renderer-setup.ts:913-921`). So the honest reading of "same
+    // place" is: the plan point the route owns is identical, and the two origins differ by exactly that lift.
+    const servedPosition = servedEntity!.transform.position;
+    const absentPosition = absentEntity!.transform.position;
+    expect({ x: absentPosition.x, z: absentPosition.z }).toEqual({
+      x: servedPosition.x,
+      z: servedPosition.z,
+    });
+    expect(absentPosition.y - servedPosition.y).toBeCloseTo(
+      CHARACTER_FALLBACK_CAPSULE.height / 2,
+      12,
+    );
+    const characterIds = (bootRig: Rig): string[] =>
+      [...bootRig.renderers[0]!.entities.keys()].filter((id) => id.startsWith("char.")).sort();
+    expect(characterIds(absent.rig)).toEqual(characterIds(served.rig));
+    expect(characterIds(served.rig)).toEqual([AUTHORITY_ENTITY_ID]);
+
+    // The give-up is reported for the authority under its own key, and the renderer's `character-visuals:` channel
+    // is a different subject — the two report halves stay separable.
+    const lines = drawFallbackLines(absent.handle);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain(`character-draw: ${AUTHORITY_ENTITY_ID} draws the labelled capsule placeholder`);
+    expect(
+      absent.handle.report.messages.filter((message) => message.startsWith("character-visuals:")),
+    ).toEqual([]);
+
+    served.rig.stop();
+    served.handle.dispose();
+    absent.rig.stop();
+    absent.handle.dispose();
+  });
+
+  it("leaves an authority whose probe was unanswered on its glTF body", async () => {
+    // The same rule as the player's, on the second subject: the question was asked, the answer never came, so the
+    // body keeps what the pack bound. `patrol.live` is true here, which is what makes the note and the draw exist
+    // at all — an inert route leaves PLY-005's mount write standing and nothing to report.
+    const stage = await rigPatrolStage("unknown");
+
+    expect(asksAssets(stage.source)).toEqual([AUTHORITY_ENTITY_ID]);
+    const authority = stage.rig.renderers[0]!.entities.get(AUTHORITY_ENTITY_ID);
+    expect(drawnKind(authority)).toBe("mesh");
+    expect(drawnMeshId(authority)).toBe(AUTHORITY_ENTITY_ID);
+    expect(drawFallbackLines(stage.handle)).toEqual([]);
+    // The stage pack carries the authority and nobody else, so the player is unbound here and his own note lands
+    // beside the authority's. That is the claim worth pinning: the two subjects are reported independently, and a
+    // missing player record does not pull an unanswered-but-served authority off its glTF.
+    const stageNotes: CharacterVisualNote[] = [
+      {
+        entityId: PLAYER_ENTITY_ID,
+        assetId: null,
+        route: "capsule",
+        fallback: "binding-missing",
+      },
+      { entityId: AUTHORITY_ENTITY_ID, assetId: AUTHORITY_ENTITY_ID, route: "gltf" },
+    ];
+    expect(drawsSegment(stage.rig.panel())).toBe(`draws: ${characterVisualLine(stageNotes)}`);
+
+    stage.rig.stop();
+    stage.handle.dispose();
+  });
+
+  it("prints one `draws:` line, built from the notes the report is built from, ahead of `audio:`", async () => {
+    // The panel and `handle.report` must not be able to tell two stories: both are rendered from the single
+    // `characterDrawNotes()` read, and the sentence is `characterVisualLine`'s, imported here so the wording this
+    // file pins is the wording the shell prints. The ordering is INP-001's slice rule — that assertion reads its own
+    // segment to the end of the line, so a segment the shell appends has to land in front of it.
+    const source = fakeCharacterAssetSource("absent");
+    const pack = patrolStagePack();
+    const bootRig = await rig({
+      storage: stageStorage(),
+      boot: {
+        contentZones: pack.zones,
+        contentProps: pack.props,
+        contentCharacters: [ROGER_RECORD, ...pack.characters],
+        characterAssetSource: source,
+      },
+    });
+    await bootRig.settle();
+    bootRig.pump(2);
+
+    const expectedNotes: CharacterVisualNote[] = [
+      {
+        entityId: PLAYER_ENTITY_ID,
+        assetId: "char.roger",
+        route: "capsule",
+        fallback: "asset-not-served",
+      },
+      {
+        entityId: AUTHORITY_ENTITY_ID,
+        assetId: AUTHORITY_ENTITY_ID,
+        route: "capsule",
+        fallback: "asset-not-served",
+      },
+    ];
+    const panel = bootRig.panel();
+    expect(drawsSegment(panel)).toBe(`draws: ${characterVisualLine(expectedNotes)}`);
+    expect(panel.indexOf("draws:")).toBeLessThan(panel.indexOf("audio:"));
+    expect(panel.indexOf("draws:")).toBeLessThan(panel.indexOf("input:"));
+    // Two subjects, two lines, and both are the shell's `character-draw:` key rather than the renderer's.
+    expect(drawFallbackLines(bootRig.handle)).toHaveLength(2);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+
+  it("prints no `draws:` segment for a boot with no character subjects", async () => {
+    // The content-less boot: nothing decided, nothing to say. An empty row would read as "this game has characters
+    // and every one of them is a placeholder" — the opposite of the truth, and the reason `character-visuals:`
+    // suppresses rather than printing zeroes. `chars:` below stays the renderer's own line.
+    const bootRig = await rig();
+    bootRig.pump(2);
+
+    expect(drawsSegment(bootRig.panel())).toBeNull();
+    expect(drawFallbackLines(bootRig.handle)).toEqual([]);
+
+    bootRig.stop();
+    bootRig.handle.dispose();
+  });
+});
+
+/** The boot zone's patrol authority — the second body `boot()` asks the source about. */
+const AUTHORITY_ENTITY_ID = "char.patrol_authority";
+
+/** The zone that owns the route, named by {@link stageStorage} rather than duplicated in two places. */
+const STAGE_ZONE_ID = "zone.patrol_stage";
+
+/**
+ * The fabricated patrol stage: a zone whose `patrol` block names a `char.*` record the pack also carries, in the
+ * shape `test/patrol-boot-render.test.ts` authors one in. A short leg and no wait — these cases are here for which
+ * primitive the authority is drawn from, not for the walking, and the walking is that file's.
+ */
+function patrolStagePack(): {
+  readonly zones: Record<string, unknown>[];
+  readonly props: Record<string, unknown>[];
+  readonly characters: Record<string, unknown>[];
+} {
+  return {
+    zones: [
+      {
+        schemaVersion: 1,
+        id: STAGE_ZONE_ID,
+        kind: "zone",
+        name: "patrol stage",
+        patrol: {
+          authorityCharacterId: AUTHORITY_ENTITY_ID,
+          waypoints: [
+            { x: 0, y: 0, z: 0 },
+            { x: 0, y: 0, z: 1.2 },
+          ],
+          speedMps: 1.2,
+        },
+      },
+    ],
+    props: [],
+    characters: [
+      {
+        id: AUTHORITY_ENTITY_ID,
+        displayName: "Hall Monitor",
+        placement: { zoneId: STAGE_ZONE_ID, position: { x: 0, y: 0, z: 9 }, yawRadians: 0 },
+      },
+    ],
+  };
+}
+
+/** A save naming the stage — the shell's only way to choose the boot zone a patrol is read from. */
+function stageStorage(): FakeStorage {
+  return fakeStorage({
+    [SAVE_STORAGE_KEY]: savedEnvelope({
+      progress: { currentZoneId: STAGE_ZONE_ID as SaveEnvelope["progress"]["currentZoneId"], flags: {} },
+    }),
+  });
+}
+
+/**
+ * The assets the shell asked the source about, deduplicated and sorted. A bare `Set` would hide a repeated ask, and
+ * "the shell asks only for the bodies it draws" is half about asking once.
+ */
+function asksAssets(source: FakeCharacterAssetSource): string[] {
+  return [...new Set(source.asks)].sort();
+}
+
+/**
+ * The stage booted with one answer from the source, frames already driven. One factory for the authority cases
+ * because the pair *is* the assertion: same pack, same zone, same route, differing only in what the deployment
+ * answered.
+ */
+async function rigPatrolStage(
+  answer: AssetAnswer,
+): Promise<{ rig: Rig; handle: GameHandle; source: FakeCharacterAssetSource }> {
+  const source = fakeCharacterAssetSource(answer);
+  const pack = patrolStagePack();
+  const bootRig = await rig({
+    storage: stageStorage(),
+    boot: {
+      contentZones: pack.zones,
+      contentProps: pack.props,
+      contentCharacters: pack.characters,
+      characterAssetSource: source,
+    },
+  });
+  await bootRig.settle();
+  bootRig.pump(2);
+  return { rig: bootRig, handle: bootRig.handle, source };
+}
