@@ -129,6 +129,24 @@ export function playerCameraFraming(
 }
 
 /**
+ * The repository's one "there is no body to wear" character primitive (VIS-001).
+ *
+ * `playerRenderEntity`'s capsule, promoted to a named constant so the fallback a character drops to and the
+ * fallback the player falls back to are stated once. `PLAYER_CAPSULE`'s own comment is why the height is not
+ * `PLAYER_HEIGHT`: the renderer centres a built capsule on its transform, so this body is already lifted and
+ * must not be lifted again — and where a glTF hangs a whole body *below* its transform (decision P5-3), this
+ * one needs `height / 2` added to stand on the ground point.
+ *
+ * Explicit and labelled on purpose: D-735's rule is that the missing thing stays visible as the thing it is,
+ * so this shape is never handed out without the descriptor saying which character wanted to be somewhere else.
+ */
+export const CHARACTER_FALLBACK_CAPSULE = {
+  kind: "capsule",
+  radius: PLAYER_CAPSULE.radius,
+  height: 2 * (PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius),
+} as const satisfies RenderPrimitive;
+
+/**
  * The player as a `RenderEntity`: the physics capsule, re-described, never re-measured.
  *
  * `RenderPrimitive` capsule `height` is tip-to-tip (`entity-visuals.ts:63-72` documents
@@ -147,11 +165,10 @@ export function playerRenderEntity(
 ): RenderEntity {
   return {
     entityId,
-    primitive: {
-      kind: "capsule",
-      radius: PLAYER_CAPSULE.radius,
-      height: 2 * (PLAYER_CAPSULE.halfHeight + PLAYER_CAPSULE.radius),
-    },
+    // VIS-001: this is the fallback shape, and it now has a name — the same body an authority patrol drops
+    // to when the character asset source does not serve its bytes. `playerCharacterRenderEntity` below is
+    // what the same entity looks like on the other route.
+    primitive: CHARACTER_FALLBACK_CAPSULE,
     transform,
     debugLabel: entityId,
     // PLY-007: the stance the movement system decided, re-described every frame. It arrives as a parameter
@@ -856,6 +873,21 @@ export function patrolAuthorityFor(
 }
 
 /**
+ * What the frame pump is allowed to draw for the one authority patrol on screen (AUTH-001 + VIS-001).
+ *
+ * `assetId: null` is the *deployment's* answer, not the pack's: {@link patrolAuthorityFor} always names the
+ * record the zone claims, and only the character asset source — the same one the renderer is handed — gets to
+ * say its bytes are not there. D-735's rule decides what `null` draws: an explicitly labelled placeholder,
+ * never a silent stand-in and never nothing at all.
+ */
+export interface PatrolCharacterDraw {
+  /** The `char.*` body this authority wears, or `null` to draw the labelled fallback capsule. */
+  readonly assetId: string | null;
+  /** The record's display name, so the entity says who it wanted to be (VIS-001 gate 4's "labelled"). */
+  readonly debugLabel?: string;
+}
+
+/**
  * The one render entity an authority patrol is drawing this frame (AUTH-001, exit gate 2).
  *
  * {@link crowdCharacterEntities}' shape — a `char.*` mesh descriptor, a ground-point transform, the +Y yaw — with
@@ -865,22 +897,73 @@ export function patrolAuthorityFor(
  * {@link placedCharacterEntities} already used for the static hall monitor, so the frame write moves that
  * character instead of adding a second one.
  *
- * Positions pass through unchanged, for the crowd's reason: a waypoint is a ground point (`y = 0` in the shipped
- * route), so there is no body height to subtract and no magic number in `apps/web`.
+ * VIS-001 adds the other half of the primitive: with an asset the body is the glTF the id names; without one it is
+ * {@link CHARACTER_FALLBACK_CAPSULE}, which is why `y` is no longer a plain pass-through. A glTF hangs its whole
+ * body below its transform (decision P5-3), so the route's ground point goes in unchanged. A built capsule is
+ * centred on its own transform, so the fallback stands it on the ground point with half its height — the same
+ * correction the crowd's placeholder capsule makes, read off the shape actually being drawn rather than fixed.
  */
 export function patrolCharacterRenderEntity(
   snapshot: PatrolRouteSnapshot,
-  options: { readonly assetId: string; readonly debugLabel?: string },
+  options: PatrolCharacterDraw,
 ): RenderEntity {
+  const fallback = options.assetId === null;
   return {
     entityId: snapshot.entityId,
-    primitive: { kind: "mesh", meshId: options.assetId },
+    primitive: fallback ? CHARACTER_FALLBACK_CAPSULE : { kind: "mesh", meshId: options.assetId },
     transform: {
-      position: { x: snapshot.position.x, y: snapshot.position.y, z: snapshot.position.z },
+      position: {
+        x: snapshot.position.x,
+        y: fallback
+          ? snapshot.position.y + CHARACTER_FALLBACK_CAPSULE.height / 2
+          : snapshot.position.y,
+        z: snapshot.position.z,
+      },
       rotation: yawQuaternion(snapshot.yawRadians),
     },
     debugLabel: options.debugLabel ?? snapshot.entityId,
   };
+}
+
+/**
+ * Which half of VIS-001's choice one character subject landed on, as the shell decided it.
+ *
+ * `gltf` is the body its `char.*` id names; `capsule` is {@link CHARACTER_FALLBACK_CAPSULE} standing in with its
+ * name on it. The crowd sits deliberately outside this vocabulary — CRWD-005 owns those bodies and the shell does
+ * not choose them per instance — so a caller reading these notes is reading the two subjects `boot.ts` decides
+ * for: the player and the boot zone's authority.
+ */
+export interface CharacterVisualNote {
+  /** The entity being drawn, which for an authority is the character record's own id (D-734). */
+  readonly entityId: EntityId;
+  /** The body it would wear, or `null` when no record claims it. */
+  readonly assetId: string | null;
+  readonly route: "gltf" | "capsule";
+  /** Only set on the `capsule` route: which kind of "not there" this is. */
+  readonly fallback?: "binding-missing" | "asset-not-served";
+}
+
+/**
+ * The notes as one debug line — VIS-001's character fallback report, in the compact form a status row carries.
+ *
+ * The same terms as {@link formatCrowdPresence}'s tail and for the same reason: someone comparing two boots has
+ * to see *why* a body is a capsule, not only that it is one. `no character record` is the pack's fault (PLY-005's
+ * D-735 case), `… not served` the deployment's (a tree without the .glb, D-736), and the entity keeps its name in
+ * both so the row says who is missing rather than how many.
+ */
+export function characterVisualLine(notes: readonly CharacterVisualNote[]): string {
+  return notes
+    .map((note) => {
+      if (note.route === "gltf") return `${note.entityId} glTF`;
+      const reason =
+        note.fallback === "asset-not-served"
+          ? `${note.assetId ?? "its body"} not served`
+          : note.fallback === "binding-missing"
+            ? "no character record"
+            : "no asset";
+      return `${note.entityId} capsule (${reason})`;
+    })
+    .join(" · ");
 }
 
 /**
