@@ -2345,3 +2345,69 @@ arithmetic on the settled tick — no assertion loosened, no `apps/web` source t
 them at **623 ms**. What the product does not change is worth saying plainly: a debug line written once per frame still
 describes the frame that wrote it, and any future case that compares it with a live read owes the same poll.
 
+## AUTH-004 — the authority finally says what it thinks it is, and the button that changes the saying cannot change the thinking (branch `task/AUTH-004-readable-authority-state`, cut from **`origin/main` at `676d72a`** — DEV-001's merge, PR **#84**, because this packet extends the panel that PR landed, and `origin/main`'s tip at cut time, so nothing here stacks on an unmerged branch; code at **`73d8daf`** (7 files, +837/−8), the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`AUTH-004.md`](./AUTH-004.md) is a completion record written after the code)
+
+Wave 7's second row, and the row `DEV-001` was built to host. The order's difficulty is a trap it states plainly
+(`docs/ws7/01_sequence.md:205-225`): the shell can already *name* an authority — `PatrolRouteSystem` exports
+`state: AuthorityState` and `live: boolean` — but it cannot *make* one, because the state machine that performs the
+transitions has no boot instance (AUTH-003's **F-1**), and `escalate(state, points, elapsedSeconds)` takes a cumulative
+`points` argument whose accrual rule lives nowhere in the repo. So the packet could ship three things: a report of what
+the systems already say, a debug control that changes **the report only**, and no new transition path. The first is
+honest. The third is the constraint, and it is what makes the second safe: forcing `chase` was made a fact about the
+reading rather than a fact about the game, so the falsifier — "forcing chase produces no visible difference outside the
+overlay text" — pushes against a design that never claimed the transition in the first place. The real one stays
+CR-7-1's (`docs/ws7/02_change_requests.md`), and `packages/game-core/**` moves **zero bytes** on this branch.
+
+The mechanism is one variable. `apps/web/src/boot.ts` keeps `authorityOverride: AuthorityForceState | null` inside the
+`startGame` closure, read afresh at the top of every frame, and four surfaces read it: the corner chip, the panel's
+`authority` row, the overlay's `authorities:` segment, and the authority entity's `debugLabel`. Nothing writes it except
+`handle.debugForceAuthorityState(state)`, and because it is read per frame rather than latched, withdrawing it is a
+report change with nothing to undo — no second position, no second mesh, no stashed state to restore. `null` is what a
+game boots in and what "say what the systems say" costs: nothing. The word→colour table lives once, in
+`apps/web/src/renderer-setup.ts` (`AUTHORITY_FORCE_STATES`, `authorityStateCue`, `writeAuthorityCue`,
+`authorityEntityLabel`), because chip and panel disagreeing about the same authority is the exact failure this packet
+exists to prevent, and two tables would have guaranteed it inside a week.
+
+The guard is the interesting line. `isAuthorityForceState` admits `patrol`, `suspicious`, `chase` and refuses
+everything else — including `return`, which is a real `AuthorityState` in `packages/shared`, which the cue table even
+carries a colour for, and which nothing downstream claims until AUTH-002's ladder exists. "Can the shell draw it" and
+"can the shell take it" are different questions, and a button that answers the first is a button that lies. Two refusals
+are kept distinct for the same reason `debugFirePrank`'s are: `refused: not_an_authority_state (chace)` is a typo and
+`refused: no authority on screen (chase)` is geography, and blending them sends a developer looking for the wrong thing.
+
+**Deviation, declared — `test/patrol-boot-render.test.ts` is AUTH-001's file.** The exit gate asks a *live* authority
+to react, and `boot.test.ts`'s default fixture authors no `patrol` block, so every case added there is stuck on the
+refusals; a second bespoke patrol fixture would have duplicated the rig `patrol-boot-render.test.ts` already owns. Four
+cases were appended and no AUTH-001 assertion edited; the rig gained a `CueChip` fake and
+`boot({ authorityCueRoot: chip })`, which is what makes the chip readable in the same frame as the patrol snapshot.
+Those four carry the gate: after a forced `chase` the chip reads `authority chase · forced` on chase's red, the panel
+line carries `chase (forced)`, the overlay segment reads `… walking · forced chase` — while `patrol.snapshot().state` is
+still `patrol`, the same monitor is still mid-leg with unchanged `waypointIndex`/`turns`/`speedMps` and a `position.z`
+that kept advancing, and exactly one field of the render descriptor moved: `debugLabel` `Hall Monitor` → `Hall Monitor ·
+chase`. That seam is the only one available today: `render-three` registers label strings but ships no sprite pipeline,
+and `RenderEntity.color` is a built-primitive material rather than a glTF rig's, so neither a tint nor a model swap is
+assertable in `apps/web` — an inspector reading `userData.debugLabel`, or a future label pipeline, is what a forced
+state has to be visible on.
+
+**Gates measured on this tree** — focused unit **3 files / 221 passed** (`boot.test.ts` **107** green with zero
+assertions edited, `renderer-setup.test.ts` 74, `debug-panel.test.ts` 40) · full unit **97 files / 2,333 tests**
+(DEV-001's 97 / 2,317 plus **+16**, exactly the 11 in `renderer-setup.test.ts` and the 5 in `debug-panel.test.ts`; no
+other case moved) · focused integration `test/patrol-boot-render.test.ts` **1 file / 8 passed** (AUTH-001's 4 plus 4) ·
+full integration **23 files / 157 tests** (DEV-001's 23 / 153 plus 4) · `apps/web` typecheck exit **0** · root
+`tsconfig.tests.json` typecheck exit **0** · `eslint .` — the whole `lint` script — exit **0** · content, assets, build,
+container and e2e **not run**: no content record or manifest row moved, `build` is fronted by `assets:sync`, which starts
+a server on this box, there is no `docker` CLI and no browser runner, and `deploy/**` is untouched. As in every row since
+CRWD-002, **`pnpm` is not installed here**: every gate above is vitest / tsc / eslint run directly out of
+`node_modules`, and that is precisely what the numbers claim.
+
+**Flagged, not decided (08:388)**: the chip element is built in `main.ts` (`mountAuthorityCue`) rather than in
+`index.html`/`styles.css`, following `mountSaveErrorLine`'s precedent for the same D-815 reason — so this piece of chrome
+is inline-styled, and if ARCH-005 moves shell markup into `index.html` it should travel with it (**F-2**). DEV-001's
+`patrol …` status line was left alone and a fuller `authority …` line added beside it rather than folded into it;
+merging the two is that row's owner's call (**F-5**). There is no "stop forcing" button, so a developer who forces
+`chase` reloads to get the system's own answer back — a report needs no rollback, but a fourth `auto` button may still be
+the right shape, and `DebugPanelControls`' shape is DEV-001's to change (**F-6**). And the packet's second clause — a
+developer can tell every state apart **on screen** — is met by the table and the marker and carried by 20 new tests, and
+has still never been looked at with eyes: no browser on this box (**F-4**). The human's `?debug=1` pass, forcing each of
+the three and watching the corner, the row and the walking monitor, is what closes it.
+
