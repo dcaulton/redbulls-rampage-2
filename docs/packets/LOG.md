@@ -2506,3 +2506,89 @@ drift later without someone deleting the wiring. What is genuinely open is the s
 list: nobody has watched it happen. Every gate this box can run is green on the committed tree — ten green rows
 above, the browser suite among them — yet the clause that makes this packet exist — a person sees the alarm go off — is
 carried by assertions about a DOM element's opacity. The human's `?debug=1` pass is what closes **F-6**.
+
+## CRWD-004 — the crowd finally says which kind of zero it is, and the chip refuses to vouch for the number the panel prints (branch `task/CRWD-004-legible-crowd`, cut from **`origin/main` at `6e56547`** — PRNK-005's merge, PR **#86**, and `origin/main`'s tip at cut time, so nothing here stacks on an unmerged branch and the PR base is plain **`main`**; code at **`250106c`** (5 files, +628/−45), the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`CRWD-004.md`](./CRWD-004.md) is a completion record written after the code)
+
+| Field | Value | Note |
+| --- | --- | --- |
+| Branch | `task/CRWD-004-legible-crowd` | AGENTS §1 |
+| Cut from | **`origin/main` at `6e56547`** — `Merge pull request #86 from dcaulton/task/PRNK-005-visible-prank-effect`, `origin/main`'s tip at cut time | PRNK-005's row said "`CRWD-004` has not started, so *the flash and the crowd watched being raised in one browser session* still waits on that row" — that dependency is now this row, and this row is the fourth of the wave's five |
+| Base verification | `git merge-base origin/main HEAD` = **`6e565477da4ed74ac6f1515a999c4317d3243d10`** = `origin/main`, and `git log --oneline origin/main..HEAD` is this row's commits and nothing else | PRNK-005's caveat still holds and is worse here: **local `main` is stale at `9505924` (PR #82), `[origin/main: behind 19]`**, so `git diff --name-only main...HEAD` walks back to #82 and is **not** the PR's diff. The no-touch list below is `git diff --name-status origin/main...HEAD`, which is what GitHub shows |
+| Code commit | **`250106c`** `feat(web): word the crowd's three zeroes apart, and prove the count is drawn [CRWD-004]` | 5 files, +628/−45; the branch's **only** code commit |
+| Docs commit | this record, [`CRWD-004.md`](./CRWD-004.md) and the tracker row | AGENTS §3 |
+| Remote | **pushed** — `git push -u origin task/CRWD-004-legible-crowd`; `git status -sb` shows the branch tracking its own remote branch, clean | AGENTS §1 step 4 |
+| PR | **not opened** — no `gh` CLI, no `GITHUB_TOKEN`; compare link and finished body handed over | AGENTS §1 "Known gap"; same for DEV-001, AUTH-004 and PRNK-005 |
+| Branch | **open, not merged** | agents never merge their own (08:426) |
+| Gate battery | all eight repo scripts on the committed tree — `test`, `test:integration`, `lint`, `typecheck`, `content:validate`, `assets:validate`, `build`, `test:e2e`, plus the two focused lanes | PRNK-005's set, re-run here; `docker:build` **not run** (no daemon, `deploy/**` untouched) |
+| Deviations from owned paths | **declared — DEV-1** — `apps/web/src/boot.ts`, `apps/web/src/main.ts`, `test/crowd-boot-render.test.ts`; `apps/web/src/debug-panel.ts` **not** touched | the packet's owned list names `renderer-setup.ts`, "the debug panel crowd line (extends DEV-001)" and the two docs paths |
+| No-touch clauses | all three held: nothing in `packages/content/json/**`, `packages/game-core/src/crowd/**` or `packages/shared/**` moved | the content gate (528 records unchanged) and the assets gate are the machine check |
+
+The wave's fourth row is the one the sequence describes in the fewest words — *"Make it obvious whether the crowd system
+has spawned anyone, and why it might be empty"* (`docs/ws7/01_sequence.md:164-165`) — and those few words hid the actual
+defect. The sequence's own diagnosis is the sharpest line in the section: *"A zero can mean 'no route authored', 'route
+authored but not yet spawned', or 'spawned but not drawn'"* (`:170-171`). The crowd had spent three packets reporting
+**two integers** and asking whoever read them to do the diagnosis. A zone that authored no `crowd` block, a zone whose
+arrival window had not opened, and a zone with a full crowd standing in it all reached a developer as either nothing at
+all — CRWD-001 deliberately suppressed the whole `crowd:` segment when the zone populated nobody, so a zone with no crowd
+had no row — or `crowd 0 of 0`, the string that reads as "a spawner ran and found nobody", which is precisely what
+CRWD-001's own comment said it must not imply. Two zeroes are different facts about different subsystems, and one pair of
+numbers cannot tell them apart.
+
+So the wording the sequence prescribed at `:175-177` is implemented literally — `crowd: none authored` (this row names
+the zone as well, since a stage that is empty should say which), `crowd: 0 of 6 (waiting)`, `crowd: 2 of 6` — and the
+packet's third reading, *"spawned but not drawn"*, is what the chip is for.
+
+The fix is therefore **one rule and one wording**, and the interesting half is where each fact is allowed to come from.
+`CrowdSystem#snapshot()` can never answer "was a crowd ever authored": its `target` is `0` for *nobody wanted* and `0`
+for *nobody authored*, and it has no word for the zone. So `boot.ts` answers that from `crowdSource !== null` — the
+block it resolved off the active zone record — and hands the verdict, not the raw pair, to the surfaces. The wording
+lives in `apps/web/src/renderer-setup.ts`, which is where this repository keeps "what the shell says about what it drew"
+(AUTH-004's authority table is the neighbour two functions down), and the overlay segment, the DEV panel's status row and
+the new chip all print the one string. The packet's second clause — a non-zero count corresponding to a visible entity —
+is the reason there is a chip at all: the row's `K` is `snapshot().live` **verbatim**, because a panel that quietly
+substituted the renderer's tally for the sim's would be the same fault wearing a different coat, while the chip's claim
+comes from `crowdDrawnCount`, the length of the very descriptor array the `createOrUpdateEntity` loop was built from. Two
+surfaces, two sources, and `crowdCueState` is the function that refuses to let them agree silently: a `present` verdict
+with nothing drawn is the red `missing` chip, and it prints `crowd ×0 of 4` so the size of the disagreement is on screen
+rather than in a console.
+
+### What the gates measured, on the committed tree
+
+| Gate | Result | Note |
+| --- | --- | --- |
+| **full e2e** | **26 passed (1.9 m), exit 0** | the browser lane DEV-001 opened and AUTH-004 widened; **no crowd spec**, so the exit gate's second half (`docs/ws7/01_sequence.md:189-190`, "asserted in a test **or** observable in the panel") is met by the test alone and the browser half of that OR is what **F-4** leaves open |
+| focused unit | **2 files / 201 passed, exit 0** | `renderer-setup.test.ts` **94** (AUTH-004's 74 + this row's **20**) and `boot.test.ts` **107**, the latter green with **zero assertions edited** |
+| full unit | **98 files / 2,370 tests, exit 0** | PRNK-005's 98 / 2,350 plus **+20**, in no new file, no other case moved |
+| focused integration | **1 file / 8, exit 0** | `test/crowd-boot-render.test.ts`: CRWD-001's 4 + CRWD-003's 2 + this row's 2 |
+| full integration | **24 files / 163, exit 0** | PRNK-005's 24 / 161 plus 2 |
+| `eslint .` | **exit 0** | no warning either |
+| typecheck | **exit 0** | every workspace project's `tsc --noEmit` plus root `tsconfig.tests.json`, which is the project that compiles the new integration cases |
+| `content:validate` | **exit 0** — 16 files, **528 records**, 0 errors, 3 warnings | the same three inherited `vfx.*` / `item.bottle_rocket` warnings; record count unmoved is the machine check on "no new crowd members" |
+| `assets:validate` | **exit 0** — 1 manifest, 5 entries, 0 errors | untouched lane |
+| web `build` | **exit 0** — `✓ built in 5.86s` | only the inherited 500 kB chunk warning |
+| `docker:build` | **not run** | no daemon on this box, `deploy/**` untouched |
+
+### What this row leaves to whom
+
+| Left | To whom | Why |
+| --- | --- | --- |
+| The PR | the human — compare link and finished body handed over | no `gh`, no token (AGENTS §1), and agents never merge their own (08:426) |
+| **F-4**, the human `?debug=1` watch of grey → amber → green | the human, in the same session PRNK-005 asked for | the browser suite passes with the chip mounted on every page and no spec asserting it; `#crowd-cue` is a new element nothing in `e2e/` looks at, so a regression that never mounts the chip is invisible there, and only a person can see the colour cross |
+| **F-1**, `RendererHandle#countEntities(prefix)` | Architecture | a renderer read-back is a seam across Architecture-owned code, and D-813 says a missing seam becomes a packet, not a quiet reach into a foreign module; until then the chip is honestly labelled "what the shell handed the renderer" |
+| **F-6**, the `waiting` chip is never rendered in a boot case | Architecture if a browser pass says it should | no fixture in `test/` boots a zone whose arrival window is still closed at the first painted frame, so amber lives only in unit cases; whether it is ever visible depends on where frame one lands inside the window |
+| **F-5**, the crowd `members` array is unbounded | the crowd lane (CRWD-005) | the row string is fine (`distinctBodyCount`/`bumps`); the payload grows with the crowd and is copied every frame |
+| **F-8**, the cue's two halves have different owners — the DOM node `main.ts` mounts, the text `renderer-setup.ts` writes | the panel lane, if it ever owns `apps/web/src/main.ts` | mount idempotency, `aria-hidden`, stacking and offset live in a file that does not know the cue exists; DEV-001's record already notes it owns `debug-panel.ts` / `main.ts` and has not taken the shell |
+| **F-8**, the tracker's DEV-001 / AUTH-004 / PRNK-005 rows still read "PR **not opened**" while `origin/main` now carries merges **#84**, **#85** and **#86** | a CLEAN row — flagged, not fixed (08:388) | this row owns only its own tracker line; the three above it are someone else's paperwork, and AGENTS §2 says a finding gets flagged rather than folded into a diff that happens to notice it |
+| `main` being 19 commits stale on this box | the human | PRNK-005 noticed 16; every row cut from `origin/main` since #82 is ahead of the local branch, and a PR base or a `main...HEAD` diff taken from `main` misleads |
+
+This row's shape is unusual for a debug-surface packet: most of its care went into *not* letting the surfaces agree with
+each other. AUTH-004 learned that lesson for the referee and this row inherited it — three surfaces that each call
+`handle.crowd.snapshot()` and re-word it locally will be subtly different by next week, and the crowd's history proves the
+readers cannot reconstruct the missing fact themselves. So there is one string, and it has an owner: `debugCrowdStatus()`
+so the panel cannot improvise, `crowdPresenceLine()` so the chip cannot, and `crowdDrawnCount` so the chip at least
+answers for something it can prove. The packet asked for legibility; what it got, plus the words, is a disagreement
+detector — the crowd's `K` is the sim's, the chip's `N` is the renderer's, and the moment they part, the cue goes red and
+says so out loud. **F-4** is the one clause this row cannot close from a terminal: the exit gate's OR
+(`docs/ws7/01_sequence.md:189-190`) is satisfied by the integration assertion, so nothing here is *blocked*, but nobody
+has stood in front of a browser and watched the crowd go grey → amber → green, and a debug surface nobody has read on the
+screen it is meant for is a claim, not a fact.
