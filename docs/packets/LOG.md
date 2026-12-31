@@ -2411,3 +2411,98 @@ developer can tell every state apart **on screen** — is met by the table and t
 has still never been looked at with eyes: no browser on this box (**F-4**). The human's `?debug=1` pass, forcing each of
 the three and watching the corner, the row and the walking monitor, is what closes it.
 
+## PRNK-005 — the fire alarm's visible named effect, on a branch, not opened (2026-12-30)
+
+| Field | Value | Note |
+| --- | --- | --- |
+| Branch | `task/PRNK-005-visible-prank-effect` | AGENTS §1 |
+| Cut from | **`origin/main` at `2435180`** — `Merge pull request #85 from dcaulton/task/AUTH-004-readable-authority-state`, which was `origin/main`'s tip at cut time (`git rev-parse origin/main` at cut), so **the PR base is plain `main`** and no prose has to explain a stack | AGENTS §1; the `AUTH-004` record below had to explain a branch-based stack, this one does not |
+| Base verification | `git merge-base origin/main HEAD` = **`24351803d3eb3ee33285e0823969de93457dc84e`** = `origin/main`, and `git log --oneline origin/main..HEAD` is this row's two commits and nothing else | the check DEV-001 recorded as pending, in CLEAN-003's and AUTH-004's one-line form — **but measured against `origin/main`, because local `main` is stale here: `main` = `9505924`, `[origin/main: behind 16]`**, so `git diff --name-only main...HEAD` on this box lists 26 files (it walks back to `9505924`) and is **not** the PR's diff; the no-touch list below is `git diff --name-status origin/main...HEAD`, which is also what GitHub will show |
+| Code commit | **`1c255ef`** `feat(web): give the fire alarm one visible named screen flash [PRNK-005]` | 7 files, +1,038/−11; the branch's **only** code commit |
+| Docs commit | this record, [`PRNK-005.md`](docs/packets/PRNK-005.md) and the tracker row | AGENTS §3 |
+| Remote | **pushed** — `git push -u origin task/PRNK-005-visible-prank-effect`, `[new branch]`, upstream set; `git status -sb` = `## task/PRNK-005-visible-prank-effect...origin/task/PRNK-005-visible-prank-effect`, clean | AGENTS §1 step 4 |
+| PR | **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box; the compare link and the finished body of §2 are the hand-over | AGENTS §1 "Known gap"; same for DEV-001 and AUTH-004 |
+| Branch | **open, not merged** | agents never merge their own (08:426) |
+| Worktree at ship | clean | |
+| Gate battery | `lint`, `typecheck`, `test`, `test:integration`, `content:validate`, `assets:validate`, `build` and `test:e2e` — all eight repo scripts, run on the committed tree | the `AUTH-004` row could only claim lint/typecheck/unit/integration and marked the rest **not run**; this row ran the whole set, and it is the `e2e` row inside it that answers this packet's own clause — see **F-6** |
+| Deviations from owned paths | **declared — F-1** — `apps/web/src/boot.ts`, `apps/web/src/main.ts`, new `test/fire-alarm-visible-effect.test.ts`; `debug-panel.ts` **not** touched | the packet's owned list names the alarm/prank wiring, a small new module, the panel's fire button and the two docs paths |
+
+The Wave 7 row is the third of the wave's five, and the first of them that is not a panel feature: `DEV-001` made the
+panel that can pull the alarm and `PRNK-003`/`PRNK-004` made the pull real — the executor, the `prank.effect` publish and
+the ten-second ring that blinks `prop.fire_alarm_1` and offers `authority.return` — and the sequence left this row the
+job of making the alarm **seen**: "Prank: pick one visual per prank. Heat/score move and nothing else does."
+(`docs/ws7/01_sequence.md:128`). **The packet's exit gate is a shared one** — press the panel's `fire` button and pull the
+in-game prompt and the *same* effect must appear — so the shape had to be one effect with one owner that both doors
+already reach, not a second route bolted onto the panel.
+
+The packet's Canon list ends with **D-802 "Debug panel is read-only except test triggers"**, and its Open questions are
+unusually sharp: *"Which visual? No decision number; Architecture holds the choice"* and *"Where does the effect live:
+`game-core` (as a system producing an effect record) or the web shell (rendering one)? If a new `FixedLoopSystem` is
+required, stop and re-scope."* **Answered, and the answer is the web shell — and no system was registered.**
+`packages/game-core` is renderer-agnostic and already produced the effect record; what was missing was a renderer. The
+effect therefore lives entirely in `apps/web`, driven by the wiring that PRNK-003 already pumps from the shell's frame
+loop, so `boot.ts`'s fixed-loop pin is untouched and `boot.test.ts`'s 107 cases are green with **zero assertions edited**
+(**F-5**). The choice of effect — one named, full-frame flash rather than screen-shake, particle burst or an on-canvas
+overlay — carries **no decision number**, which the packet itself flagged; it is recorded as the wave's unpinned choice
+in [`PRNK-005.md`](docs/packets/PRNK-005.md), taken from the sequence's own menu at
+`docs/ws7/01_sequence.md:134-145`, and it is **F-2**: see below for the decision this row's code cited by mistake.
+
+### What the gates measured, on the committed tree
+
+| Script, as the repo defines it | Result |
+| --- | --- |
+| `pnpm lint` → `eslint .` | exit **0** |
+| `pnpm typecheck` → `pnpm -r typecheck && pnpm typecheck:root` | exit **0** |
+| `pnpm test` → `vitest run --config vitest.config.ts` | **98 files / 2,350 passed** — AUTH-004's 97 / 2,333 plus **+1 file / +17 tests**, which is exactly the new `prank-effect-flash.test.ts` (11) and the 6 cases added to `fire-alarm-wiring.test.ts`; no other case moved |
+| Focused unit: `pnpm vitest run --config vitest.config.ts apps/web/src/prank-effect-flash.test.ts apps/web/src/fire-alarm-wiring.test.ts apps/web/src/boot.test.ts` | **3 files / 161 passed** = 11 new + 43 (37 inherited from PRNK-003 + 6 new) + `boot.test.ts`'s **107 with zero assertions edited**, which is the check that no `FixedLoopSystem` was added |
+| `pnpm test:integration` | **24 files / 161 passed** — AUTH-004's 23 / 157 plus this row's 4 |
+| Focused integration: `test/fire-alarm-visible-effect.test.ts test/fire-alarm-blink.test.ts` | **2 files / 8 passed** — the new file's 4 and PRNK-003's 4 untouched |
+| `pnpm content:validate` | exit **0** — 16 files / **528 records** / 0 errors / **3 warnings**, the inherited trio (`vfx.steam_burst`, `vfx.stink_cloud`, `item.bottle_rocket`); no content record moved |
+| `pnpm assets:validate` | exit **0** — 1 manifest / 5 entries / 0 errors / 0 warnings |
+| `pnpm build` → `pnpm assets:sync && pnpm --filter @rbr2/web build` | exit **0**, `✓ built in 7.13s` |
+| `pnpm test:e2e` → `playwright test` | **26 passed (2.1 m)**, exit **0** — `main.ts`'s new mount runs on every booting page and nothing regressed, but **no spec asserts the wash**: **F-6** |
+| `pnpm docker:build` | **not run** — no `docker` daemon here and `deploy/**` untouched |
+| `git show --name-only 1c255ef` | the seven files of the shipped set — three new (`prank-effect-flash.ts`, its test, `test/fire-alarm-visible-effect.test.ts`) and four edited (`fire-alarm-wiring.ts`, its test, `boot.ts`, `main.ts`); `docs/packets/**` and `PACKETS.md` move only in the docs commit |
+
+**What shipped, in one line each.** `apps/web/src/prank-effect-flash.ts` (new, 214 lines) is the effect and the layer:
+`FIRE_ALARM_FLASH_EFFECT_ID` = `prank_effect.fire_alarm_flash`, `FIRE_ALARM_FLASH_MS` = 300, a colour table keyed by
+effect id with a fallback so a prank nobody has styled is still visible, `stylePrankEffectFlashLayer` /
+`showPrankEffectFlash` / `hidePrankEffectFlash` / `prankEffectFlashState` so a test reads a wash instead of a call count,
+and `createPrankEffectFlashPort`, which turns a throwing layer into a `reportDegradation` rather than an exception inside
+the frame loop. `apps/web/src/fire-alarm-wiring.ts` (+87) is the timing: `flash` / `flashDurationMs` options,
+`flashing` / `flashRequests` on the status the panel and tests read, `requestFlash()` raised beside the lamp and the bell
+in `start()`, and `endFlash()` at the flash boundary of the game-time `update(deltaMs)` and again at `finish()` and
+`dispose()` — game-time on purpose, since a wash timed off a wall clock would expire under a cutscene that is still
+holding the bell, and a second pull inside a live wash extends the window instead of stacking a second wash.
+`apps/web/src/boot.ts` (+25) adds `BootOptions.prankEffectRoot?` and builds the port **only when a root arrives**, which
+is what keeps `environment: "node"` boots and layerless alarms exactly as they were; `apps/web/src/main.ts` (+33) mounts
+`#prank-effect-flash` before `boot()` so an alarm pulled on the opening beat has something to paint on. 11 + 6 unit cases
+and 4 integration cases, and the integration file is where the packet's exit gate is actually decided: the panel's
+`debugFirePrank` seam and the in-game prompt interaction raise **the same effect id on the same element**, and the
+layerless boot still alarms with lamp, bell and heat intact.
+
+### What this row leaves to whom
+
+| Item | Status | Note |
+| --- | --- | --- |
+| Owned-path deviation | **declared — F-1** | `boot.ts`, `main.ts` and a new `test/` file are outside the packet's list. The exit gate demands one effect shared by two doors, and a shared DOM layer can only be mounted where the shell boots (`main.ts` → `BootOptions` → `boot()`); the packet's "small new module under `apps/web/src/`" is `prank-effect-flash.ts`. `debug-panel.ts` deliberately **not** touched — DEV-001's `fire` button already runs the executor through `handle.debugFirePrank`, and a second button would have created the second effect path the sequence forbids |
+| `D-804` citation | **corrected in code, flagged here — F-2** | `docs/ws7/00_decisions.md:31` is D-804 "Existing glTF is the visual path when present", which is `VIS-001`'s. This row's code cited it in the flash's first-draft comments; the packet's own canon list is D-305 / D-306 / D-802, and the chosen effect is not glTF. Every comment in the shipped code now cites `docs/ws7/01_sequence.md:134-145` instead, and the flash carries **no** decision number — flagged so nobody later reads D-804 as endorsing it (08:388: flag, do not decide) |
+| Who owns the flash's length | **the shell, for now — F-3** | `FIRE_ALARM_FLASH_MS = 300` sits in the sequence's 200–400 ms band (`docs/ws7/01_sequence.md:138`) with `FireAlarmWiringOptions.flashDurationMs` as the per-caller override, because `packages/content/json` carries no duration field on any prank record. Authoring effect timing from content is a `packages/shared/**` record change — Architecture's, D-813 — and this row did not open it |
+| A second prank wanting a wash | **the seam exists; the second caller does not — F-4** | `prank-effect-flash.ts` is generic (colour by effect id, one mounted layer, `show(id)`/`hide()`), but its only caller is `FireAlarmWiring`. The next prank that wants one needs a seam in its own wiring — most plausibly `prank-wiring.ts`, PRNK-004's file — and that is that owner's call |
+| New `FixedLoopSystem` | **none — F-5** | No system, no new bus subscription, no handle field, no shared type; the wash rides PRNK-003's pump. `boot.test.ts`'s 107 cases green with zero assertions edited is the evidence |
+| Eyes on the flash | **open — F-6**, and it is the packet's own clause | 26/26 browser cases pass with the layer mounted on every booting page, and **not one asserts the wash**, so "visible, not something you read out of a log" rests on jsdom assertions. Screenshots and video are not attachable by an agent (08:178). The human pass: `?debug=1`, press `fire`, watch the frame wash ~300 ms while the prop blinks and the bell holds; then pull the station for real |
+| Panel wording coupling | **watcher — F-7** | The integration case asserts `debugFirePrank`'s answer contains `fired <prankId>` before it asserts the wash, so a future refusal cannot pass as a flash; the seam's wording is still DEV-001's to change and this case moves with it |
+| PR / review | **not opened** | no `gh`, no `GITHUB_TOKEN`; branch pushed, compare link and PR body handed over in the reply (AGENTS §1, §2) |
+| `08 §9` daily log entry | not written | **not done** — the same omission the previous three records carry |
+
+The Wave 7 cross-check the `AUTH-004` record asked for is now half-answerable from one branch: the alarm's effect exists
+and the panel can raise it, but `CRWD-004` has not started, so "the flash and the crowd watched being raised in one
+browser session" still waits on that row. Two things are worth saying plainly about what was decided here rather than
+discovered: the effect is **bounded** — it goes down at 300 ms, at the end of the ring, and at teardown, because a wash
+that rode the whole ten-second ring would be a different and worse effect, and the case that pins the 300 ms window is
+pinned to the shipped constant so retuning it has to be a deliberate edit; and it is **one path by construction, not by
+discipline** — both doors publish the same `prank.effect` event and exactly one listener flashes, so the exit gate cannot
+drift later without someone deleting the wiring. What is genuinely open is the smallest and most annoying item on the
+list: nobody has watched it happen. Every gate this box can run is green on the committed tree — ten green rows
+above, the browser suite among them — yet the clause that makes this packet exist — a person sees the alarm go off — is
+carried by assertions about a DOM element's opacity. The human's `?debug=1` pass is what closes **F-6**.
