@@ -1056,7 +1056,7 @@ describe("debug overlay", () => {
     expect(bootRig.panel()).toContain("fps 63"); // 1000 / 16ms frame
     expect(bootRig.panel()).toContain("step 16.0ms");
     expect(bootRig.panel()).toContain("frame 16.0ms  frames 1");
-    // Ten bus listeners by the time the loop is running: the cutscene manager subscribes to
+    // Twelve bus listeners by the time the loop is running: the cutscene manager subscribes to
     // `cutscene.requested` on construction (07:156's inbound event, CUT-001), CUT-002's BUSTED trigger
     // subscribes to `busted.started` (apps/web/src/cutscene-trigger.ts), PRNK-002's VFX sink subscribes to
     // `prank.effect` so an effect stage reaches the renderer's cue queue (D-744), BARK-001's audio dispatcher
@@ -1065,12 +1065,13 @@ describe("debug overlay", () => {
     // listener is a `CrowdSystem.onBump` port, not a bus subscription, and its dev key is a DOM listener, so
     // neither moves this count), PRNK-003's fire-alarm wiring subscribes to `prank.effect` for the lamp ring and the
     // witnessed-heat window (its loop seam is a direct call from BARK-001's dispatcher, and its lamp drive is a frame
-    // callback, so neither is a subscription), and
+    // callback, so neither is a subscription), PRNK-006's authority link subscribes to `prank.effect` for the shell-local
+    // reaction claim (it publishes nothing, so it is a listener and not a publisher), and
     // AUD-002's music director subscribes to all four of `audio.sfx` / `audio.music` / `prank.effect` /
-    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — seven subsystem listeners plus the director's four, which is why the
-    // count is eleven. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
+    // `prank.reacted` (`MUSIC_DIRECTOR_EVENTS`) — eight subsystem listeners plus the director's four, which is why the
+    // count is twelve. Nothing else at boot subscribes to the bus — the screen layer and the camera park are driven from
     // the frame pump, not from events.
-    expect(bootRig.panel()).toContain("listeners 11");
+    expect(bootRig.panel()).toContain("listeners 12");
     bootRig.stop();
     bootRig.handle.dispose();
   });
