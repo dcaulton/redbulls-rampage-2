@@ -131,6 +131,26 @@ export interface DebugPanelControls {
    * rule of its own, so a refused prank never looks like it ran.
    */
   firePrank(prankId: string): string;
+  /**
+   * The authority states the panel may force, read off the shell (`AUTHORITY_FORCE_STATES` in `boot.ts`), so the
+   * vocabulary stays the shell's and the panel cannot offer a state it would have to refuse. Optional, and
+   * deliberately so: this module imports nothing — it is the one DOM surface that unit-tests without a renderer,
+   * a physics world or a package alias — so the states arrive as plain strings rather than as a type shared with
+   * game-core. Omitted, the authority row explains itself instead of offering buttons that could only answer
+   * `refused`. AUTH-004.
+   */
+  authorityStates?(): readonly string[];
+  /**
+   * The state the screen is currently reporting, in words: `chase (forced) · char.generic_hall_monitor · route
+   * walking`. Printed verbatim, never reformatted — the panel has no idea what an authority state is.
+   */
+  authorityState?(): string;
+  /**
+   * Ask the shell to report the authority in `state` and get a one-line verdict back — `forced chase · …` or
+   * `refused: no authority on screen (chase)`. Printed verbatim, exactly as {@link firePrank}'s verdict is, so a
+   * refused force never looks like it happened. AUTH-004.
+   */
+  forceAuthorityState?(state: string): string;
   /** The status readout's content, one entry per line — `main.ts` reads patrol/crowd off the handle. */
   statusLines?(): readonly string[];
   /**
@@ -435,6 +455,7 @@ function addControlRows(panel: HTMLElement, doc: DebugPanelDocument, controls: D
   addHeatRow(panel, doc, controls);
   addScoreRow(panel, doc, controls);
   addPrankRow(panel, doc, controls);
+  addAuthorityRow(panel, doc, controls);
 }
 
 /**
@@ -521,6 +542,33 @@ function addPrankRow(panel: HTMLElement, doc: DebugPanelDocument, controls: Debu
   // Nothing to fire with is a disabled button, not a button that reports success: the pack failed to load or
   // the executor registered nothing, and a click could only answer `not_registered`.
   if (ids.length === 0) fire.setAttribute("disabled", "disabled");
+}
+
+/**
+ * Authority: one button per forceable state, and the state the shell reports right now (AUTH-004).
+ *
+ * The state list comes from {@link DebugPanelControls.authorityStates} rather than from a list written here, for
+ * the prank row's reason with a second name on it: the panel has no business deciding what an authority can be,
+ * and a trio hard-coded in the shell would still be offering buttons on the day the shared `AuthorityState` union
+ * grows, each one answered by a `refused`. With no seam at all — a handle from before AUTH-004 — the row prints
+ * `authority not reported` and offers nothing, the same rule as an empty prank registry: never a control that
+ * could only answer a refusal.
+ *
+ * The button prints the shell's verdict verbatim. Note what it is a verdict *about*: forcing changes what the
+ * shell reports, not what `AuthorityStateMachine` holds (see the seam's doc in `boot.ts`), so the row reads like
+ * the readout it is rather than like a switch that moved the monitor.
+ */
+function addAuthorityRow(panel: HTMLElement, doc: DebugPanelDocument, controls: DebugPanelControls): void {
+  const slotRow = addRow(panel, doc, "authority");
+  const states = controls.authorityStates?.() ?? [];
+  for (const state of states) {
+    addButton(slotRow.controls, doc, state, slotRow.outcome, () =>
+      controls.forceAuthorityState === undefined
+        ? "authority: no seam on this build"
+        : controls.forceAuthorityState(state),
+    );
+  }
+  slotRow.outcome.textContent = controls.authorityState?.() ?? "authority not reported";
 }
 
 /**

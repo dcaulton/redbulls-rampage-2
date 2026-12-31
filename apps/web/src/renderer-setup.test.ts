@@ -8,6 +8,8 @@ import {
   type PatrolRouteSnapshot,
 } from "@rbr2/game-core";
 import {
+  authorityEntityLabel,
+  authorityStateCue,
   characterFeetY,
   createRendererAdapter,
   crowdAssetIdFor,
@@ -17,6 +19,7 @@ import {
   crowdStanceFor,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
+  isAuthorityForceState,
   patrolAuthorityFor,
   patrolBlockForActiveZone,
   patrolBlockOf,
@@ -26,6 +29,7 @@ import {
   playerCameraFraming,
   playerCharacterAssetId,
   playerCharacterRenderEntity,
+  writeAuthorityCue,
   zonePropSourceFromRecords,
 } from "./renderer-setup";
 
@@ -1114,3 +1118,141 @@ describe("placeholder exterior", () => {
     expect(renderablesOf(rebuilt)).toBe(2);
   });
 });
+
+// --- AUTH-004: the authority state table and the chip it paints ------------------------------------ //
+
+/**
+ * AUTH-004 — the one table the corner chip and the debug panel both read.
+ *
+ * The state machine that decides `patrol → suspicious → chase` lives in game-core and this packet does not touch
+ * it; what lives at this seam is the *wording and the colour* of a state, plus the guard on the three names a
+ * developer may ask for. So these are tests about reading and naming, in two directions: does every state the
+ * shared contract has own a colour, and does an unknown name keep its own word instead of being shown as the
+ * nearest one? A table with a default-to-`patrol` branch would make a returning monitor look calm, which is the
+ * opposite of what the chip is for.
+ *
+ * The colour assertions are relational — states differ from each other, and the chip matches the table — rather
+ * than a transcription of hex values: retuning a colour is not a behaviour change, and a test that failed at every
+ * retune would tax the one knob this packet owns. What *is* pinned is the contract between the two functions —
+ * `writeAuthorityCue` paints what `authorityStateCue` says — because that is what keeps the chip and the panel row
+ * from telling two stories about the same click.
+ */
+describe("authority state table and cue (AUTH-004)", () => {
+  /** All `writeAuthorityCue` asks of an element: text, and the two colour properties it assigns. */
+  class CueElement {
+    textContent = "";
+    readonly style: { background: string; color: string } = { background: "", color: "" };
+  }
+
+  describe("isAuthorityForceState", () => {
+    it("accepts exactly the trio the panel is allowed to offer", () => {
+      expect(["patrol", "suspicious", "chase"].filter(isAuthorityForceState)).toEqual([
+        "patrol",
+        "suspicious",
+        "chase",
+      ]);
+    });
+
+    it("refuses the states it can report but cannot take", () => {
+      // `return` is a real `AuthorityState` with a colour of its own and `idle` is the route system's own word, so
+      // neither is junk — which is the point: the guard is the *reportable* trio, not "is this a word about
+      // authorities". A force is only honest while something downstream keeps claiming it, and a snapshot that
+      // cannot say `return` cannot keep a forced `return` honest.
+      const words = ["return", "idle", "", "PATROL", " chase", "attack", "forced"];
+      expect(words.filter(isAuthorityForceState)).toEqual([]);
+      // And the shapes a dev console hands back over an untyped seam stay refusals.
+      const shapes: unknown[] = [0, 1, NaN, {}, [], null, undefined];
+      expect(shapes.filter(isAuthorityForceState)).toEqual([]);
+    });
+  });
+
+  describe("authorityStateCue", () => {
+    it("raises a colour and a word of its own for every state the contract has", () => {
+      const cues = (["patrol", "suspicious", "chase", "return", "idle"] as const).map((state) =>
+        authorityStateCue(state),
+      );
+      expect(cues.map((cue) => cue.label)).toEqual(["patrol", "suspicious", "chase", "return", "idle"]);
+      // Five states, five colours: the ladder readable as temperature at a glance, with `return` — the state most
+      // likely to reach this seam when AUTH-002 lands — carrying its own rather than inheriting `patrol`'s calm.
+      expect(new Set(cues.map((cue) => cue.background)).size).toBe(5);
+    });
+
+    it("gives no-authority-at-all its own word and its own colour", () => {
+      // A zone that authored no patrol is not a monitor standing still, and the chip must not let the two look
+      // alike: `idle` is a body off its route, `none` is no body at all.
+      const none = authorityStateCue(null);
+      expect(none.label).toBe("none");
+      const colours = [
+        none.background,
+        authorityStateCue("idle").background,
+        authorityStateCue("patrol").background,
+      ];
+      expect(new Set(colours).size).toBe(3);
+    });
+
+    it("keeps an unregistered state's own word, and falls back to grey rather than to calm", () => {
+      // The table is keyed on the shared `AuthorityState`, so a state added there without a row here is the case
+      // worth planning for. The label stays truthful — the chip says the word the system used — and the fallback is
+      // `idle`'s grey, never `patrol`'s green, so an unregistered state can read only as "quiet, evidently", never
+      // as "nothing is happening".
+      const cue = authorityStateCue("flee" as never);
+      expect(cue.label).toBe("flee");
+      expect(cue.background).toBe(authorityStateCue("idle").background);
+    });
+  });
+
+  describe("writeAuthorityCue", () => {
+    it("paints the state word on the colour the table says", () => {
+      const chip = new CueElement();
+      writeAuthorityCue(chip as unknown as HTMLElement, { state: "chase", forced: false });
+      expect(chip.textContent).toBe("authority chase");
+      expect(chip.style.background).toBe(authorityStateCue("chase").background);
+      expect(chip.style.color).toBe(authorityStateCue("chase").foreground);
+    });
+
+    it("says out loud when the word is the panel's rather than the system's", () => {
+      // The reporting limit in the wording (D-803): a rehearsal must never be misread as a game state. The colour
+      // deliberately does not change as well — the colour belongs to the state, and `· forced` is the single marker
+      // that separates a report from a rehearsal, so one click does not move two things at once.
+      const chip = new CueElement();
+      writeAuthorityCue(chip as unknown as HTMLElement, { state: "chase", forced: true });
+      expect(chip.textContent).toBe("authority chase · forced");
+      expect(chip.style.background).toBe(authorityStateCue("chase").background);
+    });
+
+    it("overwrites the previous chip, so an empty zone cannot inherit the last zone's monitor", () => {
+      // Paint runs per rendered frame on a root that outlives zone changes, so the stale-chip failure is real: the
+      // alternative is a `chase` still glowing red after the player has walked into a zone with nobody in it.
+      const chip = new CueElement();
+      writeAuthorityCue(chip as unknown as HTMLElement, { state: "chase", forced: false });
+      writeAuthorityCue(chip as unknown as HTMLElement, { state: null, forced: false });
+      expect(chip.textContent).toBe("authority none");
+      expect(chip.style.background).toBe(authorityStateCue(null).background);
+      expect(chip.style.color).toBe(authorityStateCue(null).foreground);
+    });
+
+    it("drops the forced marker on the next paint, which is what makes a force reversible", () => {
+      // Nothing here has to be undone: the override is a fact about the report, so the frame after it is withdrawn
+      // reads as though the button was never pressed.
+      const chip = new CueElement();
+      writeAuthorityCue(chip as unknown as HTMLElement, { state: "suspicious", forced: true });
+      writeAuthorityCue(chip as unknown as HTMLElement, { state: "suspicious", forced: false });
+      expect(chip.textContent).toBe("authority suspicious");
+    });
+  });
+
+  describe("authorityEntityLabel", () => {
+    it("appends the forced state to the label the record was drawn with", () => {
+      // `patrolAuthorityFor` supplies the base — the record's own `displayName`, AUTH-001's rule that a body is
+      // labelled by its record — and this adds the developer's word to it, and nothing else.
+      expect(authorityEntityLabel("Hall Monitor", "chase")).toBe("Hall Monitor · chase");
+    });
+
+    it("changes nothing at all while nobody has pressed a button", () => {
+      // The default path byte-for-byte: on an untouched screen the override is null, so the per-frame descriptor
+      // carries exactly the label AUTH-001 shipped. This one line is what makes the force additive.
+      expect(authorityEntityLabel("Hall Monitor", null)).toBe("Hall Monitor");
+    });
+  });
+});
+

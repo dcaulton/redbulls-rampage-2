@@ -89,6 +89,40 @@ function mountSaveErrorLine(debugRoot: HTMLElement): HTMLElement {
 }
 
 /**
+ * The authority chip — the state word in the top-right corner, on the colour that means it (AUTH-004, D-803).
+ *
+ * Built here rather than added to `index.html`/`styles.css` because those two are Architecture-owned (D-815: a
+ * web-app PR touches neither), and this is precisely the piece of chrome a shell is meant to own: a developer
+ * readout no gameplay system reads. `mountSaveErrorLine` above is the same trick for the same reason.
+ *
+ * The element carries only placement; {@link writeAuthorityCue} in `renderer-setup.ts` owns the text and the
+ * colours, so the state→colour table lives once, next to the patrol readout that feeds it. `pointer-events: none`
+ * because it sits over the play space and must never eat a click meant for the canvas; `aria-live="polite"` so a
+ * screen reader hears the state *change* — safe because the writer leaves the DOM alone when the fact has not
+ * changed, which is what keeps this an announcement rather than a per-frame shout. z-index 75 puts it under
+ * `#interaction-prompt` (80) and the modals, above the world.
+ */
+function mountAuthorityCue(): HTMLElement {
+  const existing = document.getElementById("authority-cue");
+  if (existing !== null) return existing;
+  const chip = document.createElement("div");
+  chip.id = "authority-cue";
+  chip.setAttribute("aria-live", "polite");
+  Object.assign(chip.style, {
+    position: "fixed",
+    top: "0",
+    right: "0",
+    padding: "4px 8px",
+    font: "600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace",
+    borderBottomLeftRadius: "6px",
+    zIndex: "75",
+    pointerEvents: "none",
+  });
+  document.body.appendChild(chip);
+  return chip;
+}
+
+/**
  * Dev-only boot flags (`?renderer=`, `?quality=`, `?debug=`) are parsed in dev-flags.ts, which
  * a test can reach; `main.ts` runs `main()` on import, so nothing defined here can be.
  */
@@ -179,12 +213,24 @@ export function debugPanelControlsFor(handle: GameHandle): DebugPanelControls {
       if (fire === undefined) return `refused: not_wired (${prankId})`;
       return fire(prankId);
     },
+    // AUTH-004 (D-803): the authority row forwards the handle's debug seam, and — exactly as `firePrank` does —
+    // each of the three answers for a missing seam in the row's own words instead of throwing: `main.ts` cannot
+    // know whether the boot that produced this handle was built with it. Nothing is decided here — the state list,
+    // the current readout and the verdict all come from `boot.ts`, so the panel and the corner chip can never
+    // disagree about what state the game is in.
+    authorityStates: () => handle.debugAuthorityStates?.() ?? [],
+    authorityState: () => handle.debugAuthorityState?.() ?? "authority not reported",
+    forceAuthorityState: (state: string): string =>
+      handle.debugForceAuthorityState?.(state) ?? `refused: not_wired (${state})`,
     statusLines: () => {
       const crowd = handle.crowd.snapshot();
       return [
         `heat ${handle.heat.value} (${handle.heat.level})`,
         `score ${handle.score.value()}`,
         `patrol ${handle.patrol.live ? handle.patrol.state : "none"}`,
+        // The full authority readout, refreshed on the panel's own poll rather than on click — the chip is the
+        // at-a-glance version, this is the one that names the body and which leg of the route it is on.
+        `authority ${handle.debugAuthorityState?.() ?? "not reported"}`,
         `crowd ${crowd.live} of ${crowd.target} · ${crowd.distinctBodyCount} bodies · ${crowd.bumpCount} bumps`,
       ];
     },
@@ -199,6 +245,9 @@ async function main(): Promise<void> {
   // `?debug=` default — CORE-003 moved that decision into `boot()`, where the loaded envelope can outrank the flag.
   const saveErrorLine = mountSaveErrorLine(dom.debugRoot);
   dom.debugRoot.hidden = true;
+  // AUTH-004: the corner chip exists before boot for the same reason the save-error line does — boot paints it from
+  // the first rendered frame, and an element created after `boot()` resolved would leave the opening beats blank.
+  const authorityCue = mountAuthorityCue();
 
   try {
     const handle = await boot({
@@ -233,6 +282,8 @@ async function main(): Promise<void> {
       contentCues: SHIPPED_CUES,
       debugRoot: dom.debugRoot,
       debugErrorRoot: saveErrorLine,
+      // AUTH-004 (D-803): the element boot paints the authority state onto, every rendered frame.
+      authorityCueRoot: authorityCue,
       rendererNoticeRoot: dom.rendererNotice,
       ...(flags.forceBackend !== undefined ? { forceBackend: flags.forceBackend } : {}),
       ...(flags.requestedQualityTier !== undefined

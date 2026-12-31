@@ -28,7 +28,7 @@ import type { SaveEnvelope } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
-import { patrolBlockOf } from "../apps/web/src/renderer-setup";
+import { authorityStateCue, patrolBlockOf } from "../apps/web/src/renderer-setup";
 
 /** A content record as `main.ts` hands it to `boot()` — unvalidated data, deliberately. */
 type ContentRecord = Record<string, unknown>;
@@ -111,9 +111,24 @@ interface Rig {
   readonly handle: GameHandle;
   readonly renderer: MockRenderer;
   readonly overlay: { textContent: string };
+  /** The corner chip `paintAuthorityCue` writes every rendered frame (AUTH-004). */
+  readonly chip: CueChip;
   /** Drive exactly one animation frame — one fixed tick at this step. */
   frame(): void;
 }
+
+/**
+ * The corner chip's element — the div `main.ts` owns in the browser, stood in for by its `node` twin.
+ *
+ * AUTH-004's writer assigns `textContent` and two colours and touches nothing else, so this is the whole surface a
+ * test can read off the chip, and no DOM is needed to read it. Handing every boot a chip also keeps the per-frame
+ * paint honest in the AUTH-001 cases: a writer that threw on an empty zone would throw here, in every test.
+ */
+function cueChip(): { textContent: string; style: { background: string; color: string } } {
+  return { textContent: "", style: { background: "", color: "" } };
+}
+
+type CueChip = ReturnType<typeof cueChip>;
 
 const booted: GameHandle[] = [];
 
@@ -179,12 +194,14 @@ function patrolZoneOf(pack: Pack): string {
  */
 async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
   const overlay = { textContent: "" };
+  const chip = cueChip();
   const renderer = new MockRenderer("webgl2", "medium");
 
   const handle = await boot({
     canvas: {} as unknown as HTMLCanvasElement,
     overlayRoot: {} as unknown as HTMLElement,
     debugRoot: overlay as unknown as HTMLElement,
+    authorityCueRoot: chip as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
     ...(savedZoneId === undefined ? {} : { storage: saveInZone(savedZoneId) }),
@@ -212,6 +229,7 @@ async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
     handle,
     renderer,
     overlay,
+    chip,
     frame(): void {
       const next = pending;
       if (!next) throw new Error("driver loop stopped requesting frames");
@@ -477,4 +495,167 @@ describe("AUTH-001 — a zone that names no patrol draws nobody", () => {
     const line = rig.handle.report.messages.find((message) => message.startsWith("patrol: ")) ?? "";
     expect(line).toContain("none authored");
   });
+});
+
+// --- AUTH-004: the panel's force control moves the reports, not the game ---------------------------- //
+
+/**
+ * AUTH-004 — the claim the packet exists for, asserted where a patrol is actually alive.
+ *
+ * `apps/web/src/debug-panel.test.ts` proves the panel renders whatever states the shell offers and prints the
+ * shell's verdict verbatim; `apps/web/src/renderer-setup.test.ts` proves the state table and the chip writer.
+ * Neither can prove the half that matters: that pressing `chase` changes what the shell *reports* and nothing the
+ * game reads. That needs the real `startGame` closure driving a real `PatrolRouteSystem` along a real leg, which
+ * needs a pack — so it lives here, beside AUTH-001's patrol, and not in `boot.test.ts`, whose default fixture
+ * authors no `patrol` block and therefore could only ever exercise the refusals.
+ *
+ * `SHORT_LEG` rather than the shipped pack, for the reason the wait test above gives: 1.2 m at 1.2 m/s is live and
+ * mid-stride within ten frames. A monitor caught between waypoints is the body whose id, mesh and transform a
+ * button labelled `chase` must be shown not to touch — one parked on a waypoint could have been put there by
+ * either story.
+ */
+describe("AUTH-004 — what the shell reports about an authority", () => {
+  it("offers the reportable trio and puts state, claimant and leg on one line", async () => {
+    const rig = await bootPack(SHORT_LEG);
+    rig.frame();
+
+    // The offer is the shell's policy, not the pack's: the three states a patrol snapshot can carry today, in the
+    // order the panel lists them. When AUTH-002 widens the *machine*, widening this trio is the only edit the
+    // button row needs — which is why the row is built from this list instead of being written out in the panel.
+    expect(rig.handle.debugAuthorityStates?.()).toEqual(["patrol", "suspicious", "chase"]);
+
+    // One line, three facts, because the exit test is a developer telling the states apart at a glance: which state
+    // is claimed, whether the machine or the panel claimed it, and which body on which leg the claim rides on. The
+    // id and the activity word are the system's own vocabulary, not a paraphrase of it.
+    const line = rig.handle.debugAuthorityState?.() ?? "";
+    expect(line).toMatch(/^patrol · char\.patrol_authority · route (walking|idle)$/);
+    // Unforced, so nothing on it is labelled a rehearsal — the marker only ever arrives with an override.
+    expect(line).not.toContain("forced");
+
+    // The corner chip says the same fact in fewer words, on the colour the shared table gives that state. One table
+    // for both surfaces, so the chip and the panel row cannot drift apart.
+    expect(rig.chip.textContent).toBe("authority patrol");
+    expect(rig.chip.style.background).toBe(authorityStateCue("patrol").background);
+    expect(rig.chip.style.color).toBe(authorityStateCue("patrol").foreground);
+  });
+
+  it("moves the reports, and only the reports, when the panel forces chase", async () => {
+    const rig = await bootPack(SHORT_LEG);
+    for (let frame = 0; frame < 10; frame += 1) rig.frame();
+
+    // Ten ticks in, the monitor is mid-stride — walking, between the waypoints, not standing on one. Everything
+    // below is read twice, before and after the click, so the diff is the click's and nobody else's.
+    const before = rig.handle.patrol.snapshot();
+    expect(before.activity).toBe("walking");
+    const beforeWrite = writesFor(rig.renderer, STAGE_AUTHORITY_ID).at(-1)!;
+    // Labelled by its record the way AUTH-001 draws it, with nothing appended.
+    expect(String(beforeWrite.debugLabel)).toBe("Hall Monitor");
+    expect(rig.chip.textContent).toBe("authority patrol");
+    const overlayBefore = authoritiesSegment(rig.overlay);
+
+    const verdict = rig.handle.debugForceAuthorityState?.("chase") ?? "";
+    // A sentence in the row it belongs to, naming its own limit — `debugFirePrank`'s verdict convention, so the
+    // boundary reads the same way from either row. "(no transition, no events)" is the promise made where a
+    // developer will actually read it rather than in a document they will not.
+    expect(verdict).toContain("forced chase");
+    expect(verdict).toContain(STAGE_AUTHORITY_ID);
+    expect(verdict).toContain("reporting only");
+
+    rig.frame();
+
+    // 1 · what the developer is shown: chip, panel line and overlay segment all moved, and all three say so.
+    expect(rig.chip.textContent).toBe("authority chase · forced");
+    expect(rig.chip.style.background).toBe(authorityStateCue("chase").background);
+    expect(rig.handle.debugAuthorityState?.() ?? "").toContain("chase (forced)");
+    expect(authoritiesSegment(rig.overlay)).toBe(`authorities: ${STAGE_AUTHORITY_ID} walking · forced chase`);
+    expect(authoritiesSegment(rig.overlay)).not.toBe(overlayBefore);
+
+    // 2 · what the game holds. `state` is precisely the field the chip now claims is `chase`, and it never moved —
+    // the strongest containment read this seam can give. `route.ts` owns it, the ladder in
+    // `packages/game-core/src/authorities/state-machine.ts` is what is meant to change it (AUTH-002), and a debug
+    // button is neither.
+    const after = rig.handle.patrol.snapshot();
+    expect(after.state).toBe("patrol");
+    expect(after.live).toBe(true);
+    // Same body, same leg, same turn count, same authored speed — and still covering ground at it. "No chase
+    // movement" is not observable as an absence, so it is asserted as the presence of the authored walk.
+    expect(after.entityId).toBe(before.entityId);
+    expect(after.activity).toBe(before.activity);
+    expect(after.waypointIndex).toBe(before.waypointIndex);
+    expect(after.targetIndex).toBe(before.targetIndex);
+    expect(after.direction).toBe(before.direction);
+    expect(after.turns).toBe(before.turns);
+    expect(after.speedMps).toBe(before.speedMps);
+    expect(after.position.z).toBeGreaterThan(before.position.z);
+
+    // 3 · what the renderer was told: one authority entity (D-748), its own record as its mesh (D-734), the
+    // snapshot's own point — and exactly one field changed, the debug label. `render-three` registers labels but
+    // ships no sprite pipeline, and `RenderEntity.color` paints built primitives rather than a glTF rig's
+    // materials, so the label is the seam an inspector or a future label pipeline reads. The tinted, doubled or
+    // lunging monitor the packet's falsifier warns about fails here.
+    expect(entityIds(rig.renderer).filter((id) => id === STAGE_AUTHORITY_ID)).toHaveLength(1);
+    expect(entityIds(rig.renderer).filter((id) => id.startsWith("patrol."))).toEqual([]);
+    const afterWrite = writesFor(rig.renderer, STAGE_AUTHORITY_ID).at(-1)!;
+    expect(afterWrite.primitive).toEqual({ kind: "mesh", meshId: STAGE_AUTHORITY_ID });
+    expect(afterWrite.transform.position).toEqual({
+      x: after.position.x,
+      y: after.position.y,
+      z: after.position.z,
+    });
+    expect(String(afterWrite.debugLabel)).toBe("Hall Monitor · chase");
+  });
+
+
+  it("refuses a word outside the trio, and answers it before it looks at the zone", async () => {
+    const rig = await bootPack(SHORT_LEG);
+    rig.frame();
+    const line = rig.handle.debugAuthorityState?.() ?? "";
+    const chip = rig.chip.textContent;
+    const snapshot = rig.handle.patrol.snapshot();
+
+    // Two refusals because there are two fixes: retype the word, or go stand where there is an authority. One
+    // blended `refused` would send a developer hunting for a typo when the street is simply empty — and it would
+    // read the same for both, which is how `debugFirePrank`'s refusals were designed and why these match it.
+    expect(rig.handle.debugForceAuthorityState?.("chace")).toBe("refused: not_an_authority_state (chace)");
+    // `return` is the pointed one. It is a real `AuthorityState`, and the shell can even draw it — what it cannot
+    // do is take it: nothing downstream claims that state yet, so a `return` button would report a ladder rung the
+    // systems do not have. The guard is the reportable trio, not "is this a word about authorities".
+    expect(rig.handle.debugForceAuthorityState?.("return")).toBe("refused: not_an_authority_state (return)");
+    expect(rig.handle.debugForceAuthorityState?.("")).toBe("refused: not_an_authority_state ()");
+
+    // A refusal is inert by construction — nothing is consulted, so nothing can have changed. Read the three
+    // surfaces again rather than trusting the string.
+    expect(rig.handle.debugAuthorityState?.() ?? "").toBe(line);
+    expect(rig.chip.textContent).toBe(chip);
+    expect(rig.handle.patrol.snapshot()).toEqual(snapshot);
+  });
+
+  it("offers the trio over an empty street and refuses to invent an authority", async () => {
+    const rig = await bootPack(NO_PATROL);
+    for (let frame = 0; frame < 10; frame += 1) rig.frame();
+
+    // The offer never depends on content — which is exactly the trap: three live buttons over a zone that authored
+    // nobody. The answer is the second kind of refusal, and it names itself.
+    expect(rig.handle.debugAuthorityStates?.()).toEqual(["patrol", "suspicious", "chase"]);
+    expect(rig.handle.debugAuthorityState?.() ?? "").toBe("none (no authority on screen)");
+    expect(rig.handle.debugForceAuthorityState?.("chase")).toBe("refused: no authority on screen (chase)");
+
+    // The chip is honest on the same frame: `none`, in its own colour, rather than the last state it happened to
+    // be shown. A stale `chase` glowing over an empty hall is the failure a per-root `textContent` assignment
+    // prevents, and it is worth an assertion because the root outlives every zone change.
+    expect(rig.chip.textContent).toBe("authority none");
+    expect(rig.chip.style.background).toBe(authorityStateCue(null).background);
+    expect(authoritiesSegment(rig.overlay)).toBe("authorities: none");
+
+    // And nothing on screen moved either: with no `patrol` block the record keeps the placement PLY-005 mounted it
+    // at, nine metres off a route it never walks — the same read AUTH-001's inert test makes, now after a click.
+    const placement = packPlacement(NO_PATROL, STAGE_AUTHORITY_ID);
+    expect(placement).not.toBeNull();
+    for (const write of writesFor(rig.renderer, STAGE_AUTHORITY_ID)) {
+      expect(Number(write.transform.position.z)).toBeCloseTo(placement!.z, 6);
+    }
+    expect(entityIds(rig.renderer).filter((id) => id.startsWith("patrol."))).toEqual([]);
+  });
+
+
 });
