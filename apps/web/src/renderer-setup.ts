@@ -530,7 +530,6 @@ export function crowdStanceFor(
   return null;
 }
 
-
 /**
  * One render entity per live crowd member, re-described every frame (CRWD-001, decisions D2 / SC-7 / F-3).
  *
@@ -582,6 +581,171 @@ export function crowdCharacterEntities(
       debugLabel: member.id,
     };
   });
+}
+
+/* ---------------------------------------------------------------------------
+ * CRWD-004: the one statement of "how many of the crowd are there, and why is
+ * that the number".
+ *
+ * `CrowdSystem#snapshot()` answers "how many" with two integers, and the same `live: 0` sits behind three
+ * different situations: a zone that authors no `crowd` block at all, a zone whose students have not arrived
+ * yet, and — before the loop's first tick — a crowd that exists on paper only. A row that prints
+ * `crowd: 0 of 0` for all three tells a developer nothing, which is this packet. So the verdict is computed
+ * from three facts rather than one, and every surface that reports the crowd — `boot.ts`'s `crowd:` overlay
+ * segment and `main.ts`'s DEV status row — renders it through {@link crowdPresenceLine}, because two places
+ * that describe one state are two places that can disagree (AUTH-004's shape, inverted: there the fix was to
+ * stop comparing two numbers, here it is to stop wording one number twice).
+ *
+ * `apps/web` owns this because it is the surface that can answer "is it drawing them?" — the half game-core's
+ * headless vitest lane can see neither the sim's intent nor the renderer's entities.
+ * --------------------------------------------------------------------------- */
+
+/** The three — and only three — answers to "where is the crowd?". */
+export type CrowdPresenceVerdict = "none-authored" | "waiting" | "present";
+
+/**
+ * Everything {@link crowdPresenceLine} is allowed to know: the snapshot's own numbers, plus the one fact the
+ * snapshot does not carry.
+ *
+ * `live`, `target`, `distinctBodyCount` and `bumpCount` are `CrowdSystem#snapshot()`'s fields passed through
+ * untouched — the line is never allowed to count, only to word. `authored` and `zoneId` come from the source
+ * `boot.ts` resolved (`crowdBlockOf(zone, …)`), because whether the zone asked for a crowd at all is not in
+ * the snapshot: its `target` reads `0` both for "this zone authors no crowd" and for "this zone authored
+ * nobody", and the row says `none authored` for either — the boot line already separates the two.
+ */
+export interface CrowdPresenceFacts {
+  /** Whether the active zone's pack record carried a usable `crowd` block. */
+  readonly authored: boolean;
+  /** The active zone's id, so an empty readout names the stage it is empty on. */
+  readonly zoneId: string;
+  /** `snapshot().live`. */
+  readonly live: number;
+  /** `snapshot().target` — the zone's population target, and `0` exactly when nobody is wanted. */
+  readonly target: number;
+  /** `snapshot().distinctBodyCount` — bodies the live members are actually wearing. */
+  readonly distinctBodyCount?: number;
+  /** `snapshot().bumpCount` — cumulative crowd-on-player contact episodes (CRWD-003). */
+  readonly bumpCount?: number;
+}
+
+/**
+ * Which of the packet's three situations the facts describe.
+ *
+ * Counted members outrank the reason a zone is empty: a crowd standing there is a crowd standing there,
+ * whatever its target claims. `CrowdSystem` keeps `live <= target` (`releaseDueMembers` refuses to pass it),
+ * so that ordering only ever matters for a fabricated zone — and the honest reading of "one student walking
+ * in a zone that wants none" is the student, not the zero.
+ */
+export function crowdPresenceVerdict(facts: CrowdPresenceFacts): CrowdPresenceVerdict {
+  if (facts.live > 0) return "present";
+  if (!facts.authored || facts.target <= 0) return "none-authored";
+  return "waiting";
+}
+
+/**
+ * The single line every crowd readout prints — `none authored for zone.x`, `0 of 6 (waiting)`, `2 of 6`.
+ *
+ * The `K` in the `K of N` form is `facts.live`, verbatim: the number a developer reads is the number the sim
+ * reported, never a renderer tally, because "the panel says two, the sim says six" would be the same fault
+ * wearing a different coat. The prefix is the caller's — the overlay and the panel both write `crowd: `, and
+ * neither words the body.
+ *
+ * The `none-authored` case names the zone and stops: an empty zone has no count and no bodies to describe,
+ * and a `0 of 0 · 0 bodies` would be the `· 0 bodies` suppression CRWD-002 argued for, printed twice over.
+ */
+export function crowdPresenceLine(facts: CrowdPresenceFacts): string {
+  const verdict = crowdPresenceVerdict(facts);
+  const parts: string[] = [
+    verdict === "none-authored"
+      ? `none authored for ${facts.zoneId}`
+      : verdict === "waiting"
+        ? `0 of ${String(facts.target)} (waiting)`
+        : `${String(facts.live)} of ${String(facts.target)}`,
+  ];
+  // CRWD-002's and CRWD-003's suffixes, worded and suppressed exactly as before this packet moved them here:
+  // a counter at zero stays off the row rather than reading as a fault. The bodies suffix is gated on
+  // `present` because a crowd of nothing is wearing nothing — `distinctBodyCount` counts what is live.
+  if (verdict === "present" && (facts.distinctBodyCount ?? 0) > 0) {
+    parts.push(`${String(facts.distinctBodyCount)} bodies`);
+  }
+  if ((facts.bumpCount ?? 0) > 0) parts.push(`${String(facts.bumpCount)} bumps`);
+  return parts.join(" · ");
+}
+
+/** What {@link writeCrowdCue} is claiming — a claim about pixels, not about the sim. */
+export type CrowdCueState = "present" | "missing" | "waiting" | "none";
+
+/**
+ * The cue's inputs: what the sim says is there, and what the last rendered frame actually handed the renderer.
+ *
+ * `drawnCount` is the length of {@link crowdCharacterEntities}'s output for the frame just drawn — the same
+ * descriptor list the `createOrUpdateEntity` calls were made from, so "at least one entry in that list" is
+ * what {@link CrowdCueState} `"present"` means. `null` means no crowd frame has been drawn yet, which reads
+ * as zero drawn; the cue is written on the first rendered frame, so a healthy boot never shows that reading.
+ */
+export interface CrowdCueFacts {
+  readonly presence: CrowdPresenceFacts;
+  readonly drawnCount: number | null;
+}
+
+/**
+ * The cue's state: the cross-check itself, and the tripwire for the packet's falsifier.
+ *
+ * `"missing"` is the case that cannot happen and must not be quiet about it: the sim counts members while the
+ * last rendered frame handed the renderer no `crowd.*` descriptor for them. The boot loop builds one descriptor
+ * per member unconditionally, so the only routes here are a future frame loop that skips the crowd writes, or a
+ * crowd that stopped being described after a D-714 adapter swap.
+ *
+ * `"waiting"` and `"none"` split the two empty readings with the same verdict the line uses, so the chip agrees
+ * with the row beside it instead of inventing a third opinion.
+ */
+export function crowdCueState(facts: CrowdCueFacts): CrowdCueState {
+  const verdict = crowdPresenceVerdict(facts.presence);
+  if (verdict === "present") return (facts.drawnCount ?? 0) > 0 ? "present" : "missing";
+  return verdict === "waiting" ? "waiting" : "none";
+}
+
+/** The cue's palette: green only when entities were drawn, red only when they should have been. */
+const CROWD_CUE_COLOURS: Record<CrowdCueState, { readonly text: string; readonly background: string }> = {
+  present: { text: "#052012", background: "#79d996" },
+  missing: { text: "#fff2f0", background: "#c2361f" },
+  waiting: { text: "#241a00", background: "#f6c344" },
+  none: { text: "#9a9a9a", background: "#2a2a2a" },
+};
+
+/** The cue's text: a drawn count when there is one, and the state's name when there is not. */
+function crowdCueLabel(state: CrowdCueState, facts: CrowdCueFacts): string {
+  if (state === "present") return `crowd ×${String(facts.drawnCount ?? 0)}`;
+  // Red, and it names the count it is contradicted by — a developer should not have to open the console to
+  // find out how big the disagreement is.
+  if (state === "missing") return `crowd ×0 of ${String(facts.presence.live)}`;
+  return state === "waiting" ? "crowd waiting" : "crowd none";
+}
+
+/**
+ * Paints the crowd presence cue: the chip that answers "is it drawing them?" beside the line that answers
+ * "how many?".
+ *
+ * The cue deliberately does not restate the line's number as its own evidence. Its state is derived from the
+ * renderer's descriptor list, so the pair reads "two, and they are drawn" or "two, and they are not" without
+ * either source being asked to vouch for the other — the split {@link writeAuthorityCue} uses, with the second
+ * source being `apps/web`'s own render writes rather than a second subsystem.
+ *
+ * Like {@link writeAuthorityCue} this is a labelled DOM element `main.ts` mounts — not a
+ * `DevFlags.debugOverlays` visualisation, which draws and has nothing to say — because `apps/web`'s test lane is
+ * headless and `renderer-setup.ts`'s rule has always been to be handed the surface rather than to own it.
+ *
+ * The root is written, never replaced: same one-property rule as {@link writeAuthorityCue}.
+ */
+export function writeCrowdCue(root: HTMLElement, facts: CrowdCueFacts): void {
+  const state = crowdCueState(facts);
+  root.textContent = crowdCueLabel(state, facts);
+  const colours = CROWD_CUE_COLOURS[state];
+  // The same two properties, in the same camelCase house style, as {@link writeAuthorityCue} three functions
+  // down — both chips are `main.ts`-mounted and read by eye, and a writer that sets `background-color` on one and
+  // `background` on the other is a difference with no reason behind it.
+  root.style.color = colours.text;
+  root.style.background = colours.background;
 }
 
 /**

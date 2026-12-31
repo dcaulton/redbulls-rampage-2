@@ -124,6 +124,40 @@ function mountAuthorityCue(): HTMLElement {
 }
 
 /**
+ * The crowd presence chip — "are the crowd the panel counts actually being drawn?" (CRWD-004).
+ *
+ * Built here for {@link mountAuthorityCue}'s reason: `index.html` and `styles.css` are Architecture's (that
+ * function's note is the precedent), and a developer readout no gameplay system reads is exactly the chrome a
+ * shell owns. It sits directly under the authority chip rather than in a new corner, because the two are read as
+ * one pair — a state word and a presence claim — and two chips in the same corner stack into one readout.
+ *
+ * The element carries only placement; {@link writeCrowdCue} in `renderer-setup.ts` owns the text and the colours,
+ * so the "drawn / not drawn / waiting / none" table lives once, beside the crowd line that feeds it.
+ * `pointer-events: none` for the authority chip's reason. `aria-hidden` rather than `aria-live`, the way
+ * PRNK-005's flash layer is: the writer refreshes the count every rendered frame, so announcing it would be a
+ * per-frame shout rather than the change-announcement AUTH-004's chip gets from leaving the DOM alone.
+ */
+function mountCrowdCue(): HTMLElement {
+  const existing = document.getElementById("crowd-cue");
+  if (existing !== null) return existing;
+  const chip = document.createElement("div");
+  chip.id = "crowd-cue";
+  chip.setAttribute("aria-hidden", "true");
+  Object.assign(chip.style, {
+    position: "fixed",
+    top: "28px",
+    right: "0",
+    padding: "4px 8px",
+    font: "600 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace",
+    borderBottomLeftRadius: "6px",
+    zIndex: "74",
+    pointerEvents: "none",
+  });
+  document.body.appendChild(chip);
+  return chip;
+}
+
+/**
  * The screen flash — the fire alarm's one visible effect (PRNK-005, `docs/ws7/01_sequence.md:134-145`).
  *
  * Built here for `mountAuthorityCue`'s reason, stated twice now because it is how this app gains chrome: `index.html`
@@ -248,18 +282,21 @@ export function debugPanelControlsFor(handle: GameHandle): DebugPanelControls {
     authorityState: () => handle.debugAuthorityState?.() ?? "authority not reported",
     forceAuthorityState: (state: string): string =>
       handle.debugForceAuthorityState?.(state) ?? `refused: not_wired (${state})`,
-    statusLines: () => {
-      const crowd = handle.crowd.snapshot();
-      return [
-        `heat ${handle.heat.value} (${handle.heat.level})`,
-        `score ${handle.score.value()}`,
-        `patrol ${handle.patrol.live ? handle.patrol.state : "none"}`,
-        // The full authority readout, refreshed on the panel's own poll rather than on click — the chip is the
-        // at-a-glance version, this is the one that names the body and which leg of the route it is on.
-        `authority ${handle.debugAuthorityState?.() ?? "not reported"}`,
-        `crowd ${crowd.live} of ${crowd.target} · ${crowd.distinctBodyCount} bodies · ${crowd.bumpCount} bumps`,
-      ];
-    },
+    statusLines: () => [
+      `heat ${handle.heat.value} (${handle.heat.level})`,
+      `score ${handle.score.value()}`,
+      `patrol ${handle.patrol.live ? handle.patrol.state : "none"}`,
+      // The full authority readout, refreshed on the panel's own poll rather than on click — the chip is the
+      // at-a-glance version, this is the one that names the body and which leg of the route it is on.
+      `authority ${handle.debugAuthorityState?.() ?? "not reported"}`,
+      // CRWD-004: boot's words, not a second formatting of `crowd.snapshot()` beside them. The row used to print
+      // `crowd 0 of 0 · 0 bodies · 0 bumps` for a zone that authored nobody and `crowd 0 of 6 · …` for one whose
+      // students had not arrived, which asked the reader to tell "never" from "not yet" out of two integers. It
+      // now says `crowd: none authored for zone.x`, `crowd: 0 of 6 (waiting)` or `crowd: 2 of 6 · 3 bodies` — the
+      // same `crowdPresenceLine` the `crowd:` overlay segment prints, so the two readouts cannot drift, and the
+      // count in it stays `snapshot().live` rather than becoming a panel-side tally.
+      `crowd: ${handle.debugCrowdStatus()}`,
+    ],
   };
 }
 
@@ -277,6 +314,10 @@ async function main(): Promise<void> {
   // PRNK-005: the flash layer exists before boot for the same reason — an alarm pulled on the opening beat must have
   // something to paint on, and a layer appended after `boot()` resolved would let the first ring flash nothing.
   const prankEffectLayer = mountPrankEffectFlashLayer();
+  // CRWD-004: the crowd chip exists before boot for the same reason — the first rendered frame already has a
+  // crowd to make a presence claim about, and a chip appended after `boot()` resolved would leave the release
+  // schedule unwatched from the only seat that can see it.
+  const crowdCue = mountCrowdCue();
 
   try {
     const handle = await boot({
@@ -317,6 +358,10 @@ async function main(): Promise<void> {
       // hands it to the alarm's wiring, so the debug panel's fire button and the in-game prompt light the same element
       // through the same code path — the packet's exit gate, decided by there being only one path to take.
       prankEffectRoot: prankEffectLayer,
+      // CRWD-004: the element boot paints the crowd presence chip on every rendered frame — the pair to the
+      // `crowd:` status row above, and the only readout that answers "is it drawing them?" from the render path
+      // rather than from the sim.
+      crowdCueRoot: crowdCue,
       rendererNoticeRoot: dom.rendererNotice,
       ...(flags.forceBackend !== undefined ? { forceBackend: flags.forceBackend } : {}),
       ...(flags.requestedQualityTier !== undefined

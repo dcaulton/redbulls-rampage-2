@@ -101,10 +101,21 @@ const NO_CROWD: Pack = {
   characters: [],
 };
 
+/**
+ * A chip element stand-in: `writeCrowdCue` paints `style.background`/`style.color` as well as text, so the rig's
+ * fake needs both fields to survive the paint (`main.ts` hands boot a real `div`).
+ */
+interface CueChip {
+  textContent: string;
+  readonly style: { background: string; color: string };
+}
+
 interface Rig {
   readonly handle: GameHandle;
   readonly renderer: MockRenderer;
   readonly overlay: { textContent: string };
+  /** The `#crowd-cue` chip `main.ts` would mount (CRWD-004) — the renderer-side reading of the same facts. */
+  readonly crowdCue: CueChip;
   /** Drive exactly one animation frame — one fixed tick at this step. */
   frame(): void;
 }
@@ -175,12 +186,16 @@ function staggeredCrowdZone(): string {
  */
 async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
   const overlay = { textContent: "" };
+  // CRWD-004: `main.ts` mounts a `#crowd-cue` and hands it to `boot()`, so the rig does too — the chip is the
+  // renderer-side reading, and a rig without it could not tell a crowd the sim holds from a crowd the renderer drew.
+  const crowdCue: CueChip = { textContent: "", style: { background: "", color: "" } };
   const renderer = new MockRenderer("webgl2", "medium");
 
   const handle = await boot({
     canvas: {} as unknown as HTMLCanvasElement,
     overlayRoot: {} as unknown as HTMLElement,
     debugRoot: overlay as unknown as HTMLElement,
+    crowdCueRoot: crowdCue as unknown as HTMLElement,
     capabilityProbe: WEBGL2_PROBE,
     createRenderer: () => renderer,
     ...(savedZoneId === undefined ? {} : { storage: saveInZone(savedZoneId) }),
@@ -208,6 +223,7 @@ async function bootPack(pack: Pack, savedZoneId?: string): Promise<Rig> {
     handle,
     renderer,
     overlay,
+    crowdCue,
     frame(): void {
       const next = pending;
       if (!next) throw new Error("driver loop stopped requesting frames");
@@ -422,19 +438,24 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     expect(crowdSegment(rig.overlay)).toBe(`crowd: 1 of 1 · ${String(snapshot.bumpCount)} bumps`);
   });
 
-  it("holds nobody and prints nothing for a zone that authors no crowd", async () => {
+  it("holds nobody and names the reason, for a zone that authors no crowd", async () => {
     const rig = await bootPack(NO_CROWD);
     for (let frame = 0; frame < 30; frame += 1) rig.frame();
 
     // SC-8: the system is still there — `start()` registers eight systems either way (AUTH-001 adds `patrol`,
-    // and it is registered inert too) — but the crowd is inert, so the renderer never sees a `crowd.` id and the
-    // panel never prints a misleading `crowd: 0 of 0`.
+    // and it is registered inert too) — but the crowd is inert, so the renderer never sees a `crowd.` id.
     expect(crowdEntityIds(rig.renderer)).toEqual([]);
     expect(crowdRemovedIds(rig.renderer)).toEqual([]);
-    expect(crowdSegment(rig.overlay)).toBe("");
     expect(rig.handle.crowd.snapshot().target).toBe(0);
     expect(rig.handle.crowd.snapshot().live).toBe(0);
     expect(rig.handle.loop?.systemCount()).toBe(8);
+
+    // CRWD-004 moves this expectation, and it is the row the packet exists for: an authored crowd of zero and no
+    // authored crowd both used to print nothing at all, which read as a panel with no crowd row rather than as a
+    // fact about the zone. Both surfaces now say the same sentence — `renderer-setup.ts` owns the wording, and the
+    // chip's `crowd none` is the same verdict in five characters.
+    expect(crowdSegment(rig.overlay)).toBe("crowd: none authored for zone.crowd_stage");
+    expect(rig.crowdCue.textContent).toBe("crowd none");
 
     const line = rig.handle.report.messages.find((message) => message.startsWith("crowd:")) ?? "";
     expect(line).toContain("none authored");
@@ -489,5 +510,49 @@ describe("CRWD-003 — the bump counter reaches the panel, and the Rapier world 
     expect(rig.handle.crowd.snapshot().live).toBe(1);
     expect(rig.handle.crowd.snapshot().bumpCount).toBe(1);
     expect(rig.handle.physics.world.status().bodyCount).toBe(1);
+  });
+});
+
+describe("CRWD-004 — the crowd the panel counts is the crowd the renderer holds", () => {
+  // The packet's exit gate, on a real boot. `packages/game-core` already proves `live` against its own member list;
+  // what nothing proved until now is the other half of the sentence — that the number a student can read on screen
+  // is the number of `crowd.*` descriptors the renderer was actually handed. The overlay prints the answer as a
+  // sentence, the chip prints it as a count, and both are painted from one fact set in one pass.
+  it("prints the live count on both surfaces, off the descriptors the last frame drew", async () => {
+    const rig = await bootPack(SHIPPED, staggeredCrowdZone());
+
+    // Counted from the writes themselves, not from the sim: a loop that drew half the crowd and still printed
+    // `live` would pass an assertion taken from the snapshot, and this is the assertion the falsifier names.
+    const before = rig.renderer.calls.entities.length;
+    rig.frame();
+    const drawn = rig.renderer.calls.entities
+      .slice(before)
+      .filter((entity) => String(entity.entityId).startsWith("crowd.")).length;
+
+    const snapshot = rig.handle.crowd.snapshot();
+    expect(snapshot.live).toBeGreaterThan(0);
+    expect(drawn).toBe(snapshot.live);
+
+    // The chip: the same number, reached the same way — `boot.ts` counts the descriptors it hands the renderer and
+    // gives that count to `writeCrowdCue`.
+    expect(rig.crowdCue.textContent).toBe(`crowd ×${String(snapshot.live)}`);
+    expect(rig.crowdCue.style.background).toBe("#79d996");
+
+    // The overlay row and the DEV panel row: one string, two surfaces. `main.ts` prints exactly what
+    // `handle.debugCrowdStatus()` returns, so the two cannot drift without this line going red.
+    expect(`crowd: ${rig.handle.debugCrowdStatus()}`).toBe(crowdSegment(rig.overlay));
+    expect(crowdSegment(rig.overlay)).toContain(
+      `${String(snapshot.live)} of ${String(snapshot.target)}`,
+    );
+  });
+
+  it("keeps the chip quiet — never a present count — for a zone that authored nobody", async () => {
+    const rig = await bootPack(NO_CROWD);
+    for (let frame = 0; frame < 5; frame += 1) rig.frame();
+
+    // The tripwire colour is the one this state must never wear: `missing` needs `live > 0` with nothing drawn, and
+    // an inert zone has neither half. Grey is the chrome colour, and a crowd nobody authored is chrome.
+    expect(rig.crowdCue.style.background).toBe("#2a2a2a");
+    expect(rig.handle.debugCrowdStatus()).toBe("none authored for zone.crowd_stage");
   });
 });
