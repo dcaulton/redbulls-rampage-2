@@ -8,6 +8,7 @@
  * | "ring for 10.0 s"                | this file's timer, driven by the `prank.effect` event          |
  * | the bell sustains                | `@rbr2/audio`'s `LoopingCuePlayer`, reached through this file  |
  * | the prop blinks red              | `@rbr2/render-three`'s `FireAlarmLamp`, switched by this file  |
+ * | the screen flashes once          | `prank-effect-flash.ts`'s layer, asked for by this file (PRNK-005) |
  * | heat only if a monitor watched    | this file's heat gate, wrapped around `HeatSystem`             |
  *
  * The split is `docs/ws5/01_sequence.md` §1.3 with D-764 and D-765 (`docs/ws5/00_decisions.md`): the alarm is lamp
@@ -31,6 +32,7 @@
 import { resolveTuning, sightRadiusFor, type PatrolRouteSnapshot } from "@rbr2/game-core";
 import { isLoopingCuePlayer, type AudioVoiceHandle } from "@rbr2/audio";
 import type { AudioBus, AudioCueId, EventBus, HeatLevel, PlayOptions } from "@rbr2/shared";
+import { FIRE_ALARM_FLASH_EFFECT_ID, FIRE_ALARM_FLASH_MS, type PrankEffectFlashPort } from "./prank-effect-flash";
 
 /** The prank whose effects this module hosts. */
 export const FIRE_ALARM_PRANK_ID = "prank.fire_alarm" as const;
@@ -313,6 +315,17 @@ export interface OfferedLoopingCue {
 export interface FireAlarmWiringOptions {
   /** The renderer's lamp seam. Omit (a headless shell, a test) and the alarm still rings, times and charges. */
   readonly alarm?: FireAlarmLampPort;
+  /**
+   * The shell's visible-effect layer — PRNK-005's screen flash. Omit it and the alarm keeps every behaviour it had
+   * before: this is an addition to the ring, not a member of it.
+   *
+   * The wiring owns *when* the wash is up and asks for it by name (`FIRE_ALARM_FLASH_EFFECT_ID`); what it looks like
+   * is `prank-effect-flash.ts`'s. A port built by `createPrankEffectFlashPort` reports rather than throws, which is
+   * what keeps a broken layer out of the frame loop.
+   */
+  readonly flash?: PrankEffectFlashPort | null;
+  /** How long the flash holds. Defaults to {@link FIRE_ALARM_FLASH_MS}; a test shortens it rather than waiting. */
+  readonly flashDurationMs?: number;
   /** Where the alarm prop stands — the witness test's target. Defaults to the shipped position. */
   readonly alarmPosition?: GroundPoint;
   /** Bell gain; `undefined` hands the play call no gain at all, so `@rbr2/audio`'s own level for the record applies. */
@@ -334,6 +347,10 @@ export interface FireAlarmStatus {
   readonly bellSustained: boolean;
   /** How many times the bell was refused by the audio adapter and reported. */
   readonly bellFallbacks: number;
+  /** Whether PRNK-005's screen flash is currently up. `false` forever when no layer was handed over. */
+  readonly flashing: boolean;
+  /** How many alarms have asked for the flash — one per ring, including one ring restarting another. */
+  readonly flashRequests: number;
 }
 
 interface BellVoice {
@@ -343,7 +360,7 @@ interface BellVoice {
 }
 
 /**
- * The alarm's ring: lamp on, bell held, and both off again after the authored duration.
+ * The alarm's ring: lamp on, bell held, screen flashed, and all three off again after the authored duration.
  *
  * Two entry points, because the three behaviours arrive at different times:
  *
@@ -351,21 +368,31 @@ interface BellVoice {
  *   sustain, so the dispatcher must not also play the cue one-shot. Accepting it is also what starts an alarm: the
  *   offer only ever arrives on `prank.effect`, which is the moment the prank's effect fired.
  * - `update(deltaMs)` is pumped by the shell with the game-time delta. At the duration boundary it switches the lamp
- *   off and stops the voice.
+ *   off and stops the voice; at the (much shorter) flash boundary it puts the wash down.
  *
- * A second pull while the first is still ringing restarts the alarm rather than layering it: one prop, one material,
- * one bell voice. Overlapping is the case that would leave a bell running forever, because the first ring's boundary
+ * A second pull while the first is still ringing restarts the alarm rather than layering it: one prop, one bell
+ * voice, one wash. Overlapping is the case that would leave a bell running forever, because the first ring's boundary
  * would stop a voice the second ring still owns.
+ *
+ * PRNK-005 adds the wash and nothing else to this class. It is deliberately not a fourth behaviour with its own
+ * entry point: the packet's exit gate is that the debug panel's fire button and the in-game prompt produce *the same*
+ * effect, and they already do — both run the executor, both publish `prank.effect`, and everything downstream of that
+ * publish is this one code path. A second flash route would have been the way to fail that gate.
  */
 export class FireAlarmWiring {
   private readonly alarmPosition: GroundPoint;
   private readonly durationMs: number;
+  private readonly flashPort: PrankEffectFlashPort | null;
+  private readonly flashDurationMs: number;
   private readonly report: (message: string) => void;
   private readonly bell: BellVoice = { handle: null, cueId: null, sustained: false };
   private triggers = 0;
   private bellFallbacks = 0;
   private elapsedMs = 0;
   private ringing = false;
+  private flashElapsedMs = 0;
+  private flashing = false;
+  private flashRequests = 0;
   private disposed = false;
 
   constructor(
@@ -373,6 +400,8 @@ export class FireAlarmWiring {
   ) {
     this.alarmPosition = options.alarmPosition ?? FIRE_ALARM_POSITION;
     this.durationMs = options.durationMs ?? FIRE_ALARM_LAMP_SECONDS * 1000;
+    this.flashPort = options.flash ?? null;
+    this.flashDurationMs = options.flashDurationMs ?? FIRE_ALARM_FLASH_MS;
     this.report = options.report ?? (() => {});
   }
 
@@ -383,6 +412,8 @@ export class FireAlarmWiring {
       triggers: this.triggers,
       bellSustained: this.bell.sustained,
       bellFallbacks: this.bellFallbacks,
+      flashing: this.flashing,
+      flashRequests: this.flashRequests,
     };
   }
 
@@ -428,6 +459,42 @@ export class FireAlarmWiring {
     this.ringing = true;
     this.elapsedMs = 0;
     this.options.alarm?.setBlinking(true);
+    this.requestFlash();
+  }
+
+  /**
+   * Ask the shell's effect layer for this alarm's named flash, and open its window.
+   *
+   * A re-pull while the wash is already up does not raise a second one — it extends the window from that pull instead,
+   * and does not count again. Two things make that the right shape:
+   *
+   * - `start()` is reached twice for a *single* pull: the `prank.effect` listener and the dispatcher's bell offer are
+   *   two listeners on one publish (`start`'s own docs at `:444-451`, `takeBell` handing over to it at `:439`), and
+   *   `triggers` already counts that pair once by watching the not-ringing-to-ringing edge. `flashRequests` uses the
+   *   same trick — the wash being up is the edge that has already happened.
+   * - A pull that lands inside a wash already at peak is the same visual moment, and the prop lamp behaves the same
+   *   way for it: `setBlinking(true)` on a blinking prop is the same instruction, not a new one.
+   */
+  private requestFlash(): void {
+    const port = this.flashPort;
+    if (port === null) return;
+    if (this.flashing) {
+      this.flashElapsedMs = 0;
+      return;
+    }
+    this.flashing = true;
+    this.flashElapsedMs = 0;
+    this.flashRequests += 1;
+    port.show(FIRE_ALARM_FLASH_EFFECT_ID);
+  }
+
+  /** Put the wash down. Painting dark is safe to ask for when it is already dark, so `finish` and `dispose` both may. */
+  private endFlash(): void {
+    const port = this.flashPort;
+    this.flashing = false;
+    this.flashElapsedMs = 0;
+    if (port === null) return;
+    port.hide();
   }
 
   /**
@@ -474,13 +541,19 @@ export class FireAlarmWiring {
   /**
    * Advance the ring by `deltaMs` of game time.
    *
-   * The shell owns the number and hands zero while the simulation is paused, which is what keeps the ring, the bell
-   * and the lamp in step with a game under a cutscene. Nothing here reads a wall clock.
+   * The shell owns the number and hands zero while the simulation is paused, which is what keeps the ring, the bell,
+   * the lamp and PRNK-005's wash in step with a game under a cutscene. Nothing here reads a wall clock — and the flash
+   * needs saying, because a 300 ms wash is short enough that a shell reading a real clock would let it expire under a
+   * pause the bell is still holding.
    */
   update(deltaMs: number): void {
     if (this.disposed || !this.ringing) return;
     if (!Number.isFinite(deltaMs) || deltaMs <= 0) return;
     this.elapsedMs += deltaMs;
+    if (this.flashing) {
+      this.flashElapsedMs += deltaMs;
+      if (this.flashElapsedMs >= this.flashDurationMs) this.endFlash();
+    }
     if (this.elapsedMs < this.durationMs) return;
     this.finish();
   }
@@ -490,6 +563,7 @@ export class FireAlarmWiring {
     this.ringing = false;
     this.elapsedMs = 0;
     this.options.alarm?.setBlinking(false);
+    this.endFlash();
     this.stopBell();
   }
 
@@ -520,6 +594,7 @@ export class FireAlarmWiring {
     this.ringing = false;
     this.elapsedMs = 0;
     this.options.alarm?.setBlinking(false);
+    this.endFlash();
     this.stopBell();
   }
 }
