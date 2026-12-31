@@ -15,7 +15,10 @@ import {
   crowdAssetIdFor,
   crowdBodiesFor,
   crowdCharacterEntities,
+  crowdCueState,
   crowdHeightScaleRangeFor,
+  crowdPresenceLine,
+  crowdPresenceVerdict,
   crowdStanceFor,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
@@ -30,7 +33,10 @@ import {
   playerCharacterAssetId,
   playerCharacterRenderEntity,
   writeAuthorityCue,
+  writeCrowdCue,
   zonePropSourceFromRecords,
+  type CrowdCueFacts,
+  type CrowdPresenceFacts,
 } from "./renderer-setup";
 
 /**
@@ -1252,6 +1258,224 @@ describe("authority state table and cue (AUTH-004)", () => {
       // The default path byte-for-byte: on an untouched screen the override is null, so the per-frame descriptor
       // carries exactly the label AUTH-001 shipped. This one line is what makes the force additive.
       expect(authorityEntityLabel("Hall Monitor", null)).toBe("Hall Monitor");
+    });
+  });
+});
+
+// --- CRWD-004: the crowd presence readout ---------------------------------------------------------- //
+
+/**
+ * The three states CRWD-004 exists to tell apart, as facts.
+ *
+ * `crowd: 0 of 0` was the whole complaint: one row that hid whether the active zone authored a `crowd` block at
+ * all, whether the release schedule had delivered nobody yet, or whether the crowd was simply not being drawn.
+ * These fixtures are those three sentences, and the assertions below are the words each one has to print — plus
+ * the chip's answer to the fourth question the numbers could never answer on their own: `snapshot().live` says
+ * there are members, so is the renderer being handed them?
+ *
+ * Nothing here boots the game: the verdict, the line and the chip are all pure tables, which is exactly why they
+ * live in this file rather than behind a `boot()` rig. The shipped-pack reading of the same facts is in
+ * `test/crowd-boot-render.test.ts`.
+ */
+describe("crowd presence readout (CRWD-004)", () => {
+  /** A zone that authored no `crowd` block — the state `crowd: 0 of 0` used to wear as a crowd of zero. */
+  const NONE_AUTHORED: CrowdPresenceFacts = {
+    authored: false,
+    zoneId: "zone.quiet_room",
+    live: 0,
+    target: 0,
+    distinctBodyCount: 0,
+    bumpCount: 0,
+  };
+  /** A block that asked for six and has delivered none — the schedule's zero, not the pack's. */
+  const WAITING: CrowdPresenceFacts = { ...NONE_AUTHORED, authored: true, zoneId: "zone.north_entrance", target: 6 };
+  /** Two of those six, in one body, having bumped once. */
+  const PRESENT: CrowdPresenceFacts = { ...WAITING, live: 2, distinctBodyCount: 1, bumpCount: 1 };
+
+  /** The chip, without a DOM — the same stub shape AUTH-004's `writeAuthorityCue` tests use. */
+  class CrowdChip {
+    textContent = "";
+    readonly style: { background: string; color: string } = { background: "", color: "" };
+  }
+  const chip = (): HTMLElement => new CrowdChip() as unknown as HTMLElement;
+
+  describe("crowdPresenceVerdict", () => {
+    it("separates the three zeroes the two counts alone cannot tell apart", () => {
+      // The heart of the packet, in three lines: the same `live: 0` reads as three different things depending on
+      // whether a block asked for anybody and whether anybody turned up.
+      expect(crowdPresenceVerdict(NONE_AUTHORED)).toBe("none-authored");
+      expect(crowdPresenceVerdict(WAITING)).toBe("waiting");
+      expect(crowdPresenceVerdict(PRESENT)).toBe("present");
+    });
+
+    it("reads a body standing in the zone as a crowd, whatever the block asked for", () => {
+      // A zone whose block asks for nobody and whose schedule delivered somebody anyway is a content contradiction
+      // `content:validate` refuses. Presence outranks it anyway: a student visible on screen is the fact a
+      // readout has to carry, and `none authored` would send the developer looking for a crowd in the wrong zone.
+      expect(crowdPresenceVerdict({ ...NONE_AUTHORED, live: 1 })).toBe("present");
+    });
+  });
+
+  describe("crowdPresenceLine", () => {
+    it("names the zone whose crowd is missing when the pack authored none", () => {
+      // `for <zone>` is the whole difference between this and silence: the answer says which zone was checked, so
+      // `crowd: none authored for zone.quiet_room` can be read as a fact about the pack rather than a broken row.
+      expect(crowdPresenceLine(NONE_AUTHORED)).toBe("none authored for zone.quiet_room");
+    });
+
+    it("says waiting, with the number the schedule owes, while nobody has arrived", () => {
+      // `0 of 6 (waiting)` where the shipped row printed nothing at all — a gate `crowdFrame.target > 0` closed
+      // for exactly this state. The `(waiting)` is the schedule's, not the pack's, and only this branch can say it.
+      expect(crowdPresenceLine(WAITING)).toBe("0 of 6 (waiting)");
+    });
+
+    it("states presence as K of N with nothing attached", () => {
+      expect(crowdPresenceLine({ ...WAITING, live: 2 })).toBe("2 of 6");
+    });
+
+    it("appends the body and contact counts only while there are some to name", () => {
+      // CRWD-002's and CRWD-003's rules, kept verbatim by the move: two bodies in a six-student crowd is a fact
+      // worth the width, `· 0 bodies` on a labelled capsule fallback is not.
+      expect(crowdPresenceLine({ ...WAITING, live: 2, distinctBodyCount: 1, bumpCount: 0 })).toBe("2 of 6 · 1 bodies");
+      expect(crowdPresenceLine(PRESENT)).toBe("2 of 6 · 1 bodies · 1 bumps");
+      expect(crowdPresenceLine({ ...WAITING, live: 6, distinctBodyCount: 3, bumpCount: 4 })).toBe(
+        "6 of 6 · 3 bodies · 4 bumps",
+      );
+    });
+
+    it("prints the count the snapshot carries, unchanged", () => {
+      // The packet's second clause, stated as a property of the wording rather than of a boot rig: the `K` in
+      // `K of N` is `snapshot().live` with no arithmetic, no filter and no second tally in between.
+      for (const live of [0, 1, 3, 6]) {
+        expect(crowdPresenceLine({ ...WAITING, live })).toBe(live === 0 ? "0 of 6 (waiting)" : `${live} of 6`);
+      }
+    });
+  });
+
+
+
+
+  describe("crowdCueState", () => {
+    it("calls a crowd that is being drawn present", () => {
+      expect(crowdCueState({ presence: PRESENT, drawnCount: 2 })).toBe("present");
+    });
+
+    it("calls the sim's count a fault when the render list came back empty", () => {
+      // The acceptance test for the packet's cross-check clause: `snapshot().live > 0` alone is not evidence that
+      // anything is on screen. `drawnCount` is counted off the array boot's `createOrUpdateEntity` loop walks, so
+      // this is the one state the chip can reach that the counts in the line never could.
+      expect(crowdCueState({ presence: PRESENT, drawnCount: 0 })).toBe("missing");
+    });
+
+    it("does not call an empty zone a fault", () => {
+      // `drawnCount: 0` is the ordinary reading of a zone with no crowd, and the state table must not turn the
+      // common case into an alarm: the tripwire needs a live member to contradict.
+      expect(crowdCueState({ presence: NONE_AUTHORED, drawnCount: 0 })).toBe("none");
+      expect(crowdCueState({ presence: WAITING, drawnCount: 0 })).toBe("waiting");
+    });
+
+    it("treats a frame that handed over nothing at all as nothing drawn", () => {
+      // `null` is what boot has before its first rendered frame. It is not "zero members drawn", but for the chip
+      // it still means "nothing of mine is on screen", and that is the only question the chip answers.
+      expect(crowdCueState({ presence: PRESENT, drawnCount: null })).toBe("missing");
+      expect(crowdCueState({ presence: WAITING, drawnCount: null })).toBe("waiting");
+    });
+
+    it("names more drawn than live as the frame it is — drawn, not a fault", () => {
+      // A sim tick that retires members reaches the renderer a frame later, so the drawn count can lead by a frame
+      // during a zone change. Flagging that would make every zone change blink red.
+      expect(crowdCueState({ presence: { ...WAITING, live: 1 }, drawnCount: 2 })).toBe("present");
+    });
+  });
+
+  describe("the cue's text", () => {
+    /**
+     * Paints onto a throwaway chip and reads the words back.
+     *
+     * `crowdCueLabel` is deliberately private in `renderer-setup.ts` — the chip is only ever written, never
+     * assembled by hand — so its table is pinned through {@link writeCrowdCue}, which is the only caller.
+     */
+    const words = (facts: CrowdCueFacts): string => {
+      const element = chip();
+      writeCrowdCue(element, facts);
+      return element.textContent ?? "";
+    };
+
+    it("counts the bodies on screen while the crowd is on screen", () => {
+      // The count is the renderer's, not the sim's — the chip's whole purpose is that it can disagree with
+      // `crowdPresenceLine`'s `K`, which is why it prints `drawnCount` and not `presence.live`.
+      expect(words({ presence: PRESENT, drawnCount: 2 })).toBe("crowd ×2");
+    });
+
+    it("says the count it can see beside the count it cannot when the cross-check trips", () => {
+      // `crowd ×0 of 2`: the two numbers a developer needs in one glance — nothing drawn, two claimed — printed
+      // together rather than as an alarm someone has to decode.
+      expect(words({ presence: PRESENT, drawnCount: 0 })).toBe("crowd ×0 of 2");
+    });
+
+    it("names the state instead of a number when there is nothing to count", () => {
+      // `crowd ×0` for both would flatten "nobody asked for anybody" into "somebody asked and nobody came", which is
+      // CRWD-004's complaint in chip form. A drawn count only means something for a crowd that could be drawn.
+      expect(words({ presence: NONE_AUTHORED, drawnCount: 0 })).toBe("crowd none");
+      expect(words({ presence: WAITING, drawnCount: 0 })).toBe("crowd waiting");
+    });
+  });
+
+  describe("writeCrowdCue", () => {
+    it("paints the drawn count in the chip's presence green", () => {
+      const element = chip();
+      writeCrowdCue(element, { presence: PRESENT, drawnCount: 2 });
+      expect(element.textContent).toBe("crowd ×2");
+      expect(element.style.background).toBe("#79d996");
+      expect(element.style.color).toBe("#052012");
+    });
+
+    it("paints the tripwire red, and red alone", () => {
+      // The four colours are a severity order rather than a palette: green only while entities were drawn, red only
+      // when they should have been, amber for a schedule that has not delivered, grey for chrome. Pinning all four
+      // is what stops a future edit letting an empty zone shout.
+      const element = chip();
+      writeCrowdCue(element, { presence: PRESENT, drawnCount: 0 });
+      expect(element.textContent).toBe("crowd ×0 of 2");
+      expect(element.style.background).toBe("#c2361f");
+      expect(element.style.color).toBe("#fff2f0");
+    });
+
+    it("gives the two quiet states the quiet colours", () => {
+      const none = chip();
+      writeCrowdCue(none, { presence: NONE_AUTHORED, drawnCount: null });
+      expect(none.textContent).toBe("crowd none");
+      const waiting = chip();
+      writeCrowdCue(waiting, { presence: WAITING, drawnCount: 0 });
+      expect(waiting.textContent).toBe("crowd waiting");
+      // Grey for a crowd nobody authored, amber for one that is due: one is a fact about the pack, the other about
+      // the schedule, and neither is a fault — only the red case is allowed to stand out.
+      expect(none.style.background).toBe("#2a2a2a");
+      expect(none.style.color).toBe("#9a9a9a");
+      expect(waiting.style.background).toBe("#f6c344");
+      expect(waiting.style.color).toBe("#241a00");
+    });
+
+    it("overwrites the previous claim, because the chip outlives the crowd it described", () => {
+      // Paint runs per rendered frame on a root that survives zone changes: a `crowd ×6` still glowing green after
+      // the player walked into an empty zone is the stale-cue failure AUTH-004 names for the authority chip, and it
+      // is what would make this readout untrustworthy in exactly the packet's case.
+      const element = chip();
+      writeCrowdCue(element, { presence: PRESENT, drawnCount: 6 });
+      writeCrowdCue(element, { presence: NONE_AUTHORED, drawnCount: null });
+      expect(element.textContent).toBe("crowd none");
+      expect(element.style.background).toBe("#2a2a2a");
+    });
+
+    it("repeats the paint without drifting, so a per-frame writer stays idempotent", () => {
+      // The writer runs every frame, not on change (unlike AUTH-004's, which leaves the DOM alone while the state
+      // holds — the reason main.ts marks this chip `aria-hidden` instead of `aria-live`).
+      const element = chip();
+      const facts = { presence: WAITING, drawnCount: 0 };
+      writeCrowdCue(element, facts);
+      const painted = [element.textContent, element.style.background, element.style.color];
+      writeCrowdCue(element, facts);
+      expect([element.textContent, element.style.background, element.style.color]).toEqual(painted);
     });
   });
 });

@@ -100,6 +100,7 @@ import {
   crowdBlockForActiveZone,
   crowdCharacterEntities,
   crowdHeightScaleRangeFor,
+  crowdPresenceLine,
   crowdStanceFor,
   createRendererAdapter,
   DEFAULT_BOOT_ZONE_ID,
@@ -119,8 +120,10 @@ import {
   withContentSegment,
   withOverlaySegment,
   writeAuthorityCue,
+  writeCrowdCue,
   zonePropSourceFromRecords,
   type AuthorityForceState,
+  type CrowdPresenceFacts,
 } from "./renderer-setup";
 import {
   collidersFromPropRecords,
@@ -264,6 +267,20 @@ export interface GameHandle {
    * `boot.test.ts`'s handles keep compiling, and the panel disables the row where the seam is absent.
    */
   readonly debugForceAuthorityState?: (state: string) => string;
+  /**
+   * CRWD-004: the crowd, in the words the debug row prints — `none authored for zone.north_entrance`,
+   * `0 of 6 (waiting)`, `2 of 6 · 3 bodies`.
+   *
+   * The panel prints this instead of formatting {@link GameHandle.crowd} itself, so the status row, the `crowd:`
+   * overlay segment and the presence chip are one statement of one rule ({@link crowdPresenceLine}) rather than
+   * three wordings of one number. That is what lets a developer tell the three zeroes apart from one line: a zone
+   * that authored no crowd, a schedule that has not delivered yet, and a crowd standing there in `K` bodies. The
+   * `K` is `snapshot().live` verbatim — the row never counts, it only words.
+   *
+   * Required, unlike {@link debugAuthorityState}: `crowd` has been on the handle since CRWD-001, so every
+   * consumer already has a crowd to describe.
+   */
+  readonly debugCrowdStatus: () => string;
   /**
    * PRNK-002: the prompt system INT-001's `interact` edge drives (D-742). Registered on the fixed loop behind the
    * cutscene gate, so `interaction.prompted` has exactly one publisher and it is a sim system, not the shell.
@@ -498,6 +515,17 @@ export interface BootOptions extends BootDependencies {
    * means no wash and every other fire-alarm behaviour unchanged.
    */
   readonly prankEffectRoot?: HTMLElement;
+
+  /**
+   * CRWD-004: the element the crowd presence cue is painted on — the chip that says whether the crowd the
+   * status line counts is actually being drawn.
+   *
+   * Mounted by `main.ts` for {@link authorityCueRoot}'s reason: `index.html` and `styles.css` are Architecture's,
+   * so a packet that needs one more element mounts it under an existing root instead of editing their markup.
+   * Optional for the same reason: the unit project boots in `environment: "node"` with no DOM, and a case that
+   * wants the cue hands over an element while every other case boots a game that paints nothing.
+   */
+  readonly crowdCueRoot?: HTMLElement;
 
   /**
    * The DOM host the HUD mounts into — `createDomSurface(dom.uiRoot)` in `main.ts`, i.e. the
@@ -1723,10 +1751,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
    * through `GameHandle.crowd`, which is why the handle carries the system at all.
    *
    * A zone that populates no `crowd` block, or populates a target count of zero, still gets a system: with
-   * `targetCount: 0` it holds no members, the overlay says nothing (exit criterion SC-8), and the wiring is not a
-   * branch. Nothing here can invent a student — `crowdBlockForActiveZone` reads the record or returns null, and
-   * the numbers that reach the sim are the ones `packages/content/json/zones/*.json` states. A malformed block is
-   * inert rather than fatal, which is D-724's division of labour: `content:validate` refuses it, the shell
+   * `targetCount: 0` it holds no members, the overlay says so rather than saying nothing (CRWD-004), and the wiring
+   * is not a branch. Nothing here can invent a student — `crowdBlockForActiveZone` reads the record or returns
+   * null, and the numbers that reach the sim are the ones `packages/content/json/zones/*.json` states. A malformed
+   * block is inert rather than fatal, which is D-724's division of labour: `content:validate` refuses it, the shell
    * populates nobody.
    *
    * The id prefix is game-core's own rule (`crowdIdPrefixFor`), so `crowd.hallway_north_1.0` is minted where it is
@@ -1809,6 +1837,62 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
         // Content's three bodies reached the shell, and the fallback text names the degradation (D-735).
         ` · bodies ${crowdBodyIds.length > 0 ? crowdBodyIds.join(", ") : "capsule fallback (no crowd-tagged character record)"}`,
   );
+
+  /**
+   * CRWD-004: whether the boot zone asked for a crowd at all.
+   *
+   * Held next to {@link crowdZoneLabel} rather than re-derived from `crowd.snapshot().target`, because the
+   * snapshot's `0` means both "this zone authors no `crowd` block" and "this block asked for nobody", and the
+   * live readout has to say which of the two the developer is looking at. The boot line above already separates
+   * them from the pack's side; this is the same fact kept for the running crowd.
+   */
+  const crowdAuthored = crowdSource !== null;
+
+  /**
+   * How many `crowd.*` descriptors the last rendered frame handed the renderer.
+   *
+   * The shell's own answer to "is it drawing them?", and the only renderer-side number {@link writeCrowdCue} may
+   * use — the entity list is counted where it is built, so the cue cannot be a restatement of the sim's count.
+   * Written once per rendered frame from the same array the `createOrUpdateEntity` calls are made from, and
+   * deliberately never reset: a frame that does not render (a D-714 device-lost hold) draws nothing new, so the
+   * last thing genuinely drawn stays the honest reading until the next real frame replaces it.
+   */
+  let crowdDrawnCount: number | null = null;
+
+  /**
+   * The crowd facts every readout renders from — {@link crowdPresenceLine}'s single input, assembled from the
+   * system's snapshot plus {@link crowdAuthored} and nothing else.
+   *
+   * One builder for the overlay segment, the DEV status row (through {@link GameHandle.debugCrowdStatus}) and the
+   * presence chip, so the three cannot word the same state three ways.
+   */
+  const crowdPresenceFacts = (): CrowdPresenceFacts => {
+    const snapshot = crowd.snapshot();
+    return {
+      authored: crowdAuthored,
+      zoneId: crowdZoneLabel,
+      live: snapshot.live,
+      target: snapshot.target,
+      distinctBodyCount: snapshot.distinctBodyCount,
+      bumpCount: snapshot.bumpCount,
+    };
+  };
+
+  /**
+   * Paint the crowd presence chip — "how many" beside "are they drawn".
+   *
+   * Called from `renderOverlay` exactly where {@link paintAuthorityCue} is called, for that call's reason: the
+   * chip lives outside `#debug-root`, so the `showDebugOverlay` gate that hides the panel does not hide it, and a
+   * developer watching the game with the panel closed still gets the answer CRWD-004 exists to give. No element,
+   * no paint: see {@link BootOptions.crowdCueRoot}.
+   */
+  const paintCrowdCue = (): void => {
+    if (!deps.crowdCueRoot) return;
+    writeCrowdCue(deps.crowdCueRoot, {
+      presence: crowdPresenceFacts(),
+      drawnCount: crowdDrawnCount,
+    });
+  };
 
   // BARK-002 (D-763, ALIVE-11): crowd barks. The trigger table lives in game-core's `createBarkDirector`;
   // this block is the composition root's half of D-763 — the bump port's other end and the one bus
@@ -2275,27 +2359,18 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     //
     // Ahead of `input:` for INP-001's reason: that assertion reads its segment to the end of the line, and a
     // segment appended after it would be swallowed by the tail (the rule `withContentSegment` exists for).
-    const crowdFrame = crowd.snapshot();
-    if (crowdFrame.target > 0) {
-      // CRWD-002: the body count rides along, because six students in two bodies is not the crowd D-761 asked
-      // for and nobody watching the lane pattern would notice from the count alone. It is the system's
-      // `distinctBodyCount`, not a shell-side recount, and it is omitted at zero — a pack with crowd numbers and
-      // no crowd bodies has no bodies to report, and `· 0 bodies` would read as a broken counter rather than the
-      // labelled capsule fallback the boot line already names.
-      //
-      // CRWD-003 (**D-762**'s observable half): the running bump count, straight off the same snapshot. It is the only
-      // place a bump reaches the screen — there is no `crowd.bumped` event (D-763 refuses it) and nothing in this build
-      // subscribes — and it is cumulative rather than per-frame for `distinctBodyCount`'s opposite reason: a per-tick
-      // figure would be `0` in every frame but the one a body actually closed, which is unwatchable. Omitted at zero on
-      // the same rule as `bodies`, so a crowd nobody has touched prints no counter.
-      overlayText = withOverlaySegment(
-        overlayText,
-        "crowd:",
-        `crowd: ${crowdFrame.live} of ${crowdFrame.target}` +
-          (crowdFrame.distinctBodyCount > 0 ? ` · ${crowdFrame.distinctBodyCount} bodies` : "") +
-          (crowdFrame.bumpCount > 0 ? ` · ${crowdFrame.bumpCount} bumps` : ""),
-      );
-    }
+    // CRWD-004: the row is unconditional now, and the wording comes from {@link crowdPresenceLine}.
+    // `crowdFrame.target > 0` used to gate it, which made an absent crowd and an unbegun one both print nothing:
+    // CRWD-001's reasoning ("`crowd: 0 of 0` would imply a spawner had run and found the zone empty") answered
+    // the `0 of 0` case and left the `0 of 6` case exactly as ambiguous as it sounds — a row that cannot tell "not
+    // yet" from "never" is the packet. `none authored for <zone>` is the pack's answer, `0 of 6 (waiting)` the
+    // schedule's, `K of N` the crowd's. `withOverlaySegment` replaces by prefix, so the line is rewritten in
+    // place, never stacked, and it stays ahead of `input:` for INP-001's reason.
+    overlayText = withOverlaySegment(
+      overlayText,
+      "crowd:",
+      `crowd: ${crowdPresenceLine(crowdPresenceFacts())}`,
+    );
     // AUTH-001 (exit gate 5): the `authorities:` slot, from the patrol's own report — this is the one line in the
     // shell that reads it, which is D-748's "the machine reports; the shell renders" boundary. What is printed is
     // the snapshot's own `activity`, verbatim and un-derived: `walking` while the monitor spends metres on the leg,
@@ -2398,6 +2473,8 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // `showDebugOverlay` gate that hides the panel does not hide it. A developer watching the game, panel closed,
     // still gets the state word and its colour; that is the half of the decision this row is about.
     paintAuthorityCue();
+    // CRWD-004: the crowd chip rides the same path for the same reason — see {@link paintCrowdCue}.
+    paintCrowdCue();
   };
 
   return {
@@ -2468,6 +2545,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       paintAuthorityCue();
       return `forced ${state} · ${patrol.snapshot().entityId} · reporting only (no transition, no events)`;
     },
+    // CRWD-004: the DEV status row's crowd text. It forwards {@link crowdPresenceLine} rather than letting
+    // `main.ts` format `crowd.snapshot()` beside it, so the row and the `crowd:` overlay segment cannot drift.
+    debugCrowdStatus: () => crowdPresenceLine(crowdPresenceFacts()),
     interaction: interactionPrompt,
     crowd,
     patrol,
@@ -2593,11 +2673,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             // loops cannot race, and inventing a guard for that would be a second statement of a rule the system
             // already owns.
             const crowdFrame = crowd.snapshot();
-            for (const entity of crowdCharacterEntities(crowdFrame.members, {
+            const crowdEntities = crowdCharacterEntities(crowdFrame.members, {
               assetId: crowdAssetId,
-            })) {
+            });
+            for (const entity of crowdEntities) {
               renderer.createOrUpdateEntity(entity);
             }
+            // CRWD-004: what this frame actually handed the renderer, counted from the same array the writes were
+            // made from. It is the presence chip's only renderer-side evidence, so that it can contradict the
+            // count the status row prints instead of echoing it.
+            crowdDrawnCount = crowdEntities.length;
             for (const removedId of crowdFrame.removed) {
               renderer.removeEntity(removedId);
             }
