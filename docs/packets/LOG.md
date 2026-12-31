@@ -2592,3 +2592,101 @@ says so out loud. **F-4** is the one clause this row cannot close from a termina
 (`docs/ws7/01_sequence.md:189-190`) is satisfied by the integration assertion, so nothing here is *blocked*, but nobody
 has stood in front of a browser and watched the crowd go grey → amber → green, and a debug surface nobody has read on the
 screen it is meant for is a claim, not a fact.
+
+## VIS-001 — the shell finally asks whether the bytes are there, and learns that "I don't know" is not "no" (branch `task/VIS-001-prefer-gltf-when-present`, cut from **`main` at `5ab330b`**, 2026-12-31)
+
+| Field | Value | Note |
+| --- | --- | --- |
+| Branch | `task/VIS-001-prefer-gltf-when-present` | AGENTS §1 |
+| Cut from | **`main` at `5ab330b`** — `Merge pull request #87 from dcaulton/task/CRWD-004-legible-crowd`, and `origin/main`'s tip at cut time | For the first row in four, `main` was **not** stale here: `git rev-parse HEAD main origin/main` printed the same SHA three times before the first commit, so CRWD-004's F-8 does not apply to this row |
+| Base verification | `git merge-base main HEAD` = `5ab330b`; `git log --oneline main..HEAD` is this row's two commits and nothing else | PR base is plain `main`; nothing stacks on an unmerged branch |
+| Code commit | **`c014732`** `feat(web): choose the character draw route at the boot seam [VIS-001]` | 4 files, +780/−18; the branch's **only** code commit |
+| Docs commit | **`ba62142`** `docs(VIS-001): verification record, findings and the wave 7 row [VIS-001]` — [`VIS-001.md`](./VIS-001.md), the tracker row and the scorecard row; this log row lands one commit later on the same branch | AGENTS §3 |
+| Remote | **pushed** — `git push -u origin task/VIS-001-prefer-gltf-when-present`, new branch, clean tree | AGENTS §1 step 4 |
+| PR | **not opened** — no `gh` CLI, no `GITHUB_TOKEN`; compare link and finished body handed over | AGENTS §1 "Known gap"; same for DEV-001, AUTH-004, PRNK-005, CRWD-004 |
+| Branch | **open, not merged** | agents never merge their own (08:426) |
+| Gate battery | all eight repo scripts on the committed tree — `lint`, `typecheck`, `test`, `test:integration`, `content:validate`, `assets:validate`, `build`, `test:e2e` — plus the focused unit and integration pairs | `pnpm` **is** installed on this box (`~/.local/share/pnpm/bin`); an earlier note this session said it was not, and was wrong |
+| Deviations from owned paths | **declared — DEV-1…DEV-4** — see the packet file; the moved non-owned file is `docs/STATE_OF_THE_GAME.md` | `draws:` is a new segment rather than an extension of `chars:`; RNDR-005's asset-source default moves from `createRendererAdapter` into `boot()` |
+| No-touch clauses | all five held — nothing in `assets/characters/**`, `tools/charpipe/**`, `packages/content/json/characters/**`, `packages/shared/**` or `packages/render-three/**` appears in `git diff --name-only main...HEAD` | `packages/render-three` is where labels get collected but never drawn (F-5), which this row deliberately did not "fix" with a one-line read |
+
+The packet is four lines long (`docs/packets/VIS-001.md`) and reads as the easiest row in Wave 7: *when a character
+asset resolves, render the glTF; label the capsule as an explicit fallback; do not author new models.* Its falsifier is
+equally short — a served `.glb`, an entity that is still a capsule, and a panel that says nothing about why. What made
+it not-easy is that the sentence has no subject. *Who* resolves? Before this row, nobody in the shell did: `boot()`
+handed `characterAssetSource` to the renderer, the renderer tried to fetch, and only after that failure did
+`renderer-setup.ts` decide anything. The shell therefore could not have drawn a labelled fallback on the strength of
+"the asset isn't there", because the only thing that knew that was already two layers downstream — and its answer
+arrived as a `character-visuals:*` degradation record, which is a report about a body, not a choice of body.
+
+So the row's real content is a **seam**, and the seam had one hazard worth more care than the whole feature: the
+difference between *"the bytes are not served"* and *"nobody could tell me"*. A `characterAssetSource` that rejects —
+which is every node test that never stubbed a `.glb`, every dev server started from a checkout with no built assets,
+every wrong base url — looks exactly like a deployment with no characters if the code treats "the question failed" as
+"the answer was no". Getting that backwards produces the packet's own falsifier with better manners: a capsule where a
+served model should be, and a confident panel line saying the deployment shipped none. Three readings were therefore
+made explicit rather than two: `served` → glTF, `absent` → labelled capsule plus the report, `unknown` → **stay on the
+glTF route** and let the renderer's existing, more specific fallback answer speak for itself.
+
+The shell asks about **two bodies and nobody else's** — the bound player, and the boot zone's patrol authority — because
+those are the two it writes a frame for itself. That restriction is what keeps this row out of CRWD-005's way: the
+crowd's bodies are decided inside the zone renderer, and a shell that started probing `crowd.*` ids would own a route it
+cannot see the consequences of. Asking the source the *same object* the renderer loads from is the other half of the
+seam being real: `boot()` resolves `characterAssetSource` once and passes that instance into `createRendererAdapter`, so
+the probe and the loader share one cache. Two `httpCharacterAssetSource` builds on one base url would have meant two
+GETs per body and, worse, a verdict the renderer might not reach.
+
+What the decision is allowed to change is narrower than the decision itself. A patrol authority whose bytes are absent
+still occupies its plan point, still carries its entity id, and is still the one authority the zone has — the fallback
+swaps the primitive and nothing identity-bearing, which is D-748 stated at the place it is easiest to violate. The one
+physical wrinkle is that the two routes do not share an origin convention: a glTF hangs its whole body *below* its
+transform (P5-3), a built capsule is centred on its own. So `patrolCharacterRenderEntity` lifts the fallback by
+`CHARACTER_FALLBACK_CAPSULE.height / 2`, read off the shape actually being drawn, and the glTF route keeps the ground
+point untouched. The crowd's placeholder already made the same correction; now both say it with the same constant,
+which is why `playerRenderEntity`'s inline capsule became `CHARACTER_FALLBACK_CAPSULE` instead of being copied.
+
+Legibility got its own segment rather than a paragraph inside `chars:`. `chars:` is the renderer's ledger and exists
+only when the renderer answers; VIS-001's choice is the shell's and has to survive a mock adapter or a disposed backend,
+so `characterVisualLine(notes)` produces one wording used twice — the `draws:` overlay segment, placed ahead of
+`audio:`/`input:` for INP-001's slice reason, and the `character-draw:<entityId>` degradation records. Two kinds of
+"not there" stay two kinds in that string: `player no character record` is PLY-005's pack fault and the boot stage
+already says it once in its `character-binding:` line, so `characterDrawNotes()` does not repeat it;
+`char.srey capsule (char.srey not served)` is the deployment's, and is the sentence that has to appear.
+
+| Gate, on the final tree | Result | Note |
+| --- | --- | --- |
+| `pnpm lint` | exit **0** | `eslint .` |
+| `pnpm typecheck` | exit **0** | 16 workspace projects + `tsconfig.tests.json`; the first run's `packages/shared Failed 1` had **zero diagnostics** behind it — SIGHUP from terminal turnover, disproved by a direct `tsc --noEmit -p packages/shared/tsconfig.json` at exit 0 and a clean re-run |
+| Focused unit | **2 files / 217 passed** | `renderer-setup.test.ts` 101 (94 inherited + 7) · `boot.test.ts` 116 (107 inherited green, zero assertions edited, + 9) |
+| `pnpm test` | **98 files / 2,386 passed** | CRWD-004's 98 / 2,370 plus **+16**, no new file, no other case moved |
+| Focused integration | **3 files / 23 passed** | patrol-boot-render, character-binding-boot, crowd-boot-render — the three that could notice a route change, all unmodified |
+| `pnpm test:integration` | **24 files / 163 passed** | unchanged from CRWD-004's number |
+| `pnpm content:validate` | exit **0** | 16 files / 528 records / 0 errors / 3 warnings, the inherited `vfx.*` / `item.bottle_rocket` trio |
+| `pnpm assets:validate` | exit **0** | 1 manifest / 5 entries / 0 errors — nothing under `assets/characters/**` moved |
+| `pnpm build` | exit **0** | `✓ built in 1.97s` |
+| `pnpm test:e2e` | **26 passed (1.9 m)** | five specs, including "an unreachable character tree names every bound character instead of falling back silently", "a page that cannot fetch the character models loses those pixels, and keeps running" and "the fallback is named on screen, not merely counted" — the three most likely to notice a route chosen at a new seam |
+| `pnpm docker:build` | **not run** | no daemon, `deploy/**` untouched |
+
+
+
+| Item | Owner | Note |
+| --- | --- | --- |
+| The PR | the human — compare link and finished body handed over | no `gh`, no token (AGENTS §1), and agents never merge their own (08:426) |
+| **F-4**, the human `?debug=1` watch of the `draws:` line | the human, in the same sessions CRWD-004's F-4 and PRNK-005's F-4 asked for | all 26 browser cases pass with the probe firing on every booting page, and **none of them reads `draws:`**. "Legible on the panel" currently rests on jsdom assertions, and screenshots are not attachable by an agent (08:178) |
+| **F-5**, `debugLabel` has no sprite pipeline | Architecture / render lane | `packages/render-three/src/render-three.ts:1073` collects labels that nothing draws, so "labelled capsule" is a descriptor field plus the overlay sentence, not text in the scene. The packet's no-touch clause on `packages/render-three/**` is why this row flagged rather than fixed |
+| **F-1**, the verdict cache is never invalidated | Architecture, if assets ever stop being static | fine under D-736 (a static served tree); if assets become hot-swappable a body stays a capsule after its `.glb` lands |
+| **F-3**, crowd bodies are outside `draws:` by design | the crowd lane (CRWD-005) | a `crowd.*` body that stops being served is visible only through `chars:` and `character-visuals:*`. If CRWD-005 wants a shell-side route it needs its own seam — flagged, not decided (08:388) |
+| **F-2**, `unknown` routes to the renderer's fallback | nobody — by design | a *broken* deployment (500s, wrong base url) surfaces through `character-visuals:*` rather than a `character-draw:` line; the two channels have to be read together to tell "absent" from "broken" |
+
+This row is small, and the interesting thing about it is what it refused to conclude. The tempting implementation was
+`assetSource.load(id)` returning null → capsule, which is one branch and passes every test that stubs a source; it is
+also the implementation that turns a misconfigured base url into a hallway full of confident capsules. Keeping the
+"could not ask" case on the glTF route costs nothing observable on a healthy deployment and buys the one thing the
+falsifier actually forbids — a served model quietly rendered as a placeholder. The second refusal matters for the
+wave's tidiness rather than its correctness: `draws:` is a *new* overlay segment, and a reviewer who prefers it folded
+into `chars:` should say so, because the alternative is one segment with two owners — the renderer's ledger and the
+shell's pre-render decision, agreeing by luck. The packet asked for a preference and a label; what it got, plus the
+words, is a seam where the shell owns a choice it previously delegated, and a sentence that can tell you whether the
+pack, the deployment, or the test harness is the one that has no character. **F-4** is the clause a terminal cannot
+close: nobody has watched `draws: player glTF · char.<name> glTF` appear on a real panel and then watched the sentence —
+not the count — change when the base url breaks.
+
