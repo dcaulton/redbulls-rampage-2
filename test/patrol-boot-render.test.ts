@@ -26,6 +26,16 @@ import { SHIPPED_CHARACTERS, SHIPPED_PROPS, SHIPPED_ZONES } from "@rbr2/content"
 import { SAVE_STORAGE_KEY, type StorageLike } from "@rbr2/game-core";
 import type { SaveEnvelope } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
+import {
+  AUTHORITY_SIGHT_BEACON_ENTITY_ID,
+  AUTHORITY_SIGHT_BEACON_SIZE_M,
+  AUTHORITY_SIGHT_IN_SIGHT_COLOUR,
+  AUTHORITY_STATE_MARKER_ENTITY_ID,
+  AUTHORITY_STATE_MARKER_LIFT_M,
+  AUTHORITY_STATE_MARKER_SIZE_M,
+  AUTHORITY_STATE_MARKER_THICKNESS_M,
+  authorityStateMarkerColour,
+} from "../apps/web/src/authority-feedback";
 import { boot, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
 import { authorityStateCue, patrolBlockOf } from "../apps/web/src/renderer-setup";
@@ -657,5 +667,175 @@ describe("AUTH-004 — what the shell reports about an authority", () => {
     expect(entityIds(rig.renderer).filter((id) => id.startsWith("patrol."))).toEqual([]);
   });
 
+
+
+// --- AUTH-005: what the world itself shows about an authority --------------------------------------- //
+
+/**
+ * AUTH-005 — the floor disc and the sight beacon, asserted where a patrol is actually alive.
+ *
+ * The unit file proves the cue *rules* against a hand-written renderer and a hand-written raycast. What only this
+ * rig can prove is the seam the packet is actually about: that the shell hands the cue the same reported state the
+ * chip gets, the authority's own snapshot point rather than its mount, and the real `physics.world` — and that
+ * doing so adds presentation without adding an authority. That is D-748's rule and AUTH-001's "one body per
+ * record" rule read again, now with a second entity on screen whose whole job is to say what the first one is
+ * feeling.
+ *
+ * `SHORT_LEG` again rather than the shipped pack, for AUTH-004's reason: ten ticks and the monitor is mid-stride,
+ * which is the body a chase disc must be shown to sit under without moving.
+ */
+describe("AUTH-005 — the world shows the authority's state", () => {
+  it("stands a state disc under the monitor that answers a forced state, and answers it back", async () => {
+    const rig = await bootPack(SHORT_LEG);
+    for (let frame = 0; frame < 10; frame += 1) rig.frame();
+
+    // The newest descriptor for the disc's id, which is the only honest read of a marker that is re-presented
+    // every rendered frame.
+    const disc = () => writesFor(rig.renderer, AUTHORITY_STATE_MARKER_ENTITY_ID).at(-1);
+
+    const calm = disc();
+    // It exists at all — the packet's "a patrol that cannot be seen has no world cue" falsifier, read as the
+    // presence of the cue where AUTH-001 proved the presence of the monitor.
+    expect(calm).toBeDefined();
+    // A flat box, because `render-three` has no disc primitive: it reads as a disc from the game's camera angle,
+    // which is the angle the packet asks to be readable. The size is the calm tier — the smallest of the three, so
+    // an escalation has somewhere to go.
+    expect(calm!.primitive).toEqual({
+      kind: "box",
+      size: {
+        x: AUTHORITY_STATE_MARKER_SIZE_M.patrol,
+        y: AUTHORITY_STATE_MARKER_THICKNESS_M,
+        z: AUTHORITY_STATE_MARKER_SIZE_M.patrol,
+      },
+    });
+    // The patrol *chip* colour, one step off the shared table's foreground rather than a fourth palette entry.
+    expect(calm!.color).toBe(authorityStateMarkerColour("patrol"));
+    // It sits under the body, not on it: the snapshot's ground point, lifted a hand's width off the floor so the
+    // renderer's depth test does not swallow it into the ground collider.
+    const snapshot = rig.handle.patrol.snapshot();
+    expect(snapshot.live).toBe(true);
+    expect(calm!.transform.position.x).toBeCloseTo(snapshot.position.x, 6);
+    expect(calm!.transform.position.z).toBeCloseTo(snapshot.position.z, 6);
+    expect(calm!.transform.position.y).toBeCloseTo(snapshot.position.y + AUTHORITY_STATE_MARKER_LIFT_M, 6);
+    // Not the mount. PLY-005 parks this record at z = 9 and the leg runs 0 → 1.2, so a cue reading the placement
+    // rather than the snapshot would be caught standing nine metres from the thing it describes.
+    const placement = packPlacement(SHORT_LEG, STAGE_AUTHORITY_ID)!;
+    expect(Math.abs(calm!.transform.position.z - placement.z)).toBeGreaterThan(5);
+
+    // --- force chase: the disc changes, in place, under the same id ------------------------------------- //
+    expect(rig.handle.debugForceAuthorityState?.("chase")).toContain("forced chase");
+    rig.frame();
+
+    const hot = disc()!;
+    // Same id (the two `writes` are the same entity re-presented, not a second marker), different face.
+    expect(writesFor(rig.renderer, AUTHORITY_STATE_MARKER_ENTITY_ID).length).toBeGreaterThan(1);
+    expect(hot.color).toBe(authorityStateMarkerColour("chase"));
+    expect(hot.color).not.toBe(calm!.color);
+    // Hotter means bigger, because colour alone is the thing this palette cannot be trusted to carry: a grey
+    // monitor and a chasing one must differ in the world even for the player who cannot tell #9B2F2F from #7A6A5F.
+    expect(hot.primitive).not.toEqual(calm!.primitive);
+    expect(hot.primitive).toEqual({
+      kind: "box",
+      size: {
+        x: AUTHORITY_STATE_MARKER_SIZE_M.chase,
+        y: AUTHORITY_STATE_MARKER_THICKNESS_M,
+        z: AUTHORITY_STATE_MARKER_SIZE_M.chase,
+      },
+    });
+    // It stands where the monitor stands on that frame — the same snapshot the body's own write reads, so the disc
+    // is pinned to the body and not to a point the route left behind.
+    const hotSnapshot = rig.handle.patrol.snapshot();
+    expect(hot.transform.position.x).toBeCloseTo(hotSnapshot.position.x, 6);
+    expect(hot.transform.position.z).toBeCloseTo(hotSnapshot.position.z, 6);
+    // And the label carries the same two facts the panel row and the chip carry — state, and that a panel put it
+    // there. Three surfaces, one reported state, no fourth opinion.
+    expect(String(hot.debugLabel)).toContain("chase");
+    expect(String(hot.debugLabel)).toContain("forced");
+    expect(rig.chip.textContent).toBe("authority chase · forced");
+
+    // --- the beacon: the answer to a ray, not to a mood ------------------------------------------------ //
+    // This stage authors no props and no colliders, so the real Rapier world the rig boots answers the sight ray
+    // with `in_sight` — nothing stands between his chest and Roger's. Forcing `chase` did not touch that answer:
+    // the beacon is the same near-white cube at the same size it was on the calm frame, because the beacon reports
+    // occlusion and the disc reports state. `hidden` is the smaller slate cube, and `unknown` — no world, no
+    // player, a query that threw — draws no beacon rather than guessing one; those branches are pinned in
+    // `apps/web/src/authority-feedback.test.ts`, where the ray can be staged.
+    const beacon = writesFor(rig.renderer, AUTHORITY_SIGHT_BEACON_ENTITY_ID).at(-1)!;
+    expect(beacon).toBeDefined();
+    expect(beacon.color).toBe(AUTHORITY_SIGHT_IN_SIGHT_COLOUR);
+    expect(beacon.color).not.toBe(hot.color);
+    expect(beacon.primitive).toEqual({
+      kind: "box",
+      size: {
+        x: AUTHORITY_SIGHT_BEACON_SIZE_M.in_sight,
+        y: AUTHORITY_SIGHT_BEACON_SIZE_M.in_sight,
+        z: AUTHORITY_SIGHT_BEACON_SIZE_M.in_sight,
+      },
+    });
+    expect(String(beacon.debugLabel)).toBe(`${AUTHORITY_SIGHT_BEACON_ENTITY_ID} · in_sight`);
+    // It floats over the monitor instead of lying under him: the same ground point, two metres and change up, so
+    // the two cues cannot be mistaken for one wide disc.
+    expect(beacon.transform.position.x).toBeCloseTo(hotSnapshot.position.x, 6);
+    expect(beacon.transform.position.z).toBeCloseTo(hotSnapshot.position.z, 6);
+    expect(beacon.transform.position.y).toBeGreaterThan(hot.transform.position.y);
+
+    // --- forced back to patrol: the calm face comes back, at the size it left at ----------------------- //
+    expect(rig.handle.debugForceAuthorityState?.("patrol")).toContain("forced patrol");
+    rig.frame();
+
+    const back = disc()!;
+    expect(back.color).toBe(calm!.color);
+    expect(back.primitive).toEqual(calm!.primitive);
+    // Still marked forced, because nothing in the shell clears the override — `debugForceAuthorityState` only ever
+    // sets it, so `patrol (forced)` is the honest reading and the disc says what the row says.
+    expect(String(back.debugLabel)).toContain("forced");
+  });
+
+  it("presents without inventing an authority, and leaves the monitor's own descriptor alone", async () => {
+    const rig = await bootPack(SHORT_LEG);
+    for (let frame = 0; frame < 10; frame += 1) rig.frame();
+
+    const bodyBefore = writesFor(rig.renderer, STAGE_AUTHORITY_ID).at(-1)!;
+    const before = rig.handle.patrol.snapshot();
+
+    rig.handle.debugForceAuthorityState?.("chase");
+    rig.frame();
+
+    // D-748, read as the packet's own falsifier: a `patrol.*` or `authority.*` id appearing at all is a second
+    // monitor. The cue is allowed on screen precisely because it lives in `fx.` — the namespace the shell already
+    // uses for presentation that owns no body — and never in one that could be mistaken for a claimant.
+    const ids = entityIds(rig.renderer);
+    expect(ids.filter((id) => id === STAGE_AUTHORITY_ID)).toHaveLength(1);
+    expect(ids.filter((id) => id.startsWith("patrol.") || id.startsWith("authority."))).toEqual([]);
+    expect(ids.filter((id) => id.startsWith("fx."))).toContain(AUTHORITY_STATE_MARKER_ENTITY_ID);
+
+    // The monitor's own newest descriptor moved exactly the way it moved before the click, plus the label AUTH-004
+    // already owns. No tint (the shell cannot paint a glTF rig's materials and does not try), no second mesh, no
+    // lunge: the position is still the system's, still advancing on the leg, and the primitive is still the record.
+    const after = rig.handle.patrol.snapshot();
+    const bodyAfter = writesFor(rig.renderer, STAGE_AUTHORITY_ID).at(-1)!;
+    expect(bodyAfter.primitive).toEqual(bodyBefore.primitive);
+    expect(String(bodyAfter.debugLabel)).toBe("Hall Monitor · chase");
+    expect(after.state).toBe("patrol");
+    expect(after.position.z).toBeGreaterThanOrEqual(before.position.z);
+    expect(bodyAfter.transform.position.z).toBeCloseTo(after.position.z, 6);
+  });
+
+  it("answers an empty street with nothing on the floor, and says so every frame", async () => {
+    const rig = await bootPack(NO_PATROL);
+    for (let frame = 0; frame < 10; frame += 1) rig.frame();
+
+    // No authority, no cue — the same honesty the chip shows with `authority none`. The absence is asserted as
+    // zero descriptors, which is only meaningful because the ten frames above each had their chance to draw one.
+    expect(writesFor(rig.renderer, AUTHORITY_STATE_MARKER_ENTITY_ID)).toEqual([]);
+    expect(writesFor(rig.renderer, AUTHORITY_SIGHT_BEACON_ENTITY_ID)).toEqual([]);
+    // The sweep is issued unconditionally rather than remembered: a stale red disc left under a monitor who went
+    // home with the zone is the failure this pattern makes impossible, so the removal call goes out every frame
+    // whether or not anything is standing there.
+    expect(rig.renderer.calls.removed).toContain(AUTHORITY_STATE_MARKER_ENTITY_ID);
+    expect(rig.renderer.calls.removed).toContain(AUTHORITY_SIGHT_BEACON_ENTITY_ID);
+    expect(entityIds(rig.renderer).filter((id) => id.startsWith("fx."))).toEqual([]);
+  });
+});
 
 });

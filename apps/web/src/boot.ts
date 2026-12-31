@@ -89,6 +89,7 @@ import { resolveQualityTier } from "./boot-quality";
 import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
 import { describeBootZone, resolveBootZone } from "./boot-zone";
 import { describeSpawnPlacement, spawnPlacementFor } from "./boot-spawn";
+import { applyAuthorityWorldCue } from "./authority-feedback";
 import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
   authorityEntityLabel,
@@ -2849,6 +2850,29 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
                 }),
               );
             }
+            // AUTH-005: the same reported state, readable in the world rather than only on the chip — a state
+            // disc on the floor under the monitor and, once the physics world can answer, a sight beacon over its
+            // head. This is the packet's whole boot-side footprint: one call, beside the descriptor write it
+            // shares an anchor and an override with. Every choice it makes (which colour, how big, when to draw
+            // nothing, what an unanswerable sight question looks like) lives in `authority-feedback.ts` and is
+            // tested there.
+            //
+            // The facts are the pair `paintAuthorityCue` reads — `authorityOverride ?? snapshot().state`, behind
+            // `authorityOnScreen()` — so the chip and the world cannot disagree, and a forced `chase` reaches the
+            // scene on the next rendered frame while the state machine stays unconstructed (CR-7-1): the disc is
+            // presentation, and a debug click still cannot cause a catch (AUTH-004's falsifier, inherited).
+            const authorityCueFrame = authorityOnScreen() ? patrol.snapshot() : null;
+            applyAuthorityWorldCue(
+              { renderer, physics: physics.world },
+              {
+                state: authorityCueFrame === null ? null : (authorityOverride ?? authorityCueFrame.state),
+                forced: authorityOverride !== null,
+                anchor: authorityCueFrame === null ? null : authorityCueFrame.position,
+                authorityEntityId: authorityCueFrame === null ? null : authorityCueFrame.entityId,
+                playerPosition: player.position,
+                playerEntityId: PLAYER_ENTITY_ID,
+              },
+            );
             // RNDR-004's half of the ownership pair: the frame still carries a complete `CameraState`,
             // because `RenderFrame.camera` requires one and a renderer with no rig of its own must keep
             // working off it, but the framing in it is the boot preset re-described, not a claim. Once the
