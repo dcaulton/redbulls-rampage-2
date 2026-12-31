@@ -211,6 +211,12 @@ class FakeControls implements DebugPanelControls {
   status: readonly string[] = ["heat 1.25 (CAUTION)", "score 1234"];
   fireVerdict = "fired prank.fire_alarm (+150 pts)";
   storage?: DebugPanelStorage;
+  // AUTH-004: the authority seam, recorded the same way the prank seam is — the panel's job is to forward a state
+  // name and print whatever the shell answers, so what a click pushed here is the whole assertion.
+  authorityList: readonly string[] = ["patrol", "suspicious", "chase"];
+  authorityText = "patrol · char.generic_hall_monitor · route walking";
+  forceVerdict = "forced chase · char.generic_hall_monitor · reporting only";
+  readonly forceAuthorityCalls: string[] = [];
 
   heat(): number {
     return this.heatValue;
@@ -247,6 +253,19 @@ class FakeControls implements DebugPanelControls {
   statusLines(): readonly string[] {
     return this.status;
   }
+
+  authorityStates(): readonly string[] {
+    return this.authorityList;
+  }
+
+  authorityState(): string {
+    return this.authorityText;
+  }
+
+  forceAuthorityState(state: string): string {
+    this.forceAuthorityCalls.push(state);
+    return this.forceVerdict;
+  }
 }
 /** Everything a test needs in hand after the panel has mounted. */
 interface Mounted {
@@ -261,6 +280,10 @@ interface MountOptions {
   stored?: { x: number; y: number } | string | null;
   /** Register no prank ids — the case that must disable `fire` rather than report a run. */
   noPranks?: boolean;
+  /** Withhold the AUTH-004 seam entirely — the pre-AUTH-004 handle the panel still has to mount against. */
+  noAuthority?: boolean;
+  /** The authority states the shell offers, for the case where the shell's list is not the shipped trio. */
+  authorityList?: readonly string[];
   /** Leave `globalThis.window` unset, which is the headless page the panel has to tolerate. */
   withoutWindow?: boolean;
   /** Withhold `controls.storage` so the panel must find `globalThis.localStorage`, the way `main.ts` lets it. */
@@ -285,14 +308,37 @@ function mount(options: MountOptions = {}): Mounted {
         },
   );
   if (options.noPranks === true) controls.prankList = [];
+  if (options.authorityList !== undefined) controls.authorityList = options.authorityList;
   if (options.withoutWindow !== true) vi.stubGlobal("window", win);
   if (options.omitStorageField === true) {
     vi.stubGlobal("localStorage", storage);
   } else {
     controls.storage = storage;
   }
-  attachDebugPanel(root as unknown as HTMLElement, controls);
+  attachDebugPanel(
+    root as unknown as HTMLElement,
+    options.noAuthority === true ? withoutAuthoritySeam(controls) : controls,
+  );
   return { root, win, storage, controls };
+}
+
+/**
+ * The same controls minus the AUTH-004 seam — what a handle built before this packet hands the panel. Written as a
+ * forwarder rather than a `delete`, because class methods live on the prototype and no own property is there to
+ * remove.
+ */
+function withoutAuthoritySeam(controls: FakeControls): DebugPanelControls {
+  return {
+    heat: () => controls.heat(),
+    setHeat: (value) => controls.setHeat(value),
+    clearHeat: () => controls.clearHeat(),
+    score: () => controls.score(),
+    awardScore: (points) => controls.awardScore(points),
+    prankIds: () => controls.prankIds(),
+    firePrank: (prankId) => controls.firePrank(prankId),
+    statusLines: () => controls.statusLines(),
+    ...(controls.storage === undefined ? {} : { storage: controls.storage }),
+  };
 }
 
 afterEach(() => {
@@ -304,12 +350,34 @@ function rows(root: FakeElement): FakeElement[] {
   return root.childElements.filter((child) => child.className === "debug-row");
 }
 
-function rowNamed(root: FakeElement, label: "heat" | "score" | "prank"): FakeElement {
+function rowNamed(root: FakeElement, label: "heat" | "score" | "prank" | "authority"): FakeElement {
   const found = rows(root).find(
     (row) => row.childElements.find((child) => child.className === "debug-label")?.textContent === label,
   );
   if (found === undefined) throw new Error(`no ${label} row mounted`);
   return found;
+}
+
+/**
+ * The authority row's buttons, in the order the shell named them. Unlike the other rows this one has no field or
+ * select in its control slot — one button per state and nothing else — so `widgets()` (which assumes a leading
+ * control) is the wrong reader here.
+ */
+function authorityButtons(root: FakeElement): FakeElement[] {
+  const slot = rowNamed(root, "authority").childElements.find(
+    (child) => child.className === "debug-controls",
+  );
+  if (slot === undefined) throw new Error("authority row is missing its controls slot");
+  return slot.childElements;
+}
+
+/** What the authority row last printed — the current readout at mount, the shell's verdict after a click. */
+function authorityOutcome(root: FakeElement): string {
+  const outcome = rowNamed(root, "authority").childElements.find(
+    (child) => child.className === "debug-outcome",
+  );
+  if (outcome === undefined) throw new Error("authority row is missing its outcome span");
+  return outcome.textContent ?? "";
 }
 
 /** A row's interactive parts: its `input`/`select`, then its buttons in mount order, then its outcome span. */
@@ -393,11 +461,17 @@ describe("DEV-001 mounting the panel", () => {
     expect(childOnly.childNodes).toHaveLength(0);
   });
 
-  it("mounts the handle, the three control rows and the status readout", () => {
+  it("mounts the handle, the four control rows and the status readout", () => {
     const { root } = mount();
 
     expect(handleOf(root).textContent).toContain("drag");
-    expect(rows(root).map((row) => row.childElements[0]?.textContent)).toEqual(["heat", "score", "prank"]);
+    // DEV-001's three rows keep their order; AUTH-004 appended a fourth rather than renumbering the panel.
+    expect(rows(root).map((row) => row.childElements[0]?.textContent)).toEqual([
+      "heat",
+      "score",
+      "prank",
+      "authority",
+    ]);
     expect(statusLine(root).textContent).toBe("heat 1.25 (CAUTION)\nscore 1234");
   });
 
@@ -444,8 +518,61 @@ describe("DEV-001 mounting the panel", () => {
   it("builds the panel on a page with no window, and just cannot drag or poll", () => {
     const { root } = mount({ withoutWindow: true });
 
-    expect(rows(root)).toHaveLength(3);
+    expect(rows(root)).toHaveLength(4);
     expect(handleOf(root).listeners.get("mousedown")).toBeUndefined();
+  });
+});
+
+describe("AUTH-004 the authority row", () => {
+  it("offers the states the shell names, on the state the shell reports", () => {
+    const { root, controls } = mount();
+
+    expect(authorityButtons(root).map((button) => button.textContent)).toEqual([
+      "patrol",
+      "suspicious",
+      "chase",
+    ]);
+    expect(authorityOutcome(root)).toBe(controls.authorityText);
+  });
+
+  it("draws its buttons from the shell's list, not from a trio written here", () => {
+    // The point of `authorityStates`: the panel does not decide what an authority can be. Were the three names
+    // hard-coded, a shell that started reporting `return` would either gain a button silently or need a shell edit.
+    const { root } = mount({ authorityList: ["patrol", "suspicious", "chase", "return"] });
+
+    expect(authorityButtons(root).map((button) => button.textContent)).toEqual([
+      "patrol",
+      "suspicious",
+      "chase",
+      "return",
+    ]);
+  });
+
+  it("asks the shell for the state it is told, and prints the verdict it gets", () => {
+    const { root, controls } = mount();
+
+    buttonNamed(authorityButtons(root), "chase").fire("click");
+
+    expect(controls.forceAuthorityCalls).toEqual(["chase"]);
+    expect(authorityOutcome(root)).toBe(controls.forceVerdict);
+  });
+
+  it("prints a refusal as a refusal", () => {
+    // The panel has no idea whether a force is possible; it prints the answer. A row that showed `chase` after a
+    // `refused` would be the panel claiming a state the shell never took.
+    const { root, controls } = mount();
+    controls.forceVerdict = "refused: no authority on screen (chase)";
+
+    buttonNamed(authorityButtons(root), "chase").fire("click");
+
+    expect(authorityOutcome(root)).toBe("refused: no authority on screen (chase)");
+  });
+
+  it("explains itself with no seam at all, and offers no button that could only be refused", () => {
+    const { root } = mount({ noAuthority: true });
+
+    expect(authorityButtons(root)).toHaveLength(0);
+    expect(authorityOutcome(root)).toBe("authority not reported");
   });
 });
 

@@ -91,6 +91,8 @@ import { describeBootZone, resolveBootZone } from "./boot-zone";
 import { describeSpawnPlacement, spawnPlacementFor } from "./boot-spawn";
 import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
+  authorityEntityLabel,
+  AUTHORITY_FORCE_STATES,
   bootActiveZones,
   characterFeetY,
   crowdAssetIdFor,
@@ -102,6 +104,7 @@ import {
   createRendererAdapter,
   DEFAULT_BOOT_ZONE_ID,
   hallwayFallbackStub,
+  isAuthorityForceState,
   packZoneIds,
   patrolAuthorityFor,
   patrolBlockForActiveZone,
@@ -115,7 +118,9 @@ import {
   recoveryCapability,
   withContentSegment,
   withOverlaySegment,
+  writeAuthorityCue,
   zonePropSourceFromRecords,
+  type AuthorityForceState,
 } from "./renderer-setup";
 import {
   collidersFromPropRecords,
@@ -218,6 +223,46 @@ export interface GameHandle {
    * `GameHandle` consumer keep compiling, and the panel disables the fire button when it is absent.
    */
   readonly debugFirePrank?: (prankId?: string) => string;
+  /**
+   * AUTH-004 (D-803): the authority states the panel may offer to force — the three in `docs/ws7/01_sequence.md`'s
+   * AUTH-004, in that order, and nothing else. A list rather than a hard-coded triple in the panel so the state
+   * table in `renderer-setup.ts` has exactly one reader on each side of the seam.
+   *
+   * It does not go empty when the zone carries no monitor: `patrol` is always a state the panel can name, and
+   * {@link GameHandle.debugForceAuthorityState} is where the "nothing to force" case answers. Offering a state and
+   * being told `refused: no authority on screen` is the more useful row of the two — it says which of the two
+   * reasons the click did nothing.
+   */
+  readonly debugAuthorityStates?: () => readonly AuthorityForceState[];
+  /**
+   * The state the screen is currently reporting, in words: `patrol · char.generic_hall_monitor · route walking`,
+   * or `chase (forced) · …` once the panel has overridden it, or `none (no authority on screen)`.
+   *
+   * This is what {@link GameHandle.debugForceAuthorityState} writes and what the chip is painted from, so the
+   * panel line, the corner chip and the `authorities:` overlay segment cannot tell three stories. The override is
+   * deliberately *not* readable off {@link GameHandle.patrol}: `PatrolRouteSnapshot.state` stays `"patrol"`
+   * because forcing is not a transition, and a system reporting a debug shell's choice would let a panel click
+   * look like game state to everything else in the sim (D-803's second clause).
+   */
+  readonly debugAuthorityState?: () => string;
+  /**
+   * Force the on-screen authority state for debugging, and report the verdict as a sentence —
+   * {@link GameHandle.debugFirePrank}'s contract, for the same consumer.
+   *
+   * The verb is *force*, not *transition*, and the distinction is the packet. What changes is what the shell
+   * reports and paints: the chip, the panel line and the patrol entity's debug label. What does not change is
+   * everything the real machine feeds — `packages/game-core/src/authorities/state-machine.ts` is untouched, so a
+   * forced `chase` produces no `authority.chase` event, no suspicion timer, no chase movement, no catch and no
+   * cutscene. The state machine instance that would own those is not even constructed by this shell today (see
+   * `docs/ws7/02_change_requests.md` CR-7-1), which is why forcing lands on the reporting path and why asking for
+   * a real transition is a game-core request, not a click here.
+   *
+   * Takes a bare `string` for {@link GameHandle.debugFirePrank}'s reason — the panel's select and a dev console
+   * both hand one over — so an unknown word is answered (`refused: not_an_authority_state (chace)`) instead of
+   * throwing through a click handler. Optional because `GameHandle` grows in place: existing consumers and
+   * `boot.test.ts`'s handles keep compiling, and the panel disables the row where the seam is absent.
+   */
+  readonly debugForceAuthorityState?: (state: string) => string;
   /**
    * PRNK-002: the prompt system INT-001's `interact` edge drives (D-742). Registered on the fixed loop behind the
    * cutscene gate, so `interaction.prompted` has exactly one publisher and it is a sim system, not the shell.
@@ -428,6 +473,18 @@ export interface BootOptions extends BootDependencies {
    * `#debug-root`, and a test may leave the panel unmounted.
    */
   readonly debugErrorRoot?: HTMLElement;
+
+  /**
+   * AUTH-004: the element the on-screen authority chip is painted on (D-803's "visible on screen").
+   *
+   * Created by `main.ts` rather than found in `index.html`, for CORE-003's reason in `mountSaveErrorLine`:
+   * `index.html` and `styles.css` are Architecture's (D-816 note 3), so a packet that needs one more element
+   * mounts it as a child of an existing root instead of editing their markup. Optional in the shape
+   * {@link debugErrorRoot} is — the unit project boots in `environment: "node"` with no DOM, and a case that
+   * wants the chip hands over an element while every other case boots a game that paints nothing, rather than
+   * a crash.
+   */
+  readonly authorityCueRoot?: HTMLElement;
 
   /**
    * The DOM host the HUD mounts into — `createDomSurface(dom.uiRoot)` in `main.ts`, i.e. the
@@ -1863,6 +1920,67 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           ` · wait ${patrolWaitSeconds === null ? "none" : `${String(patrolWaitSeconds)}s`}`,
   );
 
+  /**
+   * AUTH-004: the state the shell is *reporting* the authority in, when the debug panel has overridden it
+   * (D-803). `null` — the only state a game ever boots in — means "say what the systems say".
+   *
+   * It lives here, beside the system it describes and nowhere else on purpose. `PatrolRouteSystem` keeps walking
+   * its authored loop; `packages/game-core/src/authorities/state-machine.ts`, which owns the real
+   * `patrol → suspicious → chase → return` ladder and everything downstream of it (suspicion timers, pursuit,
+   * the BUSTED cutscene), is not constructed by this shell and is not edited by this packet. A forced `chase`
+   * therefore changes what the developer is shown — the corner chip, the panel line, the `authorities:` segment,
+   * the patrol entity's debug label — and nothing a gameplay system could read. That is the packet's falsifier
+   * ("a forced state must not let a debug click produce a catch"), and it is why the value is a local `let`
+   * rather than a field on the snapshot: putting it on the snapshot would make a panel click indistinguishable
+   * from game state to every other consumer of that type.
+   *
+   * Read by `paintAuthorityCue` every rendered frame and written only by `debugForceAuthorityState` below.
+   */
+  let authorityOverride: AuthorityForceState | null = null;
+
+  /**
+   * Whether there is an authority on screen to report a state for.
+   *
+   * Both halves are needed. `live` is `route.ts`'s own answer — an id, a walkable polyline and a non-zero speed —
+   * and `patrolDraw` is the shell's answer to "is there a body to draw it with" (AUTH-001: a block naming a
+   * `char.*` record the pack does not carry patrols nobody, and draws nobody). A zone that authored the route but
+   * not the body would otherwise get a chip claiming `chase` for a monitor that was never on screen.
+   */
+  const authorityOnScreen = (): boolean => patrol.live && patrolDraw !== null;
+
+  /**
+   * Paint the corner chip: the state word on the colour that means it, with `· forced` when the panel chose it.
+   *
+   * Called from `renderOverlay` (once per rendered frame, outside the `recovering` guard's reach only because the
+   * overlay itself is outside it — a lost GPU device is no reason for the last authority state to stay on screen
+   * claiming a monitor is chasing) and immediately from the force seam, so a click is visible on the very next
+   * paint rather than whenever the loop next turns. No element, no paint: see {@link BootOptions.authorityCueRoot}.
+   */
+  const paintAuthorityCue = (): void => {
+    if (!deps.authorityCueRoot) return;
+    const frame = authorityOnScreen() ? patrol.snapshot() : null;
+    writeAuthorityCue(deps.authorityCueRoot, {
+      state: frame === null ? null : (authorityOverride ?? frame.state),
+      forced: authorityOverride !== null,
+    });
+  };
+
+  /**
+   * The same fact in the panel's words: `chase (forced) · char.generic_hall_monitor · route walking`.
+   *
+   * Three fields because the packet's exit test is a developer telling the states apart from one line: which
+   * state is being claimed, whether the machine or the panel claimed it, and which body and which leg of the
+   * route that claim is riding on. `route walking` is the patrol system's own `activity` word, kept verbatim for
+   * AUTH-001's reason — the package's vocabulary, never the shell's.
+   */
+  const authorityStateText = (): string => {
+    if (!authorityOnScreen()) return "none (no authority on screen)";
+    const frame = patrol.snapshot();
+    const state = authorityOverride ?? frame.state;
+    const forced = authorityOverride !== null;
+    return `${state}${forced ? " (forced)" : ""} · ${frame.entityId} · route ${frame.activity}`;
+  };
+
   // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
   // that freeze lands, and it lands by not ticking the systems the loop owns: no gameplay system
   // reads `simulationPaused`, and the cutscene package never learns what Rapier is (07 'Package
@@ -2162,10 +2280,16 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     // the package's own `PatrolActivity` union, so a panel reading this line is reading the system, not the shell.
     if (patrolDraw !== null) {
       const patrolFrame = patrol.snapshot();
+      // AUTH-004: `· forced <state>` is appended when the panel has overridden the state, and only then. The
+      // package's own `activity` word stays exactly where AUTH-001 put it, so an assertion (or a viewer) that
+      // reads `authorities: char.generic_hall_monitor walking` still reads the same thing about the route; the
+      // added clause is the shell admitting it is painting a different state in the corner. No override, no
+      // clause — a game that never touched the panel prints the AUTH-001 line byte for byte.
       overlayText = withOverlaySegment(
         overlayText,
         "authorities:",
-        `authorities: ${patrolFrame.entityId} ${patrolFrame.activity}`,
+        `authorities: ${patrolFrame.entityId} ${patrolFrame.activity}` +
+          (authorityOverride === null ? "" : ` · forced ${authorityOverride}`),
       );
     }
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
@@ -2244,6 +2368,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     if (deps.debugErrorRoot) {
       deps.debugErrorRoot.textContent = formatDebugOverlayError(status.lastError);
     }
+    // AUTH-004 (D-803): the corner chip rides the same per-frame path as the overlay line, deliberately *after*
+    // `writeDebugOverlay` rather than inside it — the chip is a separate element outside `#debug-root`, so the
+    // `showDebugOverlay` gate that hides the panel does not hide it. A developer watching the game, panel closed,
+    // still gets the state word and its colour; that is the half of the decision this row is about.
+    paintAuthorityCue();
   };
 
   return {
@@ -2296,6 +2425,23 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       const finished = prankExecutor.finishActive();
       const awarded = finished?.awardedPoints ?? result.run.awardedPoints;
       return `fired ${result.run.definition.id} (+${String(awarded)} pts)`;
+    },
+    // AUTH-004 (D-803): the panel's authority row. The three seams read and write one `authorityOverride` above
+    // and nothing else, which is the whole mechanism — see that declaration for why forcing is a reporting
+    // change and not a transition, and `docs/ws7/02_change_requests.md` CR-7-1 for why the shell cannot make the
+    // real one from here.
+    debugAuthorityStates: () => AUTHORITY_FORCE_STATES,
+    debugAuthorityState: () => authorityStateText(),
+    debugForceAuthorityState: (state: string) => {
+      // A word outside the three is a typo, and it is answered as one before anything is consulted: a caller
+      // that typed `chace` into a dev console should not be told the zone has no monitor.
+      if (!isAuthorityForceState(state)) return `refused: not_an_authority_state (${state})`;
+      if (!authorityOnScreen()) return `refused: no authority on screen (${state})`;
+      authorityOverride = state;
+      // Paint now, rather than on the loop's next frame: the row's outcome string and the corner chip are meant
+      // to be the same fact, and a chip that lagged a click by a frame reads as a second, contradicting readout.
+      paintAuthorityCue();
+      return `forced ${state} · ${patrol.snapshot().entityId} · reporting only (no transition, no events)`;
     },
     interaction: interactionPrompt,
     crowd,
@@ -2444,7 +2590,17 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             // PLY-005 placed it; the mount write stands, and the boot line says who is not patrolling.
             if (patrolDraw !== null) {
               renderer.createOrUpdateEntity(
-                patrolCharacterRenderEntity(patrol.snapshot(), patrolDraw),
+                patrolCharacterRenderEntity(patrol.snapshot(), {
+                  ...patrolDraw,
+                  // AUTH-004: the one descriptor field a forced state touches — the debug label. The renderer
+                  // draws no label text today (`render-three.ts:1073` registers labels but ships no sprite
+                  // pipeline), and `RenderEntity.color` paints built primitives rather than a glTF rig's
+                  // materials, so this is the seam an inspector or a future label pipeline reads; the state the
+                  // player and the developer see is the chip `paintAuthorityCue` writes. The entity id, the mesh
+                  // and the transform are `patrolDraw` and the snapshot's, untouched — a forced chase must not
+                  // move, tint or duplicate the body (packet falsifier).
+                  debugLabel: authorityEntityLabel(patrolDraw.debugLabel, authorityOverride),
+                }),
               );
             }
             // RNDR-004's half of the ownership pair: the frame still carries a complete `CameraState`,

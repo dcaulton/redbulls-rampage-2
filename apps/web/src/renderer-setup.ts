@@ -21,6 +21,7 @@ import { PLAYER_CAPSULE } from "@rbr2/physics-rapier";
 import type { CrowdMember, CrowdPriority, CrowdStance, PatrolRouteSnapshot } from "@rbr2/game-core";
 import type {
   ActiveZone,
+  AuthorityState,
   CameraState,
   CharacterStance,
   EntityId,
@@ -1038,3 +1039,126 @@ export function withOverlaySegment(overlay: string, prefix: string, segment: str
 export function withContentSegment(overlay: string, contentSegment: string): string {
   return withOverlaySegment(overlay, "content:", contentSegment);
 }
+
+/**
+ * AUTH-004 — the authority's state as the developer sees it and forces it (D-803).
+ *
+ * This is the presentation half of `docs/ws7/01_sequence.md`'s AUTH-004 owned list ("`state → label
+ * colour`"). The decision half stays where it is: `packages/game-core/src/authorities/state-machine.ts`
+ * owns `patrol → suspicious → chase → returning → patrol`, and nothing here advances it. What lives here
+ * is the single table both the on-screen chip and the panel row read, so the word and the colour a
+ * developer sees for `chase` are the same word and colour, and so `boot.ts` has a named place to ask what
+ * a forced state looks like instead of matching strings at the paint site.
+ *
+ * Why a DOM chip and not something in-world: the sequence offers "a label or a coloured marker the
+ * renderer already supports", and the honest answer, measured on this tree, is that the renderer supports
+ * neither for this case. `RenderThreeAdapter.debugLabels` (`render-three.ts:1073`) says it out loud —
+ * labels are registered and queryable, but "drawing them as in-world text needs a sprite/font pipeline no
+ * packet owns yet" — and `RenderEntity.color` reaches only the built primitives (`entity-visuals.ts:247`,
+ * `:293`), not a glTF rig's materials, so tinting the shipped monitor model would be a cue that is inert
+ * on the pack that actually ships. The chip is the primitive that works today; the in-world label is
+ * filed as a finding, not invented here.
+ */
+export const AUTHORITY_FORCE_STATES = ["patrol", "suspicious", "chase"] as const;
+
+/** The three states the debug panel may force, in the order the panel lists them. */
+export type AuthorityForceState = (typeof AUTHORITY_FORCE_STATES)[number];
+
+/**
+ * Whether a value from outside the type system (a `<select>`, a panel row) names a forceable state.
+ *
+ * The panel hands boot a bare string and boot keeps that string, because `refused: not_an_authority_state`
+ * has to be distinguishable from `refused: authority not live`: a caller that mistyped `chace` should be
+ * told it has a typo rather than be shown the same line as a zone with no monitor in it.
+ */
+export function isAuthorityForceState(value: unknown): value is AuthorityForceState {
+  return typeof value === "string" && (AUTHORITY_FORCE_STATES as readonly string[]).includes(value);
+}
+
+/**
+ * The chip's colours and wording for one state, or for `null`, which means no authority on screen at all.
+ *
+ * The colours are the wave's semantic stack (green calm, amber curious, red hot) rather than a palette
+ * choice with a story: a developer glancing at the corner of the screen is reading temperature, not art.
+ *
+ * It is keyed on the shared `AuthorityState`, not on the three forceable names, because the chip reports what
+ * the system reports: `PatrolRouteSnapshot.state` is an `AuthorityState`, and the moment AUTH-002 lets it say
+ * `return` the shell must have a way to say so instead of falling back to `patrol` and calling a returning
+ * monitor calm. `idle` is the live-but-off-route shorthand `PatrolRouteSystem.snapshot().activity` reports,
+ * shown grey so it never masquerades as one of the contract states.
+ */
+export interface AuthorityStateCue {
+  /** The state word, or `none` when there is no authority to report. */
+  readonly label: string;
+  /** CSS colour for the chip's background. */
+  readonly background: string;
+  /** CSS colour for the chip's text. */
+  readonly foreground: string;
+}
+
+const AUTHORITY_STATE_CUES: Record<AuthorityState | "idle", Omit<AuthorityStateCue, "label">> = {
+  patrol: { background: "#14532d", foreground: "#bbf7d0" },
+  suspicious: { background: "#78350f", foreground: "#fde68a" },
+  chase: { background: "#7f1d1d", foreground: "#fecaca" },
+  return: { background: "#1e3a8a", foreground: "#bfdbfe" },
+  idle: { background: "#1f2937", foreground: "#9ca3af" },
+};
+
+const NO_AUTHORITY_CUE: AuthorityStateCue = {
+  label: "none",
+  background: "#3f3f46",
+  foreground: "#d4d4d8",
+};
+
+/** The chip for a state name; anything the table does not know reads as `idle`, never as `patrol`. */
+export function authorityStateCue(state: AuthorityState | "idle" | null): AuthorityStateCue {
+  if (state === null) return NO_AUTHORITY_CUE;
+  const colours = AUTHORITY_STATE_CUES[state] ?? AUTHORITY_STATE_CUES.idle;
+  return { label: state, ...colours };
+}
+
+/**
+ * The patrol entity's debug label under a forced state — the descriptor's only force-sensitive field.
+ *
+ * `patrolAuthorityFor` is deliberately not involved: the override must not leak into the system, and the
+ * renderer draws no label text, so this string is for an inspector reading `userData.debugLabel`
+ * (`render-three.ts:1083`) and for whichever packet later gains the sprite pipeline that would draw it. It
+ * is a pure join so a test can pin the format without a scene.
+ */
+export function authorityEntityLabel(baseLabel: string, state: AuthorityForceState | null): string {
+  return state === null ? baseLabel : `${baseLabel} · ${state}`;
+}
+
+/** What the on-screen chip is being asked to report, read off the systems by `boot.ts`. */
+export interface AuthorityCueFacts {
+  /**
+   * The state to show. `null` is "no authority on screen" — a zone that authored no patrol, which the chip
+   * says out loud in grey rather than leaving whatever the last zone's monitor was showing up.
+   */
+  readonly state: AuthorityState | "idle" | null;
+  /** Whether {@link state} is the debug override rather than what the system reported. */
+  readonly forced: boolean;
+}
+
+/**
+ * Paint the authority chip: the state word on the colour that means it (AUTH-004 deliverable 1).
+ *
+ * `writeDebugOverlay`'s shape, for the reason DEV-001 gave: the caller owns which element it hands over, and
+ * this one never clears siblings, so it cannot take the debug panel's markup with it. The two colours are
+ * written per call rather than parked in `styles.css` because `index.html` and `styles.css` are
+ * Architecture's (D-816 note 3, kept by AUTH-001's F-1) and the state table above is the packet's — the
+ * element's position is the mount's business (`main.ts`), its meaning is this file's.
+ *
+ * The chip is a fixed corner element, not a label tethered to the monitor: no method on `IRenderer`
+ * converts a world position to a screen position, so "beside the entity" would need a shared-contract
+ * addition, which is Architecture-owned. The state word, the colour and the `forced` flag are what D-803
+ * asks a developer to be able to read at a glance; the entity id and the route activity stay on the
+ * `authorities:` overlay segment, where AUTH-001 put them.
+ */
+export function writeAuthorityCue(root: HTMLElement, facts: AuthorityCueFacts): void {
+  const cue = authorityStateCue(facts.state);
+  root.textContent = facts.forced ? `authority ${cue.label} · forced` : `authority ${cue.label}`;
+  root.style.background = cue.background;
+  root.style.color = cue.foreground;
+}
+
