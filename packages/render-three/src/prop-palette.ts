@@ -6,7 +6,7 @@
  * baked lighting"): shape variety comes from geometry, colour blocking comes from a
  * small named palette, and every surface is diffuse so one shader program covers the
  * whole school. `metalness` stays at 0 — a metalness > 0 pulls in an environment map
- * the scene does not have, and reads as grey mush under the two scene lights.
+ * the scene does not have, and reads as grey mush under ambient-only lighting.
  *
  * The cache is **per zone batch, not per adapter**, and that is a correctness decision
  * rather than a memory one. `applyZoneWeight` (`zone-roots.ts:142-160`) cross-fades a
@@ -21,8 +21,19 @@
 
 import { MeshStandardMaterial } from "three";
 
-/** 06 "flat colours, simple materials": diffuse only, no environment response. */
-export const PROP_MATERIAL_STYLE = { roughness: 0.92, metalness: 0 } as const;
+/**
+ * 06 "flat colours, simple materials": diffuse only, no environment response.
+ *
+ * RNDR-009 is the reason `roughness` is 0.78 rather than 0.92. Before this pass the only lights
+ * in a scene were a hemisphere fill and a directional key, so a surface's whole job was to hold a
+ * colour and nothing else moved across it; 0.92 was the flattest setting that still counted as a
+ * standard material. Now zones carry their own fixtures, and a corridor at 0.92 scatters a
+ * fixture's pool so widely that the pools blur together and the hallway reads evenly lit again —
+ * the exact defect the packet exists to close. 0.78 keeps the surface matte and cartoon-legible
+ * while giving a fixture a visible near/far response along a wall or a bank of lockers.
+ * `metalness` is untouched at 0: that is the term that would imply an env map this scene lacks.
+ */
+export const PROP_MATERIAL_STYLE = { roughness: 0.78, metalness: 0 } as const;
 
 /**
  * The palette, as named slots rather than bare hexes.

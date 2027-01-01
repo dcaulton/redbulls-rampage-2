@@ -145,12 +145,20 @@ import { FireAlarmLamp, type FireAlarmLampStatus } from "./props/fire-alarm-lamp
 export const SCENE_BACKGROUND_COLOR = 0x1b2130;
 
 /**
- * The adapter installs the scene's only two lights and no zone does either, so the
- * WebGL2 combined light budget of 5 has room for future content.
+ * The two lights `ThreeRenderer` puts in the scene itself; zones add their own fixtures
+ * under their roots (`zone-lighting.ts`, RNDR-009), so these are no longer the scene's only
+ * lights — they are its permanent, non-zone-scoped half.
+ *
+ * Both were retuned for the pass, and the reason is the defect: with `hemi 0.9` every
+ * corridor surface already received a strong even wash, which is precisely what made the
+ * hallway read as flat, evenly lit boxes. A fixture competes with that wash for every pixel
+ * it changes, so the ambient term came down and the key went warm to agree with the
+ * fixtures' warm-white. Contrast is carried by the zone lights now; these two only make sure
+ * an unlit or empty region is not black.
  */
 export const SCENE_LIGHTING = {
-  hemisphere: { sky: 0xcfe3ff, ground: 0x4a4f5a, intensity: 0.9 },
-  directional: { color: 0xffffff, intensity: 0.55, position: [6, 10, 4] as const },
+  hemisphere: { sky: 0xbdd4f2, ground: 0x3c414c, intensity: 0.55 },
+  directional: { color: 0xffeeda, intensity: 0.45, position: [6, 10, 4] as const },
 } as const;
 
 /** Pooled VFX marker: one sphere geometry and one material for every cue in the scene. */
@@ -495,6 +503,8 @@ export class ThreeRenderer implements IRenderer {
     if (this.characterPlacement === "camera-rig") this.characterRig.mount(this.scene);
 
     // Two scene lights and no shadow casters: 06 "baked lighting" plus 07's light budgets.
+    // Zones contribute further lights under `rbr2.zones` (RNDR-009); none of those cast
+    // shadows either, and `countLights` traverses, so the budget check sees both halves.
     const hemisphere = new HemisphereLight(
       SCENE_LIGHTING.hemisphere.sky,
       SCENE_LIGHTING.hemisphere.ground,
@@ -520,7 +530,14 @@ export class ThreeRenderer implements IRenderer {
       this.scene.add(this.exterior.root);
     }
 
-    this.zones = new ZoneRoots(this.zoneRoot, options.zoneStubFor ?? DEFAULT_ZONE_STUB_FOR, this.ledger, warn);
+    // RNDR-009: the zone light budget is derived from the backend and tier this adapter was
+    // constructed with, so a `low` WebGL2 page lays fewer fixtures out than a `high` WebGPU one
+    // without either caller choosing a number. `zoneStubFor` is untouched — zones do not know
+    // they are being lit.
+    this.zones = new ZoneRoots(this.zoneRoot, options.zoneStubFor ?? DEFAULT_ZONE_STUB_FOR, this.ledger, warn, {
+      qualityTier,
+      backend,
+    });
     // PRNK-003: the lamp looks for the alarm's prop parts under the whole zone root rather than one zone, because
     // `ZoneRoots` streams zones in and out and a prop list cached here would go stale the moment the hallway left.
     this.fireAlarmLamp = new FireAlarmLamp(() => [this.zoneRoot], { warn });
@@ -1063,6 +1080,9 @@ export class ThreeRenderer implements IRenderer {
       characterAssets: this.characters?.stats.assets ?? 0,
       characterInstances: this.characterInstances(),
       characterDrawCalls: this.characterDrawCalls(),
+      // Counts the whole scene graph, so a resident zone's fixtures are in this number —
+      // which is the point: 06's light ceiling is about the scene the GPU lights, not about
+      // who installed the light (RNDR-009).
       dynamicLights: countLights(this.scene),
       backendStats: this.backendStats,
       budgetViolations: this.budgetViolations,
