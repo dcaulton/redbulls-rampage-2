@@ -2,7 +2,9 @@
  * WRLD-002: `boot()` consumes a content pack.
  *
  * The packet's acceptance lines, in order:
- *  - `setActiveZones` receives the pack's zones, in pack order (nothing in `apps/web` names a zone);
+ *  - `setActiveZones` receives every zone the pack ships, with nothing named by `apps/web` (RNDR-011 moved
+ *    the zone the player stands in to the head of that list and left the tail in pack order, so the
+ *    "nothing names a zone" half is the part that still holds verbatim — see the ordering assertions);
  *  - the zone the save names is the one boot weights, when the pack contains it;
  *  - every prop record reaches the render path exactly once — as its zone's prop geometry since WRLD-004
  *    **D7**, as a global box only when the record names no zone (see the split assertions below);
@@ -263,6 +265,24 @@ function activeZones(renderer: MockRenderer): readonly ActiveZone[] {
   return renderer.calls.setActiveZones.at(-1) ?? [];
 }
 
+/** Every zone id the pack ships, deduplicated, in the order `@rbr2/content` concatenated them. */
+const PACK_ZONE_ORDER = [...new Set(SHIPPED_ZONES.map((record) => String(record.id)))];
+
+/**
+ * The zone ids a shipped zone record connects to, read off `connections[].toZoneId`.
+ *
+ * The point of reading it here instead of naming the hallway is RNDR-011's exit gate: the visible neighbour
+ * is content's fact, so if Content moves the doors the expectation moves with it and the code has to follow.
+ */
+function connectedZoneIds(zoneId: string): string[] {
+  const record = SHIPPED_ZONES.find((candidate) => String(candidate.id) === zoneId);
+  const connections = record?.connections;
+  if (!Array.isArray(connections)) return [];
+  return (connections as unknown[])
+    .filter((entry) => typeof entry === "object" && entry !== null)
+    .map((entry) => String((entry as Record<string, unknown>).toZoneId));
+}
+
 /** Prop entity ids the renderer was handed, deduplicated and in first-seen order. */
 function propEntities(renderer: MockRenderer): string[] {
   const seen: string[] = [];
@@ -280,39 +300,44 @@ function contentSegment(overlay: { textContent: string }): string {
 }
 
 describe("WRLD-002 — boot consumes the shipped content pack", () => {
-  it("hands setActiveZones the pack's zones, in pack order, with exactly one weighted", async () => {
+  it("hands setActiveZones every zone the pack ships, with the player's zone at the head", async () => {
     const rig = await bootPack(SHIPPED);
 
     const zones = activeZones(rig.renderer);
+    const declared = zones.map((zone) => String(zone.zoneId));
     expect(rig.renderer.calls.setActiveZones.length).toBe(1);
-    expect(zones.map((zone) => String(zone.zoneId))).toEqual(
-      SHIPPED_ZONES.map((record) => String(record.id)),
-    );
-    // The pack order, unchanged: apps/web sorts nothing, and a re-sort here would be the
-    // hard-coded zone list this packet removes.
-    expect(zones.map((zone) => String(zone.zoneId))).toEqual([
-      ...new Set(SHIPPED_ZONES.map((record) => String(record.id))),
-    ]);
-    // One zone carries the player; the rest are declared at weight 0 so the renderer knows the
-    // world is bigger than one room without loading all of it.
-    expect(zones.filter((zone) => zone.weight === 1)).toHaveLength(1);
-    expect(zones.filter((zone) => zone.weight === 0)).toHaveLength(SHIPPED_ZONES.length - 1);
+    // Every zone the pack ships is declared, each exactly once — sorted, because RNDR-011 put the player's
+    // zone at the head of the list and the pack's own order behind it. The next assertion is what keeps
+    // "nothing in apps/web names or sorts a zone" true: drop the leader and the tail is still pack order.
+    expect([...declared].sort()).toEqual([...PACK_ZONE_ORDER].sort());
+    expect(declared.slice(1)).toEqual(PACK_ZONE_ORDER.filter((id) => id !== declared[0]));
+    // One zone carries the player, and it is the entry at the head. Neighbours ride at weight 1 beside it
+    // (RNDR-011: a zone the player can see into is not invisible), which is why "which zone is the player
+    // in" is answered by the FIRST weight-1 entry — a rule the crowd seed, the patrol route and the
+    // overlay's zone label all lean on.
+    expect(zones[0]?.weight).toBe(1);
+    expect(zones.filter((zone) => zone.weight === 1)[0]?.zoneId).toBe(zones[0]?.zoneId);
+    // RNDR-011's exit gate, against the shipped pack: the zones the boot zone's own `connections` name are
+    // not at weight 0. `packages/content/json/zones/north_entrance.json` is where that edge lives.
+    const neighbours = connectedZoneIds(String(zones[0]?.zoneId));
+    expect(neighbours.length).toBeGreaterThan(0);
+    for (const zone of zones.filter((zone) => neighbours.includes(String(zone.zoneId)))) {
+      expect(zone.weight).toBeGreaterThan(0);
+    }
     expect(zones.every((zone) => String(zone.zoneId).startsWith("zone."))).toBe(true);
   });
 
-  it("weights the zone the save names, and keeps the pack's order", async () => {
+  it("weights the zone the save names, heads the list with it, and leaves the tail in pack order", async () => {
     const saved = String(SHIPPED_ZONES[1]?.id);
     const rig = await bootPack(SHIPPED, { savedZoneId: saved });
 
     const zones = activeZones(rig.renderer);
-    // Order is still the pack's — the save picks which zone the player stands in, not the sequence
-    // the renderer is told about.
-    expect(zones.map((zone) => String(zone.zoneId))).toEqual(
-      SHIPPED_ZONES.map((record) => String(record.id)),
-    );
-    expect(zones.find((zone) => String(zone.zoneId) === saved)?.weight).toBe(1);
-    const first = String(SHIPPED_ZONES[0]?.id);
-    expect(zones.find((zone) => String(zone.zoneId) === first)?.weight).toBe(0);
+    const declared = zones.map((zone) => String(zone.zoneId));
+    // The save picks which zone the player stands in — not the set the renderer is told about, and not the
+    // sequence behind the leader.
+    expect(declared[0]).toBe(saved);
+    expect(zones[0]?.weight).toBe(1);
+    expect(declared.slice(1)).toEqual(PACK_ZONE_ORDER.filter((id) => id !== saved));
   });
 
   it("renders each shipped prop once — through its zone, not also as a global box — and one body per blockable record", async () => {

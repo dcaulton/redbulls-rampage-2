@@ -8,8 +8,11 @@ import {
   type PatrolRouteSnapshot,
 } from "@rbr2/game-core";
 import {
+  ADJACENT_ZONE_WEIGHT,
+  adjacentZoneIdsOf,
   authorityEntityLabel,
   authorityStateCue,
+  bootActiveZones,
   CHARACTER_FALLBACK_CAPSULE,
   characterFeetY,
   characterVisualLine,
@@ -26,6 +29,7 @@ import {
   crowdPresencePhaseRadians,
   crowdPresenceVerdict,
   crowdStanceFor,
+  DEFAULT_BOOT_ZONE_ID,
   defaultCharacterAssetSource,
   hallwayFallbackStub,
   isAuthorityForceState,
@@ -103,6 +107,180 @@ interface RigView {
 function cameraOf(adapter: unknown): RigView {
   return (adapter as unknown as { cameraRigSnapshot(): RigView }).cameraRigSnapshot();
 }
+
+/**
+ * The active-zone list boot hands `IRenderer.setActiveZones` (RNDR-011, WS8 amendment).
+ *
+ * The defect: `zone-roots.ts` reads weight 0 as "resident but invisible", so the hallway the player is
+ * looking at from the courtyard contributed no pixels while its walls still stopped them. The fix is a
+ * weight rule in the shell — a zone the boot zone's own `connections` name is next door and rides at
+ * {@link ADJACENT_ZONE_WEIGHT} — which is why the assertions below are about the list `bootActiveZones`
+ * returns and not about `zone-roots`' behaviour: the render half ("weight > 0 ⇒ the root is visible") is
+ * already pinned in `packages/render-three/src/zone-roots.test.ts`.
+ *
+ * Adjacency is read the way `packages/content/schemas/zone.schema.json` requires it (`connections[].toZoneId`,
+ * explicit and bidirectional), so these fixtures author edges rather than names: a pair of zone ids nothing
+ * in `apps/web` has ever heard of has to behave identically, and one test below exists to make that claim
+ * rather than to restate the shipped pack. The shipped pair's weights are pinned against the real pack in
+ * `test/boot-content.test.ts`.
+ */
+describe("bootActiveZones — the zone next door is visible (RNDR-011)", () => {
+  /** One authored connection: the schema's `{ toZoneId, position }` item; the position is irrelevant here. */
+  function edge(toZoneId: string): Record<string, unknown> {
+    return { toZoneId, position: { x: 0, y: 0, z: 10 } };
+  }
+
+  /**
+   * Three zones joined in a line: courtyard ↔ hallway ↔ gym, each edge written on both sides the way
+   * `packages/content`'s validator requires. Pack order puts the hallway first, which is what `@rbr2/content`
+   * hands the shell for the shipped pair (ascending file names), so these expectations also pin that a boot
+   * zone is not displaced by whichever record came first.
+   */
+  const LINE = [
+    {
+      id: "zone.hallway_north_1",
+      connections: [edge("zone.north_entrance"), edge("zone.gym")],
+    },
+    { id: "zone.north_entrance", connections: [edge("zone.hallway_north_1")] },
+    { id: "zone.gym", connections: [edge("zone.hallway_north_1")] },
+  ];
+
+  it("gives the connected hallway a non-zero weight when the courtyard is the boot zone", () => {
+    const zones = bootActiveZones(LINE, "zone.north_entrance");
+
+    // The packet's exit gate, spelled out: from the courtyard, the hallway is not at weight 0.
+    const hallway = zones.find((zone) => zone.zoneId === "zone.hallway_north_1");
+    expect(hallway?.weight).toBeGreaterThan(0);
+    // And the whole list, so a new entry or a reordered one names itself: the player's zone leads, its
+    // neighbour rides with it, and the gym — two doors away, not joined to the courtyard — stays at zero.
+    // Weight 0 there is the general rule `01_sequence.md` asks `zone-roots` to keep for distant zones.
+    expect(zones).toEqual([
+      { zoneId: "zone.north_entrance", weight: 1 },
+      { zoneId: "zone.hallway_north_1", weight: ADJACENT_ZONE_WEIGHT },
+      { zoneId: "zone.gym", weight: 0 },
+    ]);
+  });
+
+  it("keeps the player's zone the first weight-1 entry, which is what the crowd and patrol read", () => {
+    // `crowdBlockForActiveZone`, `patrolBlockForActiveZone` and boot's two overlay labels all ask "which
+    // zone is the player in" with `find((zone) => zone.weight === 1)`. Now that a neighbour rides at the
+    // same weight, that question is only answerable while the player's zone leads — and the pack lists the
+    // hallway first, so a `map` over pack order would have seeded the crowd from the corridor.
+    const zones = bootActiveZones(LINE, "zone.north_entrance");
+
+    expect(zones[0]?.zoneId).toBe("zone.north_entrance");
+    expect(zones.find((zone) => zone.weight === 1)?.zoneId).toBe("zone.north_entrance");
+    // Two zones at 1, in this order: the reader that picks the first one still picks the courtyard. What
+    // each of those readers then does with the real pack is pinned in `test/crowd-boot-render.test.ts` and
+    // `test/patrol-boot-render.test.ts`.
+    expect(zones.filter((zone) => zone.weight === 1).map((zone) => zone.zoneId)).toEqual([
+      "zone.north_entrance",
+      "zone.hallway_north_1",
+    ]);
+  });
+
+  it("reads adjacency off the record instead of off a zone name the shell knows", () => {
+    // Two ids no file in `apps/web` mentions. If the rule were a courtyard/hallway literal, the boiler room
+    // would ride at 0 here and the observation deck would ride at 1.
+    const pack = [
+      { id: "zone.greenhouse", connections: [edge("zone.boiler_room")] },
+      {
+        id: "zone.boiler_room",
+        connections: [edge("zone.greenhouse"), edge("zone.observation_deck")],
+      },
+      { id: "zone.observation_deck", connections: [edge("zone.boiler_room")] },
+    ];
+
+    expect(bootActiveZones(pack, "zone.greenhouse")).toEqual([
+      { zoneId: "zone.greenhouse", weight: 1 },
+      { zoneId: "zone.boiler_room", weight: ADJACENT_ZONE_WEIGHT },
+      { zoneId: "zone.observation_deck", weight: 0 },
+    ]);
+  });
+
+  it("obeys a save the same way: the saved zone leads and both its neighbours become visible", () => {
+    // Walking into the hallway and coming back is not a different rule. The edges are the pack's, which is
+    // why the courtyard and the gym ride at 1 here without anything naming them from the shell.
+    expect(bootActiveZones(LINE, "zone.hallway_north_1")).toEqual([
+      { zoneId: "zone.hallway_north_1", weight: 1 },
+      { zoneId: "zone.north_entrance", weight: ADJACENT_ZONE_WEIGHT },
+      { zoneId: "zone.gym", weight: ADJACENT_ZONE_WEIGHT },
+    ]);
+  });
+
+  it("drops a connection to a zone this pack does not ship", () => {
+    // `ZoneRoots.load` has no stub for an id the pack never offered; listing one buys a warning and no
+    // pixels, and a phantom entry could outrank the player's zone for the weight-1 readers.
+    const zones = bootActiveZones(
+      [{ id: "zone.north_entrance", connections: [edge("zone.vanished")] }, { id: "zone.gym" }],
+      "zone.north_entrance",
+    );
+
+    expect(zones.map((zone) => zone.zoneId)).toEqual(["zone.north_entrance", "zone.gym"]);
+    expect(zones[1]?.weight).toBe(0);
+  });
+
+  it("refuses a malformed connections block without losing the boot zone", () => {
+    // A zone record is a JSON file. None of these may throw, and a neighbour's shape is not grounds to
+    // renegotiate the boot zone's own weight.
+    const malformed: Record<string, unknown>[] = [
+      { id: "zone.north_entrance" },
+      { id: "zone.north_entrance", connections: "zone.hallway_north_1" },
+      { id: "zone.north_entrance", connections: [] },
+      { id: "zone.north_entrance", connections: [null, 7, "zone.hallway_north_1"] },
+      { id: "zone.north_entrance", connections: [{}] },
+      { id: "zone.north_entrance", connections: [{ toZoneId: 42 }] },
+      { id: "zone.north_entrance", connections: [{ toZoneId: "hallway" }] },
+      // A self-edge is the same hazard as a duplicate entry: `ZoneRoots` calls a zone listed twice a shell
+      // bug and settles it by taking the loudest weight.
+      { id: "zone.north_entrance", connections: [edge("zone.north_entrance")] },
+    ];
+
+    for (const record of malformed) {
+      expect(bootActiveZones([record], "zone.north_entrance")).toEqual([
+        { zoneId: "zone.north_entrance", weight: 1 },
+      ]);
+    }
+  });
+
+  it("lists a zone once even when its record states the same neighbour twice", () => {
+    const pack = [
+      {
+        id: "zone.north_entrance",
+        connections: [edge("zone.hallway_north_1"), edge("zone.hallway_north_1")],
+      },
+      { id: "zone.hallway_north_1", connections: [edge("zone.north_entrance")] },
+    ];
+
+    expect(bootActiveZones(pack, "zone.north_entrance")).toEqual([
+      { zoneId: "zone.north_entrance", weight: 1 },
+      { zoneId: "zone.hallway_north_1", weight: ADJACENT_ZONE_WEIGHT },
+    ]);
+  });
+
+  it("keeps the fallbacks bootActiveZones already owned", () => {
+    // No usable zone: the labelled hallway stub, one entry at weight 1 — RNDR-011 adds neighbours only to
+    // zones a pack actually shipped. A pack of one lonely zone cannot gain one either.
+    expect(bootActiveZones([], undefined)).toEqual([{ zoneId: DEFAULT_BOOT_ZONE_ID, weight: 1 }]);
+    expect(bootActiveZones([{ id: "zone.lonely" }], undefined)).toEqual([
+      { zoneId: "zone.lonely", weight: 1 },
+    ]);
+    // With no save and no resolver, the first pack zone still owns the frame — and it still leads, so the
+    // courtyard that hangs off it rides behind it rather than in front.
+    expect(bootActiveZones(LINE, undefined).map((zone) => zone.zoneId)).toEqual([
+      "zone.hallway_north_1",
+      "zone.north_entrance",
+      "zone.gym",
+    ]);
+  });
+
+  it("answers nothing for a zone the pack does not carry", () => {
+    // The helper is exported for its own contract: an unknown id, or no id at all, is no neighbours.
+    expect(adjacentZoneIdsOf(LINE, "zone.nowhere")).toEqual([]);
+    expect(adjacentZoneIdsOf(LINE, undefined)).toEqual([]);
+    expect(adjacentZoneIdsOf(LINE, "zone.north_entrance")).toEqual(["zone.hallway_north_1"]);
+  });
+});
 
 describe("playerCameraFraming", () => {
   it("contributes the player's position as the target", () => {

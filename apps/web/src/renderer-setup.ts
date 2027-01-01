@@ -73,6 +73,60 @@ export function packZoneIds(contentZones: readonly Record<string, unknown>[]): Z
 }
 
 /**
+ * The weight a zone the player can see into — but is not standing in — rides at (RNDR-011, CR-8A-1).
+ *
+ * It is `1` rather than a partial fade on purpose. `zone-roots.ts`'s `applyZoneWeight` treats anything below
+ * its opaque threshold as a cross-fade: `transparent = true`, `depthWrite = false`, which is right for a
+ * zone streaming in and wrong for a corridor the player is looking at — a half-faded hallway shows lockers
+ * through its own far wall, so "contributes pixels" would be true of the pixel counter only. The sequence
+ * doc allows either (`docs/ws8-amend/01_sequence.md`: "1.0 is fine; a partial weight is acceptable if the
+ * fade is visible"); this takes the first option.
+ *
+ * The cost is that `weight === 1` stops being a unique mark for "the zone the player is in", which two
+ * readers here and two labels in `boot.ts` rely on. {@link bootActiveZones} keeps that convention by
+ * ordering instead of by weight: the player's zone is always the first entry, so the first `weight === 1`
+ * match is still the player's zone. A follow-up that wants to drop the ordering dependency should add a
+ * role to `ActiveZone` in `packages/shared` rather than invent a second weight scale here.
+ */
+export const ADJACENT_ZONE_WEIGHT = 1;
+
+/**
+ * The zone ids a zone record declares itself connected to, in the record's own order.
+ *
+ * RNDR-011's adjacency comes from the pack rather than from a table in the shell: `zone.schema.json` makes
+ * `connections[]` a required field whose items carry a `toZoneId`, and 05 requires the edges to be explicit
+ * and bidirectional — `packages/content`'s validator refuses a one-sided edge — so reading the near side is
+ * enough and no content field had to be authored (CR-8A-2 stayed unfiled).
+ *
+ * Nothing here trusts the record: an absent or malformed `connections` block answers with no neighbours
+ * rather than throwing, a non-`zone.*` target is dropped for the same reason `packZoneIds` drops it, and a
+ * self-edge is ignored because it would put the boot zone in the list twice — which `ZoneRoots` reports as a
+ * shell bug and resolves by taking the loudest weight.
+ */
+export function adjacentZoneIdsOf(
+  contentZones: readonly Record<string, unknown>[],
+  zoneId: ZoneId | undefined,
+): ZoneId[] {
+  const neighbours: ZoneId[] = [];
+  if (zoneId === undefined) return neighbours;
+  for (const record of contentZones) {
+    if (record.id !== zoneId) continue;
+    const connections = record.connections;
+    if (!Array.isArray(connections)) return neighbours;
+    for (const entry of connections as unknown[]) {
+      if (typeof entry !== "object" || entry === null) continue;
+      const target = (entry as Record<string, unknown>).toZoneId;
+      if (typeof target !== "string" || target.startsWith("zone.") === false) continue;
+      if (target === zoneId) continue;
+      if ((neighbours as string[]).includes(target)) continue;
+      neighbours.push(target as ZoneId);
+    }
+    return neighbours;
+  }
+  return neighbours;
+}
+
+/**
  * What to hand `IRenderer.setActiveZones` at boot.
  *
  * WRLD-002: the zones come from the content pack, in pack order, when the pack has any. The save's
@@ -81,6 +135,23 @@ export function packZoneIds(contentZones: readonly Record<string, unknown>[]): Z
  * `weight` is "how much of this zone to hold", and `ThreeRenderer.setActiveZones` is still the
  * hallway-stub `zone-roots.ts`, which builds a scene per zone id it is handed. Which zones stream
  * by proximity is WRLD-004's question, not boot's.
+ *
+ * RNDR-011 amends the second half of that sentence. Weight 0 in `zone-roots.ts` means "resident but
+ * invisible", and a zone next door — the hallway whose door stands in the courtyard — is not invisible to a
+ * player standing at that door. So the zones the boot zone's own `connections` name ride at
+ * {@link ADJACENT_ZONE_WEIGHT}, and only a zone that is neither the boot zone nor joined to it stays at 0.
+ * The hallway's colliders are untouched: physics plans bodies from every prop record in
+ * `world-colliders.ts` and never reads this list, which is the packet's "do not unload the hallway's
+ * colliders" line.
+ *
+ * **The order of the returned list is load-bearing.** The player's zone leads, then its neighbours, then the
+ * rest in pack order. `crowdBlockForActiveZone`, `patrolBlockForActiveZone` and boot's two overlay labels
+ * all ask "which zone is the player in" with `find((zone) => zone.weight === 1)`, and now that a neighbour
+ * rides at the same weight, first-match-wins is what keeps the crowd seeded, the monitor routed and both
+ * overlay lines naming the courtyard — rather than whichever zone `@rbr2/content` concatenated first, the
+ * same accident `boot-zone.ts`'s header records as WRLD-006's reason for existing. This is not a re-sort by
+ * proximity and it names no zone: which ids lead comes from the pack's `connections`, and the rest keeps the
+ * pack's sequence.
  *
  * When the pack carries no usable zone, boot falls back to the labelled hallway stub — the
  * pre-WRLD-002 behaviour, unchanged — so a content failure costs a zone, not the game. `boot()`
@@ -92,14 +163,27 @@ export function bootActiveZones(
   contentZones: readonly Record<string, unknown>[] | undefined,
   savedZoneId: ZoneId | undefined,
 ): readonly ActiveZone[] {
-  const ids = packZoneIds(contentZones ?? []);
+  const records = contentZones ?? [];
+  const ids = packZoneIds(records);
   if (ids.length === 0) {
     return [{ zoneId: savedZoneId ?? DEFAULT_BOOT_ZONE_ID, weight: 1 }];
   }
   const first = ids[0] as ZoneId;
   const preferred: ZoneId =
     savedZoneId !== undefined && (ids as string[]).includes(savedZoneId) ? savedZoneId : first;
-  return ids.map((zoneId) => ({ zoneId, weight: zoneId === preferred ? 1 : 0 }));
+  // A connection to a zone this pack does not ship is skipped rather than listed: `ZoneRoots.load` has no
+  // stub for an id the pack never offered, and would spend a warning on it to render nothing.
+  const adjacent = adjacentZoneIdsOf(records, preferred).filter((zoneId) =>
+    (ids as string[]).includes(zoneId),
+  );
+  const distant = ids.filter(
+    (zoneId) => zoneId !== preferred && (adjacent as string[]).includes(zoneId) === false,
+  );
+  return [
+    { zoneId: preferred, weight: 1 },
+    ...adjacent.map((zoneId) => ({ zoneId, weight: ADJACENT_ZONE_WEIGHT })),
+    ...distant.map((zoneId) => ({ zoneId, weight: 0 })),
+  ];
 }
 
 /**
