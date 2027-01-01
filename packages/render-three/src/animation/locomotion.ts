@@ -9,6 +9,15 @@
  * band table each animated character was drawn from this frame. The band itself is `gait.ts`'s decision
  * (`gaitBandOf`, its own hysteresis memory), and this file only reads the answer back off the instance state.
  *
+ * `CHAR-005` adds the stance's second channel and no new state: once the pose is written, the instance's
+ * `scale.y` becomes the scale it was bound with times {@link stanceSilhouetteYScale}. That is here because the
+ * committed rigs are rigid node chains — no clips, no skins, no limb morphs, see `tuning.ts`'s
+ * `crouchSilhouetteYScale` — so `crouchPose` hinges the pelvis over the thighs and leaves it at the height the
+ * asset was built at: a hunch, not a body that got down low. Vertical scale is the one write available that is
+ * neither a joint rotation (WS4 AD-10 bans the pelvis offset that would do it properly) nor the node's position
+ * or facing, which belong to `placeVisual` (`character-visuals.ts`). A standing body multiplies by 1, so every
+ * rig that drew identically before this paragraph still does.
+ *
  * WHY THE CLOCK IS WALL-CLOCK AND THE PHASE IS NOT.
  *
  * `ThreeRenderer.update()` runs from the render loop (`apps/web/src/boot.ts:1679-1685`), not from the fixed
@@ -61,6 +70,16 @@ interface InstanceLocomotion {
   readonly rig: CharacterJointRig;
   readonly estimator: LocomotionEstimator;
   readonly gait: GaitState;
+  /**
+   * The instance's own `scale.y` when it was first bound (CHAR-005).
+   *
+   * The stance silhouette is composed with this rather than replacing it: an asset authored or cloned at a
+   * non-unit scale keeps its own height, and the crouch stays a 28% reduction of *that* body instead of an
+   * absolute one. Captured once because the driver owns the channel afterwards — reading it back each frame
+   * would read its own last write. A `NaN` in the bound scale reads as 1, so a bad asset cannot poison the
+   * channel permanently.
+   */
+  readonly baseScaleY: number;
   /** The value of the driver's frame counter when this instance was last advanced; see {@link apply}. */
   lastFrame: number;
 }
@@ -132,6 +151,10 @@ export class CharacterLocomotion {
    * the node because the node carries no game state: `placeTransform` holds the entity id, looks the stance
    * up on the entity visual (where `RenderEntity.stance` was recorded), and hands it down. Anything that
    * calls `apply` without one draws the same pose it drew before this parameter existed.
+   *
+   * Since `CHAR-005` the stance is also the body's silhouette: the same argument sets the instance's
+   * `scale.y` through {@link stanceSilhouetteYScale}, so an omitted stance means both the upright pose and
+   * the height the asset was built at.
    */
   apply(
     root: Object3D,
@@ -165,6 +188,12 @@ export class CharacterLocomotion {
     const dt = this.frameDtSeconds;
     const motion = entry.estimator.observe(worldTransform.position, worldTransform.rotation, dt);
     entry.rig.applyPose(stepGait(entry.gait, motion, dt, this.tuning, stance));
+    // CHAR-005: the stance's other half, written from the blend `stepGait` just eased. Rotations alone cannot
+    // shorten a rigid node chain, so a crouched body used to keep the height it was modelled at; scaling the
+    // instance vertically is what makes the stance readable at a glance. `scale.x`/`scale.z` are never
+    // touched — shoulders and hips keep their width — and a standing body multiplies its base by 1, which
+    // leaves an untouched instance exactly where the loader put it.
+    root.scale.y = entry.baseScaleY * stanceSilhouetteYScale(entry.gait.stanceBlend, this.tuning);
     this.frameAnimated += 1;
     // ANIM-002 D-3: which row of the band table the pose just written came from. Read off the instance's own
     // gait state after `stepGait` ran, so the hysteresis is already resolved and a body between two rows is
@@ -207,11 +236,34 @@ export class CharacterLocomotion {
       rig,
       estimator: new LocomotionEstimator(this.tuning),
       gait: createGaitState(),
+      // CHAR-005: the height this instance arrived with, taken before the driver ever writes the channel.
+      baseScaleY: Number.isFinite(root.scale.y) ? root.scale.y : 1,
       lastFrame: -1,
     };
     this.instances.set(root, created);
     return created;
   }
+}
+
+/**
+ * How tall the instance is drawn at a given stand↔crouch blend (CHAR-005).
+ *
+ * `1` standing, `tuning.crouchSilhouetteYScale` at a saturated crouch, linear in between. Linear on purpose:
+ * the blend is already eased on `crouchBlendTauSeconds` by `stepGait`, and easing the silhouette a second time
+ * would give the stance two curves to disagree about. The blend is clamped rather than trusted, so a state
+ * object from another tuning table cannot ask for a zero-or-negative-height body, and a `NaN` answers
+ * "standing", which is what every other guard in this file answers too.
+ *
+ * This is a silhouette multiplier, not a pose: `tuning.crouchSilhouetteYScale`'s note carries the reason it
+ * exists (rigid node chains, no clips, AD-10's ban on a pelvis offset) and `docs/packets/CHAR-005.md` labels
+ * it as the packet's scale cue.
+ */
+export function stanceSilhouetteYScale(
+  stanceBlend: number,
+  tuning: LocomotionTuning = LOCOMOTION_TUNING,
+): number {
+  const blend = Number.isFinite(stanceBlend) ? Math.min(Math.max(stanceBlend, 0), 1) : 0;
+  return 1 + (tuning.crouchSilhouetteYScale - 1) * blend;
 }
 
 /**

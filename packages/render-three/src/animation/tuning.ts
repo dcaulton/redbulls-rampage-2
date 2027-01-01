@@ -211,6 +211,28 @@ export interface LocomotionTuning {
    * decision, a footstep is not.
    */
   readonly crouchBlendTauSeconds: number;
+  /**
+   * The vertical silhouette multiplier a saturated crouch puts on the character instance (CHAR-005).
+   *
+   * `crouchPose` alone cannot shorten a body. {@link CharacterJointRig.applyPose} writes rotations, and the
+   * committed rigs are rigid node chains — every `.glb` under `assets/characters/**` ships no animations, no
+   * skin and no morph target on a limb — so folding the knees hinges the pelvis over the thighs and leaves it
+   * at the height the asset was built at (ANIM-002's F-1; WS4 AD-10 bans the pelvis offset that would do it
+   * properly). A crouched Roger therefore drew a 1.755 m body with a bent back: a hunch, not a body that got
+   * down low, which is the difference CHAR-005's exit gate asks to see on screen.
+   *
+   * The instance's **vertical scale** is the one channel that is neither a joint rotation (AD-10) nor the
+   * node's position and facing (the renderer's, through `characterRig.placeVisual`), and the packet
+   * pre-authorises exactly this: "If the asset has no clip, a material or scale cue is acceptable — label
+   * it." So this is labelled: it is a whole-body silhouette cue, not an animation, applied only to `scale.y`
+   * so shoulders and hips keep their width. At 0.72 the crown of the tallest committed asset (`roger`,
+   * 1.755 m) lands at 1.26 m, and it is the fold of `crouchPose` — the torso hinged over the thighs — that
+   * stops a squash from reading as a shorter person standing up.
+   *
+   * A programmer placeholder in the same family as every other number here, and CR-4-7's to re-author if art
+   * ever binds a rig with a real crouch clip.
+   */
+  readonly crouchSilhouetteYScale: number;
 
   // --- Gait bands (ANIM-002, D-759 / ALIVE-7) ---------------------------------
   //
@@ -310,6 +332,10 @@ export const LOCOMOTION_TUNING: LocomotionTuning = Object.freeze({
     legLowerR: Object.freeze({ pitch: -1.3, yaw: 0, roll: 0 }),
   }),
   crouchBlendTauSeconds: 0.18,
+  // CHAR-005: the crouch's silhouette half. 0.72 × roger's 1.755 m built height is a 1.26 m crown — crouching
+  // under a hallway doorframe rather than hunching at full height. See the field's note for why the cue exists
+  // and why it is `scale.y` only.
+  crouchSilhouetteYScale: 0.72,
 
   // ANIM-002 / D-759 / ALIVE-7. The `walk` row is deliberately a copy of the flat table above — same stride,
   // same swing, same knee, same arm ratio — so a body at crowd speed is posed exactly as ANIM-001 posed it and
