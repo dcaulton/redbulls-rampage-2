@@ -10,6 +10,7 @@ import {
 import { createDomSurface } from "@rbr2/ui";
 import { boot, type GameHandle } from "./boot";
 import { attachDebugPanel, type DebugPanelControls } from "./debug-panel";
+import { debugSliceSummary } from "./debug-slice";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
 import { PRANK_EFFECT_FLASH_LAYER_ATTRIBUTE, stylePrankEffectFlashLayer } from "./prank-effect-flash";
@@ -282,6 +283,10 @@ export function debugPanelControlsFor(handle: GameHandle): DebugPanelControls {
     authorityState: () => handle.debugAuthorityState?.() ?? "authority not reported",
     forceAuthorityState: (state: string): string =>
       handle.debugForceAuthorityState?.(state) ?? `refused: not_wired (${state})`,
+    // LOOP-001: the whole slice forwarded, exactly as `firePrank` and `forceAuthorityState` forward theirs. Nothing
+    // is decided or ordered here — the stages, what each one asks and what each one refused all come back worded from
+    // `debug-slice.ts`, so the panel row and the overlay can never disagree about how far the loop actually got.
+    runSlice: (): string => debugSliceSummary(handle),
     statusLines: () => [
       `heat ${handle.heat.value} (${handle.heat.level})`,
       `score ${handle.score.value()}`,

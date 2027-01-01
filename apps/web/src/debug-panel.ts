@@ -151,6 +151,18 @@ export interface DebugPanelControls {
    * refused force never looks like it happened. AUTH-004.
    */
   forceAuthorityState?(state: string): string;
+  /**
+   * Run the whole debug vertical slice — seat in the boot zone, fire the alarm, read the cue the alarm moved, force
+   * the visible cue, emit the catch, watch the BUSTED beat and come back — and get every stage's verdict back as one
+   * line (LOOP-001).
+   *
+   * One callable rather than a list of seams for the panel to orchestrate, for the same reason {@link firePrank} and
+   * {@link forceAuthorityState} are one callable each: this module imports nothing and decides nothing, so the order
+   * the stages run in, what each one asks and what each one refused all belong to `apps/web/src/debug-slice.ts` and
+   * arrive here already worded. Optional like the authority pair: a build whose shell has no harness gets a row that
+   * says so instead of a button that could only answer a refusal.
+   */
+  runSlice?(): string;
   /** The status readout's content, one entry per line — `main.ts` reads patrol/crowd off the handle. */
   statusLines?(): readonly string[];
   /**
@@ -456,6 +468,7 @@ function addControlRows(panel: HTMLElement, doc: DebugPanelDocument, controls: D
   addScoreRow(panel, doc, controls);
   addPrankRow(panel, doc, controls);
   addAuthorityRow(panel, doc, controls);
+  addSliceRow(panel, doc, controls);
 }
 
 /**
@@ -569,6 +582,30 @@ function addAuthorityRow(panel: HTMLElement, doc: DebugPanelDocument, controls: 
     );
   }
   slotRow.outcome.textContent = controls.authorityState?.() ?? "authority not reported";
+}
+
+/**
+ * The one row that is not a single-seam control: the button that runs the whole debug vertical slice and prints what
+ * came back (LOOP-001).
+ *
+ * The slice is the reason a panel of single-seam rows is not enough. Each row proves its own seam answers, and the
+ * loop's bug is the one no single seam can show: a click that fires the alarm, another that puts the world in `chase`
+ * and a `busted.started` that opens the cutscene can all be green in the same session while the sequence never
+ * actually runs — the alarm's claim is shadowed by the state the previous click forced. This row asks for the whole
+ * thing at once and prints every stage's verdict, so the stage that did not occur is on the screen rather than a guess.
+ *
+ * The label is the sequence and not the packet id: `LOOP` alone reads like a loop control to anyone who has not read
+ * `docs/ws8/01_sequence.md`. One button, no field, because the slice takes nothing. The row's outcome span is the only
+ * channel it has, so it prints the harness's sentence verbatim — `refused:` word, frame counts and all — including the
+ * one difference that matters at a glance: whether the cutscene retired on its own timeline or was skipped out of. See
+ * `apps/web/src/debug-slice.ts` for the stages and `DebugPanelControls.runSlice` for why they arrive already worded.
+ */
+function addSliceRow(panel: HTMLElement, doc: DebugPanelDocument, controls: DebugPanelControls): void {
+  const slotRow = addRow(panel, doc, "loop → busted");
+  addButton(slotRow.controls, doc, "run", slotRow.outcome, () =>
+    controls.runSlice === undefined ? "loop: no slice wired on this build" : controls.runSlice(),
+  );
+  slotRow.outcome.textContent = controls.runSlice === undefined ? "loop slice not wired" : "ready";
 }
 
 /**
