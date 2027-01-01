@@ -87,7 +87,8 @@ scale channel this cue does **not** use is filed there as request **R-1** in the
 
 ## What shipped
 
-**One cue, on one axis** — `apps/web/src/renderer-setup.ts` (+103/−6), placed between `crowdStanceFor` and
+**One cue, on one axis** — `apps/web/src/renderer-setup.ts` (+110/−6 across the branch's two code commits: +103/−6 for
+the cue in `e020062`, +7/−0 of rationale comments in `b18d1c7`), placed between `crowdStanceFor` and
 `crowdCharacterEntities` so a reader meets the rule before the loop that applies it:
 
 - `CROWD_PRESENCE_BOB_LIFT_METRES = 0.045` — the bound, in metres, and the reason in its own doc line: a lift past a
