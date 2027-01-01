@@ -198,9 +198,31 @@ export {
   HIDDEN_WEIGHT,
   OPAQUE_WEIGHT,
   ZoneRoots,
+  type ZoneRootsOptions,
   type ZoneStub,
   type ZoneStubBuilder,
 } from "./zone-roots";
+
+// RNDR-009 — zone-scoped dynamic lighting. The budget arithmetic is what a review has to
+// check (what the ceiling is, what the adapter keeps back, how many fixtures a tier lays
+// out and how far they reach), and `stats.dynamicLights` only means anything next to it, so
+// the tables leave the package rather than being re-derived from a scene graph.
+export {
+  addZoneLights,
+  applyZoneLightWeight,
+  countZoneLights,
+  planZoneLights,
+  SCENE_LIGHT_COUNT,
+  ZONE_LIGHT_BASE_INTENSITY,
+  ZONE_LIGHT_HEADROOM,
+  ZONE_LIGHT_ROOT_NAME,
+  ZONE_LIGHT_TUNING,
+  zoneLightBudget,
+  zoneSpanOf,
+  type ZoneLightPlacement,
+  type ZoneLightTierTuning,
+  type ZoneSpan,
+} from "./zone-lighting";
 
 // RNDR-008 — D-771's placeholder exterior. Exported for the same reason the zone tables above are: what a
 // review has to check (what the two objects are called, how far the plate reaches, what the gradient's two

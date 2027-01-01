@@ -1,12 +1,20 @@
 import { describe, expect, it, vi } from "vitest";
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, type BufferGeometry } from "three";
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PointLight, type BufferGeometry } from "three";
 import type { ActiveZone, ZoneId } from "@rbr2/shared";
 
-import { applyZoneWeight, HIDDEN_WEIGHT, OPAQUE_WEIGHT, ZoneRoots, type ZoneStub } from "./zone-roots";
+import {
+  applyZoneWeight,
+  HIDDEN_WEIGHT,
+  OPAQUE_WEIGHT,
+  ZoneRoots,
+  type ZoneRootsOptions,
+  type ZoneStub,
+} from "./zone-roots";
 import { ResourceLedger } from "./resources";
 
 const A = "zone.a" as ZoneId;
 const B = "zone.b" as ZoneId;
+const C = "zone.c" as ZoneId;
 
 function zone(zoneId: ZoneId, weight = 1): ActiveZone {
   return { zoneId, weight };
@@ -19,6 +27,19 @@ function makeStub(): ZoneStub {
   return { root };
 }
 
+/**
+ * A `length`-metre corridor along x. `ZoneRoots` plans fixtures from the bounds of whatever a
+ * stub builder produced, so the test stubs decide how many a zone asks for.
+ */
+function makeCorridorStub(length = 24): ZoneStub {
+  const root = new Group();
+  const floor = new Mesh(new BoxGeometry(length, 0.1, 4), new MeshStandardMaterial());
+  const ceiling = new Mesh(new BoxGeometry(length, 0.1, 4), new MeshStandardMaterial());
+  ceiling.position.y = 3.4;
+  root.add(floor, ceiling);
+  return { root };
+}
+
 interface Harness {
   roots: ZoneRoots;
   parent: Group;
@@ -27,7 +48,11 @@ interface Harness {
   builds: ZoneId[];
 }
 
-function harness(known: readonly ZoneId[] = [A, B]): Harness {
+function harness(
+  known: readonly ZoneId[] = [A, B],
+  options: ZoneRootsOptions = {},
+  stub: () => ZoneStub = makeStub,
+): Harness {
   const parent = new Group();
   const ledger = new ResourceLedger();
   const warnings: string[] = [];
@@ -37,12 +62,21 @@ function harness(known: readonly ZoneId[] = [A, B]): Harness {
     (zoneId) => {
       if (!known.includes(zoneId)) return null;
       builds.push(zoneId);
-      return makeStub();
+      return stub();
     },
     ledger,
     (message) => warnings.push(message),
+    options,
   );
   return { roots, parent, ledger, warnings, builds };
+}
+
+function lightsUnder(root: Group): PointLight[] {
+  const lights: PointLight[] = [];
+  root.traverse((object) => {
+    if (object instanceof PointLight) lights.push(object);
+  });
+  return lights;
 }
 
 function zoneGroup(h: Harness, index = 0): Group {
@@ -219,5 +253,79 @@ describe("applyZoneWeight", () => {
     const root = new Group();
     root.add(new Group());
     expect(() => applyZoneWeight(root, 0.5)).not.toThrow();
+  });
+});
+
+describe("ZoneRoots zone lighting (RNDR-009)", () => {
+  /** Three fixtures is the number a 24 m corridor asks for at `high`, so the maths is visible. */
+  const options: ZoneRootsOptions = { qualityTier: "high", backend: "webgpu", maxZoneLights: 3 };
+
+  it("installs a corridor's fixtures under the zone's own root", async () => {
+    const h = harness([A], options, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A)]);
+    expect(lightsUnder(zoneGroup(h, 0))).toHaveLength(3);
+    expect(h.roots.zoneLights).toBe(3);
+    // Nothing hangs off `rbr2.zones` itself: a zone that leaves the scene has to take its own
+    // lighting with it, and three.js only frees what `remove()` detached from a real parent.
+    expect(h.parent.children.some((child) => child instanceof PointLight)).toBe(false);
+  });
+
+  it("spends one shared allowance across zones rather than one per zone", async () => {
+    const h = harness([A, B, C], options, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A), zone(B), zone(C)]);
+    // Every zone in the scene is built at load time, so the ceiling is a scene-wide number,
+    // not a per-zone one — 06's dynamic-light budget counts everything the shader compiles for.
+    expect(lightsUnder(zoneGroup(h, 0))).toHaveLength(3);
+    expect(lightsUnder(zoneGroup(h, 1))).toHaveLength(0);
+    expect(lightsUnder(zoneGroup(h, 2))).toHaveLength(0);
+    expect(h.roots.zoneLights).toBe(3);
+  });
+
+  it("hands the freed fixtures to whichever zone loads next", async () => {
+    const h = harness([A, B], options, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A)]);
+    await h.roots.setActiveZones([zone(B)]);
+    expect(h.parent.children).toHaveLength(1);
+    expect(lightsUnder(zoneGroup(h, 0))).toHaveLength(3);
+    expect(h.roots.zoneLights).toBe(3);
+  });
+
+  it("holds nothing once the last zone is gone, and re-lights a zone rebuilt from scratch", async () => {
+    const h = harness([A, B], options, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A), zone(B)]);
+    await h.roots.setActiveZones([]);
+    expect(h.roots.zoneLights).toBe(0);
+    await h.roots.setActiveZones([zone(B)]);
+    expect(h.roots.zoneLights).toBe(3);
+  });
+
+  it("dims a zone's fixtures alongside its materials", async () => {
+    const h = harness([A], options, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A, 1)]);
+    const base = lightsUnder(zoneGroup(h, 0)).map((light) => light.intensity);
+    await h.roots.setActiveZones([zone(A, 0.4)]);
+    const faded = lightsUnder(zoneGroup(h, 0));
+    expect(faded).toHaveLength(base.length);
+    for (const [index, light] of faded.entries()) {
+      expect(light.intensity).toBeCloseTo((base[index] ?? 0) * 0.4, 6);
+    }
+    // Same signal, one rule: the room's surfaces and the room's lamps travel together.
+    expect(materialOf(resident(h)).opacity).toBeCloseTo(0.4, 6);
+  });
+
+  it("installs nothing at all when the allowance is set to zero", async () => {
+    const h = harness([A], { ...options, maxZoneLights: 0 }, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A)]);
+    expect(h.roots.zoneLights).toBe(0);
+    expect(lightsUnder(zoneGroup(h, 0))).toHaveLength(0);
+  });
+
+  it("falls back to the tightest pairing on the table when the caller says nothing", async () => {
+    // Option-less is the "nobody told me the backend or the tier" case. The default has to be
+    // the smallest number in `zoneLightBudget`, because overflow is the failure mode this
+    // package's whole budget table exists to avoid.
+    const h = harness([A], {}, makeCorridorStub);
+    await h.roots.setActiveZones([zone(A)]);
+    expect(h.roots.zoneLights).toBe(2);
   });
 });

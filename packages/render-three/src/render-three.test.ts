@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { BoxGeometry, Color, Group, Mesh, MeshBasicMaterial, PerspectiveCamera, type Scene, type Camera, type Material, type Object3D } from "three";
+import { BoxGeometry, Color, Group, Light, Mesh, MeshBasicMaterial, PerspectiveCamera, type Scene, type Camera, type Material, type Object3D } from "three";
 import type {
   CameraState,
   IRenderer,
@@ -780,6 +780,34 @@ describe("ThreeRenderer budgets", () => {
   it("keeps the scene's two lights inside the WebGL2 light budget", () => {
     const { renderer } = rig("webgl2");
     expect(renderer.stats.dynamicLights).toBeLessThan(BACKEND_BUDGET_LIMITS.webgl2.dynamicLights);
+  });
+
+  it("counts a resident zone's own fixtures in the dynamic-light stat", async () => {
+    const { renderer } = rig("webgl2", "high");
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    // RNDR-009: a corridor is now lit by fixtures hanging inside it rather than by the same two
+    // scene lights that light an open quad — which is what made every hallway read as a flat box.
+    // The stat counts what is actually in the scene graph, so 06's ceiling has to hold with the
+    // fixtures in it, not without them.
+    expect(renderer.stats.dynamicLights).toBeGreaterThan(2);
+    expect(renderer.stats.dynamicLights).toBeLessThan(BACKEND_BUDGET_LIMITS.webgl2.dynamicLights);
+    expect(renderer.stats.budgetViolations.map((violation) => violation.dimension)).not.toContain(
+      "dynamicLights",
+    );
+  });
+
+  it("casts no shadow from a zone fixture, and leaves nothing behind when the zone unloads", async () => {
+    const { renderer } = rig("webgl2", "high");
+    await renderer.setActiveZones([{ zoneId: HALLWAY, weight: 1 }]);
+    const casters: string[] = [];
+    renderer.sceneGraph().traverse((object) => {
+      if (object instanceof Light && object.castShadow) casters.push(object.name);
+    });
+    // 06 "baked lighting" is untouched by this packet: one key, no shadow casters, on both
+    // backends, with zone fixtures installed or not.
+    expect(casters).toEqual([]);
+    await renderer.setActiveZones([]);
+    expect(renderer.stats.dynamicLights).toBe(2);
   });
 });
 

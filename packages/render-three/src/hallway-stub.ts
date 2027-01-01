@@ -14,10 +14,12 @@
  * should settle unilaterally — so it accepts both and says so.
  *
  * The blockout itself is geometry-only: floor, two walls, a ceiling, and ceiling light
- * strips as emissive surfaces. It deliberately installs **no** dynamic light of its
- * own (lights are scene-level in `ThreeRenderer`, so the per-zone light count stays at
- * zero), and it uses no textures, so the WebGL2 fallback path (D-714) is exercised
- * without an asset pipeline. What has changed since this file was written (**WRLD-004**
+ * strips as emissive surfaces. It installs **no** dynamic light of its own, and neither does
+ * any other stub: since RNDR-009 the fixtures a corridor is lit by are planned from the bounds
+ * of whatever subtree was just built and installed by `ZoneRoots` (`zone-lighting.ts`), so a
+ * blockout room and a content-fed room are lit by one rule instead of two. It uses no
+ * textures, so the WebGL2 fallback path (D-714) is exercised without an asset pipeline. What
+ * has changed since this file was written (**WRLD-004**
  * **D8**): shipped zones are no longer this builder's job. `zone.north_entrance` and
  * `zone.hallway_north_1` draw content-fed geometry built from their prop records by
  * `zonePropStubBuilder` (`prop-geometry.ts`), which `apps/web` installs as
