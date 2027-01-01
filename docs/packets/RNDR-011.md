@@ -114,14 +114,20 @@ bare `npx`/`pnpm` in this shell cannot find `node`.
 | Full unit | `vitest run --config vitest.config.ts` | **101 files / 2 486 tests passed** (+9 over the pre-row tree, no other case moved) |
 | Focused integration | `vitest run --config vitest.integration.config.ts test/boot-content.test.ts test/boot-zone-resolution.test.ts` | **2 files / 17 tests passed** after the two files' order assertions were rewritten — V-1 |
 | Full integration | `vitest run --config vitest.integration.config.ts` | **27 files / 182 tests passed** — the same 27 / 182 `CRWD-005`'s row records; no file added, none deleted |
-| Lint | `eslint apps/web/src/renderer-setup.ts apps/web/src/renderer-setup.test.ts test/boot-content.test.ts test/boot-zone-resolution.test.ts` | exit **0**, no diagnostics |
-| Typecheck (root test project) | `tsc --noEmit -p tsconfig.tests.json` | exit **0** |
-| Typecheck (workspaces) | `pnpm -r typecheck` | exit **0**, every workspace project incl. `@redbulls-rampage/web` |
+| Lint (whole repo) | `pnpm lint` → `eslint .` | exit **0**, no diagnostics (the four changed files were also linted on their own: exit 0) |
+| Typecheck | `pnpm typecheck` → `pnpm -r typecheck && tsc --noEmit -p tsconfig.tests.json` | exit **0** — every workspace project incl. `@redbulls-rampage/web`, plus the root test project |
 | Content validation | `pnpm content:validate` | exit **0** — 16 files / 528 records / **0 errors** / 3 warnings (the inherited `vfx.steam_burst`, `vfx.stink_cloud`, `item.bottle_rocket` three; none added — `packages/content/**` is an empty diff) |
-| Build | `pnpm --filter @rbr2/web build` | exit **0**, `✓ 152 modules transformed`, `✓ built in 5.88 s`, only the pre-existing large-chunk warnings; `index` 1 078.17 kB raw / 295.23 kB gz |
+| Build | `pnpm build` → `pnpm assets:sync && pnpm --filter @rbr2/web build` | exit **0** — asset sync 11 files / 172 099 bytes, `✓ 152 modules transformed`, `✓ built in 3.36 s`, only the pre-existing large-chunk warnings; `index` 1 078.17 kB raw / 295.23 kB gz |
 | Asset manifest | `pnpm assets:validate` | **not run** — nothing here touches an asset, the manifest, or the served tree |
 | Browser smoke | `playwright test e2e/smoke.spec.ts e2e/visual-smoke.spec.ts` then `playwright test e2e/designer-smoke.spec.ts` | **18 passed (2.0 m)** and **3 passed (2.7 s)**, 0 failures — plus the 7 specs that got green in the first `pnpm test:e2e` attempt before it died. All 26 specs in `e2e/` were observed green at least once; no single invocation of the full suite completed here — V-4 |
 | Container | `pnpm docker:build` | **not run** — `deploy/**` and build config untouched; no `docker` CLI on this box |
+
+`pnpm test` and `pnpm test:integration` *are* the two full-suite commands in the table above (the root
+scripts expand to `vitest run --config vitest.config.ts` and `vitest run --config
+vitest.integration.config.ts`), so those two rows are the package-script gates, not a narrower substitute.
+The three root scripts that were not run as scripts before the commit — `pnpm lint`, `pnpm typecheck`,
+`pnpm build` — were run on the committed tree afterwards and are green, and `git status --porcelain` stayed
+empty afterwards, so the asset sync touched no tracked file.
 
 **V-1 — two integration files' assertions were rewritten, and had to be.** `test/boot-content.test.ts`
 pinned "the pack's zones, in pack order, with exactly one weighted"; `test/boot-zone-resolution.test.ts`
