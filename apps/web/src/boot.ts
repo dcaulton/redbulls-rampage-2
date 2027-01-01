@@ -1,4 +1,5 @@
 import type {
+  AuthorityState,
   BootDependencies,
   BootReport,
   CharacterDesc,
@@ -150,6 +151,9 @@ import {
   type FireAlarmLampPort,
 } from "./fire-alarm-wiring";
 import { subscribePrankAudio } from "./prank-audio-wiring";
+// PRNK-006: the alarm's authority half, beside the alarm's own wiring for the reason that file gives — one
+// `prank.effect` listener each, so the lamp, the bell, the wash and the monitor answer the same publish.
+import { subscribePrankAuthorityLink } from "./prank-authority-link";
 import { createPrankEffectFlashPort } from "./prank-effect-flash";
 
 /**
@@ -2104,6 +2108,79 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   let authorityOverride: AuthorityForceState | null = null;
 
   /**
+   * PRNK-006 — the alarm's claim on the reported state, and the one resolver every authority surface reads.
+   *
+   * A pulled `prank.fire_alarm` publishes `prank.effect`; the link holds `suspicious` open for exactly as long as the
+   * bell rings, and its rule, its rung and its reasons live in `prank-authority-link.ts`. This construction is the
+   * packet's one call site. The link is pumped with the simulation-gated frame delta beside `fireAlarm.update`, and
+   * disposed beside `fireAlarm.dispose`.
+   *
+   * `authorityReport` exists because there are now three sources of one fact — the machine, the panel's force button,
+   * and an alarm in the wall — and four places that used to spell out `authorityOverride ?? snapshot().state` (the
+   * chip, the panel row, the `authorities:` segment, the world cue, plus the patrol descriptor's label). A precedence
+   * stated five times is five chances to disagree: a panel force has to beat the alarm, because a developer who
+   * clicked `chase` is asking a question about `chase` and a bell must not answer it. Each site now asks one question
+   * and reports who answered it.
+   *
+   * This is the whole of the deviation from the packet's "one boot call site": the read sites change shape, and a
+   * game that never pulled an alarm and never touched the panel prints what it printed before at all five, unchanged.
+   */
+  const prankAuthorityLink = subscribePrankAuthorityLink({
+    bus,
+    // The same deduped boot-report sink the alarm's own wiring and PRNK-005's flash report through. It is the only
+    // line sink this file has that a per-event reporter may use without growing the report: `reportDegradation`
+    // keeps the first of each distinct line, so twenty pulls of the same alarm say it once.
+    report: (message) => reportDegradation(`prank-authority:${message}`, message),
+  });
+
+  /** Who claimed the state the shell is reporting: the machine, the panel's force button, or an alarm in the wall. */
+  type AuthorityReportClaim = "system" | "panel" | "alarm";
+
+  interface AuthorityReport {
+    readonly state: AuthorityState;
+    readonly claim: AuthorityReportClaim;
+  }
+
+  /**
+   * What to say about the authority in `frame` this frame.
+   *
+   * Reads, never writes: `PatrolRouteSnapshot.state` stays game-core's, which is the containment AUTH-004 chose for
+   * the override and D-904's rule for a presentation packet. `authorityOnScreen()` stays the caller's gate — this
+   * answers "which state", not "is there anybody".
+   */
+  const authorityReport = (frame: { readonly state: AuthorityState }): AuthorityReport => {
+    const forced = authorityOverride;
+    if (forced !== null) return { state: forced, claim: "panel" };
+    const reaction = prankAuthorityLink.link.reaction;
+    if (reaction !== null) return { state: reaction.state, claim: "alarm" };
+    return { state: frame.state, claim: "system" };
+  };
+
+  /** The state the *shell* claimed, or `null` when the machine's own word stands — what a label is keyed on. */
+  const claimedAuthorityState = (report: AuthorityReport): AuthorityForceState | null =>
+    // AUTH-004's label seam carries only the three forceable words, so a claim in any other state — `return` is the
+    // one that could arrive here, if a later packet ever lets something claim it — says nothing at all rather than
+    // putting a word on the monitor's name that the label builder has no colour for.
+    report.claim === "system" ? null : isAuthorityForceState(report.state) ? report.state : null;
+
+  /** The DEV row's suffix: ` (forced)` (AUTH-004), ` (alarm)` (PRNK-006), or nothing when the machine is talking. */
+  const authorityReportClause = (report: AuthorityReport): string => {
+    const claimed = claimedAuthorityState(report);
+    if (claimed === null) return "";
+    return ` (${report.claim === "panel" ? "forced" : "alarm"})`;
+  };
+
+  /**
+   * The `authorities:` segment's clause: ` · forced chase` (AUTH-004's shape, kept byte for byte) or
+   * ` · alarm suspicious`. The package's own `activity` word stays where AUTH-001 put it, ahead of this.
+   */
+  const authorityOverlayClause = (report: AuthorityReport): string => {
+    const claimed = claimedAuthorityState(report);
+    if (claimed === null) return "";
+    return ` · ${report.claim === "panel" ? "forced" : "alarm"} ${claimed}`;
+  };
+
+  /**
    * Whether there is an authority on screen to report a state for.
    *
    * Both halves are needed. `live` is `route.ts`'s own answer — an id, a walkable polyline and a non-zero speed —
@@ -2124,9 +2201,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const paintAuthorityCue = (): void => {
     if (!deps.authorityCueRoot) return;
     const frame = authorityOnScreen() ? patrol.snapshot() : null;
+    // PRNK-006: the report, not the raw override — a pulled alarm reaches this chip by the same route a panel click
+    // does, which is what routing every surface through `authorityReport` is for. `forced` keeps its AUTH-004 meaning
+    // of "the panel chose this", so `· forced` cannot quietly start meaning "something happened somewhere".
+    const report = frame === null ? null : authorityReport(frame);
     writeAuthorityCue(deps.authorityCueRoot, {
-      state: frame === null ? null : (authorityOverride ?? frame.state),
-      forced: authorityOverride !== null,
+      state: report?.state ?? null,
+      forced: report !== null && report.claim === "panel",
     });
   };
 
@@ -2141,9 +2222,11 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   const authorityStateText = (): string => {
     if (!authorityOnScreen()) return "none (no authority on screen)";
     const frame = patrol.snapshot();
-    const state = authorityOverride ?? frame.state;
-    const forced = authorityOverride !== null;
-    return `${state}${forced ? " (forced)" : ""} · ${frame.entityId} · route ${frame.activity}`;
+    // PRNK-006: `suspicious (alarm) · char.generic_hall_monitor · route walking` is the line the packet's exit test
+    // reads — the state, who claimed it, and the fact the route word is still `walking`, because the alarm reached
+    // the report and not the patrol. AUTH-004's ` (forced)` is unchanged.
+    const report = authorityReport(frame);
+    return `${report.state}${authorityReportClause(report)} · ${frame.entityId} · route ${frame.activity}`;
   };
 
   // 07:238: 'the game is paused (sim time frozen) while it plays'. The gate is the single place
@@ -2499,11 +2582,15 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // reads `authorities: char.generic_hall_monitor walking` still reads the same thing about the route; the
       // added clause is the shell admitting it is painting a different state in the corner. No override, no
       // clause — a game that never touched the panel prints the AUTH-001 line byte for byte.
+      //
+      // PRNK-006: `· alarm <state>` is the same admission for a pulled fire alarm. The clause names *who claimed*
+      // the state, which is what keeps the two from ever overlapping, and leaves `walking` in place to say what
+      // neither of them did to the route.
       overlayText = withOverlaySegment(
         overlayText,
         "authorities:",
         `authorities: ${patrolFrame.entityId} ${patrolFrame.activity}` +
-          (authorityOverride === null ? "" : ` · forced ${authorityOverride}`),
+          authorityOverlayClause(authorityReport(patrolFrame)),
       );
     }
     // INP-001: `input:` is a segment game-core's formatter has no producer for, so the shell supplies it
@@ -2753,6 +2840,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
           // same one `simulationGate` closes the fixed loop on — which is also what stops a bell ringing on through a
           // cutscene that has ducked the `sfx` strip (AUD-002's rule 3).
           fireAlarm.update(cutscene.simulationPaused ? 0 : info.frameMs);
+          // PRNK-006: the alarm's claim on the reported authority state ages on the same clock behind the same gate,
+          // so the bell and the monitor cool off on one frame. Deliberately the frame delta and not the fixed-step
+          // one: the cue is presentation, and like the ring it should hold still when the world does.
+          prankAuthorityLink.link.update(cutscene.simulationPaused ? 0 : info.frameMs);
           // Then the presentation, in the order its effects depend on the shot. Clearing whenever the manager
           // is not `playing` is what stops a skipped or finished timeline from holding a card up, a veil over
           // the canvas, or the rig parked (packages/cutscene/src/shot.ts rule 2).
@@ -2846,7 +2937,13 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
                   // player and the developer see is the chip `paintAuthorityCue` writes. The entity id, the mesh
                   // and the transform are `patrolDraw` and the snapshot's, untouched — a forced chase must not
                   // move, tint or duplicate the body (packet falsifier).
-                  debugLabel: authorityEntityLabel(patrolDraw.debugLabel, authorityOverride),
+                  debugLabel: authorityEntityLabel(
+                    patrolDraw.debugLabel,
+                    // PRNK-006: the same seam with one more claimant. `claimedAuthorityState` is what decides whether
+                    // the label carries a state word at all — when the machine is the one talking, the label stays
+                    // bare, exactly as AUTH-001 shipped it.
+                    claimedAuthorityState(authorityReport(patrol.snapshot())),
+                  ),
                 }),
               );
             }
@@ -2857,16 +2954,23 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
             // nothing, what an unanswerable sight question looks like) lives in `authority-feedback.ts` and is
             // tested there.
             //
-            // The facts are the pair `paintAuthorityCue` reads — `authorityOverride ?? snapshot().state`, behind
+            // The facts are the pair `paintAuthorityCue` reads — `authorityReport(snapshot())`, behind
             // `authorityOnScreen()` — so the chip and the world cannot disagree, and a forced `chase` reaches the
             // scene on the next rendered frame while the state machine stays unconstructed (CR-7-1): the disc is
             // presentation, and a debug click still cannot cause a catch (AUTH-004's falsifier, inherited).
+            //
+            // PRNK-006: this is the disc a pulled alarm grows and re-colours. It is the packet's visible reaction —
+            // the same `fx.authority_state_marker` AUTH-005 owns, whose size and colour are that file's `patrol` /
+            // `suspicious` / `chase` table read with `suspicious` in its place. No new entity namespace, no second
+            // marker, and `PatrolRouteSnapshot.state` never learns about any of it.
             const authorityCueFrame = authorityOnScreen() ? patrol.snapshot() : null;
+            const authorityCueReport =
+              authorityCueFrame === null ? null : authorityReport(authorityCueFrame);
             applyAuthorityWorldCue(
               { renderer, physics: physics.world },
               {
-                state: authorityCueFrame === null ? null : (authorityOverride ?? authorityCueFrame.state),
-                forced: authorityOverride !== null,
+                state: authorityCueReport?.state ?? null,
+                forced: authorityCueReport !== null && authorityCueReport.claim === "panel",
                 anchor: authorityCueFrame === null ? null : authorityCueFrame.position,
                 authorityEntityId: authorityCueFrame === null ? null : authorityCueFrame.entityId,
                 playerPosition: player.position,
@@ -2925,6 +3029,10 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
       // PRNK-003: the alarm's `prank.effect` listener and its bell voice come down with the dispatcher's, under the
       // same rule — both call into `audio`, so they go before `audio.dispose()`, and the lamp goes dark with them.
       fireAlarm.dispose();
+      // PRNK-006: the link's `prank.effect` listener comes down with the alarm's. It calls nothing — no audio, no
+      // renderer — so its place in the order is not a use-after-dispose guard; it is `main.ts`'s hot re-boot, which
+      // would otherwise stack a second claimant on the bus and let two windows extend a reaction one alarm owns.
+      prankAuthorityLink.dispose();
       // BARK-002: the same ordering rule as the line above, three ways. The dev key goes first because
       // it is a DOM listener and `main.ts` re-boots on hot reload — a second KeyB bind would double
       // every debug bark. The bump port's listener and the director's own bus subscription go next: both
