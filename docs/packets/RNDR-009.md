@@ -211,7 +211,7 @@ direct `tsc -p packages/render-three/tsconfig.json --noEmit` had already exited 
 | Integration | `pnpm test:integration` | **182 tests / 0 failures**, exit 0 — the same 27 files CRWD-005 left; this row adds no integration case, and the patrol / crowd / zone render suites are unchanged |
 | Content | `pnpm content:validate` | exit **0** — 16 files / 528 records / **0 errors** / 3 warnings, the same three `vfx.steam_burst`, `vfx.stink_cloud` and `item.bottle_rocket` warnings every wave-8 row carries |
 | Assets | `pnpm assets:validate` | exit **0** — 1 manifest / 5 entries / 0 errors / 0 warnings |
-| Web build | `pnpm --filter @rbr2/web build` (`tsc --noEmit -p tsconfig.json && vite build`) | exit **0**, `✓ 152 modules transformed`, `✓ built in 5.30s` |
+| Build | `pnpm build` (`assets:sync` + `@rbr2/web`'s `tsc --noEmit -p tsconfig.json && vite build`) | exit **0** — sync moved 11 files / 172,099 bytes into `apps/web/public/assets/characters`, `✓ 152 modules transformed`, `✓ built in 3.35s`, and `git status --porcelain` stayed clean afterwards |
 | Focused render-three | `vitest run packages/render-three` (pre-commit, same source) | **22 files / 522 tests**, all passing |
 | Browser e2e | `pnpm test:e2e` (`playwright test`) | **26 passed (2.3 m)**, exit 0 — `audio-gate` 1, `character-assets` 4, `designer-smoke` 3, `smoke` 8, `visual-smoke` 10, all green on the new lighting; the run's own junit lands in `artifacts/playwright/junit.xml` |
 
