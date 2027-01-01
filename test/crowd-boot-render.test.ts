@@ -33,6 +33,10 @@ import type { SaveEnvelope } from "@rbr2/shared";
 import { MockRenderer } from "@rbr2/testing";
 import { boot, PLAYER_CHARACTER, type BootOptions, type GameHandle } from "../apps/web/src/boot";
 import type { CapabilityProbe } from "../apps/web/src/capability";
+import {
+  CROWD_PRESENCE_BOB_LIFT_METRES,
+  crowdPresenceBobMetres,
+} from "../apps/web/src/renderer-setup";
 
 /** A content record as `main.ts` hands it to `boot()` — unvalidated data, deliberately. */
 type ContentRecord = Record<string, unknown>;
@@ -306,14 +310,23 @@ describe("CRWD-001 — boot draws the shipped crowd", () => {
     expect(first?.primitive).toEqual({ kind: "mesh", meshId: member?.bodyAssetId });
     expect(pool).toContain(member?.bodyAssetId);
 
-    // And the transform is the sim's `lanePosition` (D-761): the member's point on the authored polyline, shifted
-    // sideways into its lane. Everything else about it passes through unchanged — a route waypoint is a ground
-    // point, so there is no body height for the shell to subtract and no magic number in `apps/web` (decision D4).
-    expect(first?.transform.position).toEqual({
-      x: member?.lanePosition.x,
-      y: member?.lanePosition.y,
-      z: member?.lanePosition.z,
-    });
+    // And the transform is the sim's `lanePosition` (D-761) on the two axes that carry position truth: the member's
+    // point on the authored polyline, shifted sideways into its lane. Nothing else about it is the shell's — a route
+    // waypoint is a ground point, so there is no body height for `apps/web` to subtract and no magic number here
+    // (decision D4).
+    //
+    // DEV-3: `y` is the one axis this pin no longer reads, because CRWD-005's presence cue rides it. It stays the
+    // sim's height plus a bounded lift, so the pin becomes a bound here and the exact rule — lane height plus the
+    // shell's own cue, per student, through the shipped loop — is what `the crowd is drawn, not just counted`
+    // (CRWD-005) below owns instead.
+    expect(first?.transform.position.x).toBe(member?.lanePosition.x);
+    expect(first?.transform.position.z).toBe(member?.lanePosition.z);
+    if (member) {
+      expect(Number(first?.transform.position.y)).toBeGreaterThanOrEqual(member.lanePosition.y);
+      expect(Number(first?.transform.position.y)).toBeLessThanOrEqual(
+        member.lanePosition.y + CROWD_PRESENCE_BOB_LIFT_METRES,
+      );
+    }
     // The opening batch stands in different lanes rather than inside one another, which is the complaint D-761
     // exists to settle. The axis the spread lands on is the route's business, so the check is on the lanes.
     const released = rig.handle.crowd.snapshot().members;
@@ -560,3 +573,111 @@ describe("CRWD-004 — the crowd the panel counts is the crowd the renderer hold
     expect(rig.handle.debugCrowdStatus()).toBe("none authored for zone.crowd_stage");
   });
 });
+
+/**
+ * CRWD-005: the crowd is *drawn*, not counted.
+ *
+ * `crowd.snapshot().live > 0` is the gate, which makes the two rows above — this file's CRWD-001 pin and CRWD-004's
+ * cross-check — read a count and a list of ids, neither of which notices a crowd drawn as one flat, motionless row.
+ * This block reads the descriptors' heights, which is where the presence cue lives, through the shipped loop over
+ * the shipped pack: the same rule `apps/web`'s unit tests prove is the rule the game actually draws.
+ *
+ * The heights are asserted against `crowdPresenceBobMetres(member)` rather than a typed number, for the reason
+ * `the students are drawn where the sim put them` gives for everything else in this file: the shell's rule is the
+ * contract, and a literal here would move the wrong way when Content moves.
+ */
+describe("the crowd is drawn, not just counted (CRWD-005)", () => {
+  /** One crowd descriptor as the recording renderer saved it, transform first. */
+  type CrowdWrite = { id: string; x: number; y: number; z: number };
+
+  /** The crowd descriptors handed to the renderer by the frames driven since `from`. */
+  function crowdWritesSince(renderer: MockRenderer, from: number): CrowdWrite[] {
+    return renderer.calls.entities
+      .slice(from)
+      .map((entity) => ({
+        id: String(entity.entityId),
+        x: Number(entity.transform.position.x),
+        y: Number(entity.transform.position.y),
+        z: Number(entity.transform.position.z),
+      }))
+      .filter((write) => write.id.startsWith("crowd."));
+  }
+
+  /**
+   * The exit gate, one half each: a crowd that exists carries the cue, a crowd that does not carries nothing.
+   *
+   * The second half is the packet's falsifier read at world level — "a panel that counts students over a world that
+   * draws nothing like a crowd". CRWD-004's cross-check already refuses `live > 0` with zero descriptors; what it
+   * cannot see is `live > 0` with descriptors that are all identical and all flat. A crowd-less zone is therefore
+   * not decoration: it is the frame that has to look exactly as empty as the panel says it is.
+   */
+  it("puts the presence cue on every student a live crowd drew, and on nothing in a crowd-less zone", async () => {
+    const rig = await bootPack(SHIPPED, staggeredCrowdZone());
+    // A few frames, because the cue is metres travelled: measured on the boot frame the whole crowd is at its
+    // starting phase by definition, which is the one moment at which a static crowd and a live one look alike.
+    const drawn = new Map<string, CrowdWrite>();
+    for (let frame = 0; frame < 8; frame += 1) {
+      const from = rig.renderer.calls.entities.length;
+      rig.frame();
+      for (const write of crowdWritesSince(rig.renderer, from)) drawn.set(write.id, write);
+    }
+
+    const snapshot = rig.handle.crowd.snapshot();
+    expect(snapshot.live).toBeGreaterThan(0);
+    expect(drawn.size).toBe(snapshot.live);
+
+    const heights: number[] = [];
+    for (const member of snapshot.members) {
+      const write = drawn.get(member.id);
+      expect(write).toBeDefined();
+      // The cue, per student, read off the member: drawn at the sim's lane height plus the shell's own lift.
+      expect(Number(write?.y.toFixed(9))).toBeCloseTo(
+        Number((member.lanePosition.y + crowdPresenceBobMetres(member)).toFixed(9)),
+        9,
+      );
+      // Bounded, and upwards only — a student may not be lifted out of the world or sunk through its floor.
+      expect(Number(write?.y)).toBeGreaterThanOrEqual(member.lanePosition.y);
+      expect(Number(write?.y)).toBeLessThanOrEqual(member.lanePosition.y + CROWD_PRESENCE_BOB_LIFT_METRES);
+      // The two axes that carry position truth are still the sim's, to the last bit.
+      expect(write?.x).toBe(member.lanePosition.x);
+      expect(write?.z).toBe(member.lanePosition.z);
+      heights.push(Number(write?.y));
+    }
+    // Two students in two lanes at the same route point, drawn at two heights. One flat row is the pre-packet shape
+    // this row exists to end.
+    expect(new Set(heights).size).toBeGreaterThan(1);
+
+    // The other half: a zone that authored nobody has no students, no descriptors, and a panel that says so quietly.
+    const empty = await bootPack(NO_CROWD);
+    for (let frame = 0; frame < 8; frame += 1) empty.frame();
+    expect(empty.handle.crowd.snapshot().live).toBe(0);
+    expect(crowdEntityIds(empty.renderer)).toEqual([]);
+    expect(empty.crowdCue.style.background).toBe("#2a2a2a"); // CRWD-004's `waiting`, not `present`, not the red trip
+  });
+
+  /**
+   * The cue has to *move*, or it is a hat rather than a gait.
+   *
+   * One student on the fabricated 2.4 m stage, drawn frame by frame: its height rises and falls against its own
+   * lane, which is the part of "reads as populated" a per-frame count can never show. The bound is the same
+   * constant, so the range is not a licence to bounce — the spread is asserted as a fraction of one lift.
+   */
+  it("moves a student's drawn height from frame to frame while it walks", async () => {
+    const rig = await bootPack(ONE_STUDENT);
+    const student = "crowd.crowd_stage.0";
+    const heights: number[] = [];
+    for (let frame = 0; frame < 40; frame += 1) {
+      const from = rig.renderer.calls.entities.length;
+      rig.frame();
+      const last = crowdWritesSince(rig.renderer, from).filter((write) => write.id === student).at(-1);
+      if (last) heights.push(last.y);
+    }
+
+    expect(heights.length).toBeGreaterThan(10);
+    expect(new Set(heights).size).toBeGreaterThan(2);
+    expect(Math.max(...heights) - Math.min(...heights)).toBeGreaterThan(
+      CROWD_PRESENCE_BOB_LIFT_METRES * 0.8,
+    );
+  });
+});
+

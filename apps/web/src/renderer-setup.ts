@@ -547,6 +547,99 @@ export function crowdStanceFor(
   return null;
 }
 
+/* ---------------------------------------------------------------------------
+ * CRWD-005: the crowd's presence cue, and the one channel it is allowed to ride.
+ *
+ * `docs/packets/CRWD-005.md` asks for one thing: `crowd.snapshot().live > 0` has to look different in the world,
+ * not only on the panel. `boot.ts` already hands the renderer one descriptor per live member every frame
+ * (`:2912-2918`), so the count was never the presentation problem — the sameness is. A crowd body is a cloned glTF
+ * template with nothing moving it: `packages/render-three/src` contains no `AnimationMixer` and no clip, and
+ * ANIM-001/002's procedural gait — `stepGait` and `CharacterJointRig`, exported at
+ * `packages/render-three/src/index.ts:345,353` — has no caller in the shipped boot loop, because `boot.ts` never
+ * builds a pose stream. A live crowd is therefore one freeze-frame per student, and the panel is the only surface
+ * that says otherwise.
+ *
+ * The channels a render descriptor carries were checked one at a time before picking one:
+ *
+ *   · colour has no route to a glTF body. `entity-visuals.ts:348-354` records that `RenderEntity.color` is ignored
+ *     for glb entities and that slot tint waits for `visualState.slots`; `gltf-character.ts:21-24` says it again
+ *     from the importer's side — a tint means cloning materials, which breaks the one-material-set rule that makes
+ *     a crowd affordable — and `debugLabel` is a dev-build affordance (`render-three.ts:1077`), not a colour.
+ *   · scale does not exist on the descriptor at all — `packages/shared/src/renderer.ts:191-221` gives `RenderEntity`
+ *     no scale field (only a `VfxCue` has one), which is why `CrowdMember.heightScale` is still unread here.
+ *   · visibility and removal are the wrong verbs: not drawing a live crowd *is* the packet's falsifier, and
+ *     removal is retirement's channel (`crowd-system.ts`'s `removed`, read at `boot.ts:2901-2906`).
+ *   · transform is the one field the character path writes unconditionally: `applyTransform`
+ *     (`entity-visuals.ts:399-403`) copies every descriptor's position and quaternion onto its node and "never
+ *     reads it back", so an offset written here is not second-guessed by the renderer.
+ *
+ * Which leaves the transform, and the bob is the cue the sequence names first
+ * (`docs/ws8/01_sequence.md:140`, "a subtle bob, a coloured marker, or a …"). It is ANIM-001's rule for a walk
+ * phase — advance by `2π · distance / stride` (`packages/render-three/src/animation/gait.ts:11-12`) — rebuilt here
+ * from the two fields a `CrowdMember` already publishes, because that package's phase is an *accumulator its caller
+ * owns*: `stepGait` threads a state whose walk phase is "wrapped into `[0, 2π)` every frame" (`gait.ts:13-14`) and
+ * is driven from a pose stream for a `biped_v1` rig, neither of which a per-frame crowd draw has. Accumulating here
+ * would let the number of draws per tick move the crowd, so the phase is a pure function of the member's route
+ * point instead: a student walking its route bobs, one standing at a waypoint stops, and a zone at `live = 0` sends
+ * zero descriptors, which is the state the cue must not claim.
+ *
+ * What it deliberately does *not* do is change the simulation. D-904 (`docs/ws8/00_decisions.md:25`, "Presentation
+ * packets do not change simulation") is the clause this is written against: `packages/game-core` is untouched,
+ * `member.position` and `member.lanePosition` stay the only positions a student has, and the offset is added at the
+ * last step into a descriptor that is rebuilt and thrown away every frame. CRWD-003's lane and contact push are the
+ * nearby precedent — but they reach the shell as a *published* second point, `CrowdMember.lanePosition`
+ * (`crowd-system.ts:94-97`), and this row adds no third one, published or stored. What contains the move is one
+ * axis, one named bound, and `x` and `z` left exactly as the system reported them.
+ * ------------------------------------------------------------------------- */
+
+/** CRWD-005: how far a walking student is lifted at the top of its bob, in metres. A lift past a knee is a jump. */
+export const CROWD_PRESENCE_BOB_LIFT_METRES = 0.045;
+
+/** CRWD-005: how far a student travels in one bob cycle — the stride the phase runs over, in metres. */
+export const CROWD_PRESENCE_BOB_STRIDE_METRES = 0.9;
+
+/**
+ * CRWD-005: the phase added per `CrowdMember.index` — the golden angle, `π(3 − √5)`.
+ *
+ * A rational fraction of a turn repeats: a third of a turn per student is a marching file, which is the opposite
+ * of the claim. The golden angle never lands twice on the same phase in any batch this side of a hundred
+ * students, so the opening batch does not move as one object.
+ */
+export const CROWD_PRESENCE_BOB_STAGGER_RADIANS = Math.PI * (3 - Math.sqrt(5));
+
+/** The fields of a `CrowdMember` the cue reads — named so the cue cannot reach a sim field by accident. */
+export type CrowdBobSource = Pick<CrowdMember, "index" | "position" | "yawRadians">;
+
+/**
+ * CRWD-005: where a student is in its walk cycle, in radians.
+ *
+ * game-core walks the polyline and reports the heading it walked, so the member's own yaw is its travel direction
+ * and projecting its route point onto that heading accumulates the metres actually travelled — the same quantity
+ * ANIM-001 divides by a stride (`packages/render-three/src/animation/gait.ts:11-12`), with no accumulator to go out
+ * of step with a re-draw. `position` is read rather than `lanePosition` because the lane is the draw-side shift of
+ * the walk; the walk belongs to the sim.
+ */
+export function crowdPresencePhaseRadians(member: CrowdBobSource): number {
+  const travelledMetres =
+    member.position.x * Math.sin(member.yawRadians) + member.position.z * Math.cos(member.yawRadians);
+  return (
+    (travelledMetres / CROWD_PRESENCE_BOB_STRIDE_METRES) * Math.PI * 2 +
+    member.index * CROWD_PRESENCE_BOB_STAGGER_RADIANS
+  );
+}
+
+/**
+ * CRWD-005: the vertical offset the cue draws with, always inside `[0, CROWD_PRESENCE_BOB_LIFT_METRES]`.
+ *
+ * A raised cosine rather than a plain sine: a route waypoint is a ground point and the asset's feet are built to
+ * stand on one, so the cue lifts off the floor and returns to it instead of burying half the crowd in it. The
+ * cost of that shape is that a student at phase zero sits at exactly its lane height — which is why the
+ * `live > 0` claim is tested off the descriptors, never off one student's number.
+ */
+export function crowdPresenceBobMetres(member: CrowdBobSource): number {
+  return (CROWD_PRESENCE_BOB_LIFT_METRES * (1 - Math.cos(crowdPresencePhaseRadians(member)))) / 2;
+}
+
 /**
  * One render entity per live crowd member, re-described every frame (CRWD-001, decisions D2 / SC-7 / F-3).
  *
@@ -562,14 +655,19 @@ export function crowdStanceFor(
  * its lane, which is what stops three students abreast standing inside each other — `member.position` stays on the
  * authored polyline, and drawing that is what left the CRWD-001 crowd walking in single file.
  *
- * Positions pass through otherwise unchanged: a route waypoint is a ground point (`y = 0` in both shipped routes),
- * which is the convention the asset already obeys (P5-3), so there is no body height to subtract and no magic
- * number in `apps/web`. The yaw is the same +Y rotation {@link yawQuaternion} builds for a placement, so a student
- * faces the way PLY-004's convention says it is facing, and `boot.ts`'s F-3 comment above the frame callback
- * stays the repository's only statement of that convention.
+ * Positions pass through apart from CRWD-005's cue, which rides `y` alone: a route waypoint is a ground point
+ * (`y = 0` in both shipped routes), which is the convention the asset already obeys (P5-3), so there is no body
+ * height to subtract, no magic number in `apps/web`, and nothing on `x`/`z` that is not the system's own. The yaw
+ * is the same +Y rotation {@link yawQuaternion} builds for a placement, so a student faces the way PLY-004's
+ * `atan2(x, z)` convention says it is facing (`player/movement.ts:243-249`, restated at
+ * `packages/game-core/src/crowd/crowd-system.ts:89`).
  *
  * `member.heightScale` is deliberately **not** applied here: `@rbr2/shared`'s `RenderEntity` / `Transform` carry no
  * scale channel and `packages/shared` is Architecture-owned — the request is filed in this packet's PR.
+ *
+ * CRWD-005 adds the presence cue to the `y` of every descriptor below: students at `live > 0` are drawn with
+ * {@link crowdPresenceBobMetres}, and a crowd at `live = 0` reaches this function as an empty array and draws
+ * nothing — so the panel's count and the world's crowd are the same fact twice, which is the packet's falsifier.
  *
  * With no body to wear — neither dealt nor authored — the primitive is a capsule of the player's stand-in size.
  * Not because a student is player-sized, but because nothing in the pack authors that body and
@@ -592,7 +690,13 @@ export function crowdCharacterEntities(
       entityId: member.id,
       primitive: meshId === null ? capsule : { kind: "mesh", meshId },
       transform: {
-        position: { x: member.lanePosition.x, y: member.lanePosition.y, z: member.lanePosition.z },
+        position: {
+          x: member.lanePosition.x,
+          // CRWD-005: the sim's ground point plus this student's bob — see `crowdPresenceBobMetres` above. The two
+          // axes that carry position truth stay exactly as the system reported them; the vertical carries the cue.
+          y: member.lanePosition.y + crowdPresenceBobMetres(member),
+          z: member.lanePosition.z,
+        },
         rotation: yawQuaternion(member.yawRadians),
       },
       debugLabel: member.id,

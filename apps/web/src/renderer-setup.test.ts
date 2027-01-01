@@ -19,7 +19,11 @@ import {
   crowdCharacterEntities,
   crowdCueState,
   crowdHeightScaleRangeFor,
+  CROWD_PRESENCE_BOB_LIFT_METRES,
+  CROWD_PRESENCE_BOB_STRIDE_METRES,
+  crowdPresenceBobMetres,
   crowdPresenceLine,
+  crowdPresencePhaseRadians,
   crowdPresenceVerdict,
   crowdStanceFor,
   defaultCharacterAssetSource,
@@ -1132,9 +1136,14 @@ describe("crowd bodies and lanes at the renderer seam (CRWD-002)", () => {
     // The six-member pattern's first three: centre, then one each side, at `lane × 0.45 m` (D-761). Walking +X,
     // `laneShifted` puts `+1` toward −z, so the crowd is three abreast across z.
     expect(entities.map((entity) => entity.transform.position.z)).toEqual([0, -0.45, 0.45]);
-    // Every member is drawn at its `lanePosition`, and the unshifted polyline is left to the tests that read it.
-    expect(entities.map((entity) => entity.transform.position)).toEqual(
-      members.map((member) => member.lanePosition),
+    // Every member is drawn at its `lanePosition` on the two axes that carry position truth, and the unshifted
+    // polyline is left to the tests that read it. CRWD-005's DEV-3: `y` is no longer a pass-through — the presence
+    // cue rides it, and `the crowd's presence cue (CRWD-005)` below owns that claim instead of this one.
+    expect(entities.map((entity) => entity.transform.position.x)).toEqual(
+      members.map((member) => member.lanePosition.x),
+    );
+    expect(entities.map((entity) => entity.transform.position.y)).toEqual(
+      members.map((member) => member.lanePosition.y + crowdPresenceBobMetres(member)),
     );
     expect(members.map((member) => member.position.z)).toEqual([0, 0, 0]);
     // The yaw, and so the facing, is still the system's (CRWD-001 D4): the lane moves a body, not its heading.
@@ -1170,6 +1179,140 @@ describe("crowd bodies and lanes at the renderer seam (CRWD-002)", () => {
     expect(
       crowdCharacterEntities(unassigned, { assetId: null }).map((entity) => entity.transform.position.z),
     ).toEqual([0, -0.45]);
+  });
+});
+
+describe("the crowd's presence cue (CRWD-005)", () => {
+  /**
+   * The exit gate, both halves at once.
+   *
+   * `crowd.snapshot().live > 0` has to reach the renderer as something the `live === 0` frame never sends, and the
+   * packet's falsifier is the reverse: a panel that counts students over a world that draws the pre-packet shape.
+   * That shape is known exactly — CRWD-001 and CRWD-002 drew every student at its `lanePosition`, which
+   * `test/crowd-boot-render.test.ts` pinned on the first drawn student until this packet's DEV-3 — so the
+   * assertion is "these descriptors are not that array
+   * any more", read off the members rather than off a typed offset. The other half is the empty crowd: `boot.ts`
+   * hands this function the live members, so `live === 0` is zero descriptors, and zero descriptors cannot carry
+   * a cue the panel is not claiming.
+   */
+  it("sends the renderer more than a count for a live crowd, and nothing at all for none", () => {
+    const pool = ["char.generic_student_a", "char.generic_student_b", "char.generic_student_c"];
+    const members = crowdMembersAt(6, pool);
+    const entities = crowdCharacterEntities(members, { assetId: pool[0] ?? null });
+
+    expect(entities).toHaveLength(members.length);
+    // A static crowd is the failure this row exists for: at least one student must be drawn off its lane height.
+    expect(
+      entities.some(
+        (entity, position) => entity.transform.position.y !== members[position]?.lanePosition.y,
+      ),
+    ).toBe(true);
+    // And the half the falsifier points at: no students, no presence, nothing for the panel to disagree with.
+    expect(crowdCharacterEntities([], { assetId: pool[0] ?? null })).toEqual([]);
+  });
+
+  it("rides the vertical alone, so the student is still drawn where the sim says it is", () => {
+    const members = crowdMembersAt(6, ["char.a", "char.b", "char.c"]);
+    const entities = crowdCharacterEntities(members, { assetId: null });
+
+    // The two axes that carry position truth are pass-throughs, exactly as CRWD-002 left them.
+    expect(entities.map((entity) => entity.transform.position.x)).toEqual(
+      members.map((member) => member.lanePosition.x),
+    );
+    expect(entities.map((entity) => entity.transform.position.z)).toEqual(
+      members.map((member) => member.lanePosition.z),
+    );
+    // The facing is still the system's too: this cue is a lift, not a turn.
+    expect(entities.map((entity) => entity.transform.rotation.y)).toEqual(
+      members.map((member) => Math.sin(member.yawRadians / 2)),
+    );
+    // The cue is the whole of the difference, and it is bounded by the named constant — never a floating body.
+    for (const [position, entity] of entities.entries()) {
+      const lane = members[position]?.lanePosition;
+      expect(entity.transform.position.y).toBeGreaterThanOrEqual(Number(lane?.y));
+      expect(entity.transform.position.y).toBeLessThanOrEqual(
+        Number(lane?.y) + CROWD_PRESENCE_BOB_LIFT_METRES,
+      );
+    }
+  });
+
+  it("is a bob, not a jump, and never sinks a student through the floor it stands on", () => {
+    // A lift past a knee is a different animation; a lift under a centimetre is invisible at chase distance.
+    expect(CROWD_PRESENCE_BOB_LIFT_METRES).toBeGreaterThan(0);
+    expect(CROWD_PRESENCE_BOB_LIFT_METRES).toBeLessThan(0.2);
+
+    // One student walking one stride at a time, sampled eighths of the way along it: the cue starts on the floor,
+    // peaks at the named lift, and comes back to the floor, with no negative sample anywhere.
+    const walking = { index: 0, yawRadians: Math.PI / 2, position: { x: 0, y: 0, z: 0 } };
+    const samples = Array.from({ length: 9 }, (_, eighth) =>
+      crowdPresenceBobMetres({
+        ...walking,
+        position: { x: (eighth * CROWD_PRESENCE_BOB_STRIDE_METRES) / 8, y: 0, z: 0 },
+      }),
+    );
+    expect(samples[0]).toBeCloseTo(0, 12);
+    expect(Math.max(...samples)).toBeCloseTo(CROWD_PRESENCE_BOB_LIFT_METRES, 6);
+    expect(Math.min(...samples)).toBeGreaterThanOrEqual(0);
+    // A full stride apart is the same point of the cycle: the cue tracks travel, so it cannot drift with time.
+    expect(samples[8]).toBeCloseTo(samples[0] ?? 0, 12);
+  });
+
+  it("is a pure function of the member, so a draw loop cannot walk the crowd by redrawing it", () => {
+    // ANIM-001's walk phase is an accumulator its caller owns (`packages/render-three/src/animation/gait.ts:13-14`).
+    // This cue keeps no accumulator: standing at the route head answers zero, and asking twice answers twice the
+    // same, which is what makes a frame callback that draws the crowd more than once per tick safe.
+    const standing = { index: 0, yawRadians: 0, position: { x: 0, y: 0, z: 0 } };
+    expect(crowdPresenceBobMetres(standing)).toBe(0);
+    expect(crowdPresencePhaseRadians(standing)).toBe(0);
+    expect(crowdPresenceBobMetres(standing)).toBe(crowdPresenceBobMetres(standing));
+    // Travel is projected onto the member's own facing, not read off a coordinate: a student pointed down −z
+    // (`yawRadians = π`) that has reached z = −0.45 has walked half a stride, wherever its x happens to be. Reading
+    // the raw axis instead would leave a crowd frozen at whatever height the first leg's arithmetic left it.
+    const facingDown = { ...standing, yawRadians: Math.PI };
+    expect(crowdPresencePhaseRadians(facingDown)).toBeCloseTo(0, 12);
+    const walkedBack = {
+      ...facingDown,
+      position: { x: 1.5, y: 0, z: -CROWD_PRESENCE_BOB_STRIDE_METRES / 2 },
+    };
+    expect(crowdPresenceBobMetres(walkedBack)).toBeCloseTo(CROWD_PRESENCE_BOB_LIFT_METRES, 12);
+  });
+
+  it("staggers the crowd instead of marching it, on the opening batch the player actually sees", () => {
+    const members = crowdMembersAt(6, ["char.a", "char.b", "char.c"]);
+    // Every member of this batch sits at the same route point one tick in, so the only variety available is the
+    // per-index phase — and six students at one point still have to read as six students, not one object with six
+    // copies of itself. A rational stagger would fail this; the golden angle does not.
+    const bobs = members.map((member) => crowdPresenceBobMetres(member));
+    expect(new Set(bobs).size).toBe(members.length);
+    expect(Math.max(...bobs) - Math.min(...bobs)).toBeGreaterThan(CROWD_PRESENCE_BOB_LIFT_METRES / 2);
+  });
+
+  it("presents only: the members, the bodies and the labels come back untouched", () => {
+    const pool = ["char.generic_student_a", "char.generic_student_b", "char.generic_student_c"];
+    const members = crowdMembersAt(6, pool);
+    const before = JSON.stringify(members);
+    const entities = crowdCharacterEntities(members, { assetId: pool[0] ?? null });
+
+    // No write-back into the snapshot. The sim's numbers are the panel's numbers (CRWD-004), and D-904 lets a
+    // presentation packet change what is drawn and nothing else (`docs/ws8/00_decisions.md:25`); this function is
+    // not a second position publisher.
+    expect(JSON.stringify(members)).toBe(before);
+    // Nothing about the cue travels in `visualState` or in the label: it is the transform, or it is not this packet.
+    for (const [position, entity] of entities.entries()) {
+      const member = members[position];
+      expect(entity.debugLabel).toBe(member?.id);
+      expect("visualState" in entity).toBe(false);
+      expect(entity.primitive).toEqual({ kind: "mesh", meshId: member?.bodyAssetId });
+    }
+    // The labelled capsule fallback carries the same cue: a crowd whose assets were never served is still a crowd,
+    // and the cue is not a property of a body the pack may or may not have shipped.
+    const unassigned = crowdMembersAt(2, []);
+    expect(unassigned.every((member) => member.bodyAssetId === null)).toBe(true);
+    const fallback = crowdCharacterEntities(unassigned, { assetId: null });
+    expect(fallback.every((entity) => entity.primitive.kind === "capsule")).toBe(true);
+    expect(fallback.map((entity) => entity.transform.position.y)).toEqual(
+      unassigned.map((member) => member.lanePosition.y + crowdPresenceBobMetres(member)),
+    );
   });
 });
 
