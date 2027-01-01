@@ -2690,19 +2690,19 @@ pack, the deployment, or the test harness is the one that has no character. **F-
 close: nobody has watched `draws: player glTF · char.<name> glTF` appear on a real panel and then watched the sentence —
 not the count — change when the base url breaks.
 
-## CUT-003 — the catch finally proves itself against a real machine, and the proof shows the machine was never wired into the game (branch `task/CUT-003-reliable-catch-busted`, cut from **`main` at `b8d4fbc`** — PRNK-006's merge, PR **#91**, and `origin/main`'s tip at cut time, so nothing here stacks on an unmerged branch and the PR base is plain **`main`**; code at **`2b856da`** (4 files, +476/−10), the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`CUT-003.md`](./CUT-003.md) is a completion record written after the code)
+## CUT-003 — the catch finally proves itself against a real machine, and the proof shows the machine was never wired into the game (branch `task/CUT-003-reliable-catch-busted`, cut from **`origin/main` at `b8d4fbc`** — PRNK-006's merge, PR **#91**, the remote's tip at cut time, so nothing here stacks on an unmerged branch and the PR base is plain **`main`**; this checkout's local `main` lags one merge behind at `54681ce`, `AUTH-005`'s merge PR #90; code at **`2b856da`** (4 files, +476/−10), the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`CUT-003.md`](./CUT-003.md) is a completion record written after the code)
 
 | Field | Value | Note |
 | --- | --- | --- |
 | Branch | `task/CUT-003-reliable-catch-busted` | AGENTS §1 |
-| Cut from | **`main` at `b8d4fbc`** — `Merge pull request #91 from dcaulton/task/prnk006-prank-authority-reaction`, and `origin/main`'s tip at cut time | `git rev-parse HEAD main origin/main` printed the same SHA four times before the first commit, and `git merge-base main HEAD` equals it |
+| Cut from | **`origin/main` at `b8d4fbc`** — `Merge pull request #91 from dcaulton/task/PRNK-006-alarm-authority-reaction`, the remote's tip at cut time | `git merge-base --is-ancestor origin/main HEAD` says yes and `git merge-base origin/main HEAD` equals `b8d4fbc`. This checkout's **local** `main` sits one merge behind at `54681ce` (`AUTH-005`, PR #90), so the seven-path diff is taken against `b8d4fbc` / `origin/main` — against the stale local ref it would also list `PRNK-006`'s `boot.ts`, `prank-authority-link.ts` and packet file, which this row did not touch |
 | Code commit | **`2b856da`** `feat(web): carry the BUSTED card promise and prove the catch seam [CUT-003]` | 4 files, +476/−10; the branch's **only** code commit |
 | Docs commit | these records — [`CUT-003.md`](./CUT-003.md) as a completion record, the tracker row, and this log row | AGENTS §3 |
 | Remote | **pushed** — `git push -u origin task/CUT-003-reliable-catch-busted` | AGENTS §1 step 4 |
 | PR | **not opened** — no `gh` CLI, no `GITHUB_TOKEN`; compare link and finished body handed over | AGENTS §1 "Known gap" |
-| Wave position | row 3, after `AUTH-005` (row 1) and `PRNK-006` (row 2), both merged | `git log` shows `656a52e feat(web): wire the CUT-003 bust cutscene trigger [CUT-003]` is **not** an ancestor of `HEAD`; `git diff --quiet 656a52e HEAD -- apps/web/src/cutscene-trigger.ts` is empty, so nothing is being re-implemented — that commit sits on `a9001ec`, which sits under `785981c`, PRNK-006's first commit, and `git merge-base --is-ancestor 785981c b8d4fbc` says no. PR #91 merged PRNK-006's **squash**, not its branch history |
-| This log file | the newest entry before this one is `## VIS-001` at line 2596, and `grep -c AUTH-005` / `grep -c PRNK-006` on this file are both **0** | Wave 8's two merged rows never landed here; this row writes the entry for itself and reconstructs neither (packet Notes 9) |
-| Deviations from owned paths | **declared — DEV-1…DEV-5** | see the packet record; `docs/packets/LOG.md` is named by no issued Wave 8 file list |
+| Wave position | row 3, after `AUTH-005` (row 1, PR #90) and `PRNK-006` (row 2, PR #91), both merged | Nothing here re-implements a neighbour: `git diff --quiet b8d4fbc HEAD -- apps/web/src/cutscene-trigger.ts` is empty and that file already carried `PAUSE_CATCH` (`:33`) and the `busted.started` subscription at the base — they are `CUT-002`'s, which is precisely why this row's deliverable is evidence rather than wiring. `git diff --name-only origin/main...HEAD` is exactly the seven paths in the packet record's no-touch table |
+| This log file | at the base blob — `git show b8d4fbc:docs/packets/LOG.md` — `grep -c AUTH-005` and `grep -c PRNK-006` are both **0**, and the newest entry before this one is `## VIS-001` at line 2596 | Wave 8's two merged rows never landed here; this row writes the entry for itself and reconstructs neither (packet Notes 9) |
+| Deviations from owned paths | **declared — DEV-1…DEV-4** | see the packet record; `docs/packets/LOG.md` joins the paperwork by repo convention, not by an issued Wave 8 file list |
 
 The packet is a handful of lines, and on the day it was written it read as the cheapest row in the wave: *a catch requests
 `cutscene.pause_catch`; the sim is paused for its whole run; Skip resumes it.* Every one of those three clauses already had a
@@ -2746,11 +2746,17 @@ of the seam at once.
 
 | Gate, on the final tree | Result | Note |
 | --- | --- | --- |
-| Focused unit | **2 files / 15 passed** | `cutscene-screen.test.ts` **10** (CUT-002's 8 plus this row's 2) · `cutscene-trigger.test.ts` **5**, unmodified |
-| `pnpm test` | **100 files / 2,421 passed** | this row's delta is `cutscene-screen.test.ts` 8 → 10; the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
+| Focused unit | **2 files / 15 passed** | `cutscene-screen.test.ts` **10** (the 8 before this row plus its 2) · `cutscene-trigger.test.ts` **5**, unmodified |
+| `pnpm test` | **100 files / 2,421 passed** | run green on the code tree and re-run green on the docs tree (`Duration 2.71s`); the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
 | Focused integration | **2 files / 10 passed** | `catch-starts-busted-cutscene.test.ts` **3** (new) · `cutscene-pause-catch.test.ts` **7**, CUT-002's, unmodified in case count |
 | `pnpm test:integration` | **26 files / 172 passed** | this row's delta is the new file's 3; VIS-001 recorded 24 / 163 |
 | `pnpm lint` | exit **0** | `eslint .` |
+| `pnpm typecheck` / `pnpm typecheck:root` | both exit **0** | the root project is the only place the new root-level test file is typechecked |
+| `pnpm content:validate` | exit **0** | 16 files / 528 records / 0 errors, the inherited `vfx.steam_burst` / `vfx.stink_cloud` / `item.bottle_rocket` warnings; `pause_catch` untouched, and its authored waits total **3.2 s** (`pause_catch.json:11-13`) |
+| `pnpm assets:validate` | exit **0** | 1 manifest / 5 entries / 0 errors |
+| `pnpm build` | exit **0** | `✓ built in 4.48s`, the inherited >500 kB chunk warning untouched |
+| `e2e/smoke.spec.ts` | **8 passed** | green on the code tree and re-run green on the docs tree (20.6s), including `:779` "a cutscene freezes the simulation, and a real click on the HUD skip button resumes it" |
+| `e2e/visual-smoke` + `character-assets` + `designer-smoke` | **17 passed (1.7m)** | the card's new copy sits under the veil those specs shoot |
 | `pnpm docker:build` | **not run** | no `deploy/**` or build config in the diff |
 
 | Item | Owner | Note |
@@ -2768,12 +2774,4 @@ green test suite and a browser where the player cannot be caught are both true a
 noticed: three specs drive the seam by hand and one browser spec asks the manager directly. Whoever resolves the blocker owns
 `boot.ts` and owes a change request; this row deliberately did not, because a packet with four owned files that starts
 constructing authorities in the shell would be a different packet wearing this one's number.
-
-| `pnpm typecheck` / `pnpm typecheck:root` | both exit **0** | the root project is the only place the new root-level test file is typechecked |
-| `pnpm content:validate` | exit **0** | 16 files / 528 records / 0 errors, the inherited `vfx.steam_burst` / `vfx.stink_cloud` / `item.bottle_rocket` warnings; `pause_catch` untouched, and its authored waits total **3.2 s** (`pause_catch.json:11-13`) |
-| `pnpm assets:validate` | exit **0** | 1 manifest / 5 entries / 0 errors |
-| `pnpm build` | exit **0** | `✓ built in 4.48s`, the inherited >500 kB chunk warning untouched |
-| `e2e/smoke.spec.ts` | **8 passed** | run on the code tree and re-run green on the docs tree (EXIT=0, 20.6s), including `:779` "a cutscene freezes the simulation, and a real click on the HUD skip button resumes it" |
-| `e2e/visual-smoke` + `character-assets` + `designer-smoke` | **17 passed (1.7m)** | the card's new copy sits under the veil those specs shoot |
-| `pnpm docker:build` | **not run** | no `deploy/**` or build config in the diff |
 
