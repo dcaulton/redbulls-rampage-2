@@ -2747,7 +2747,7 @@ of the seam at once.
 | Gate, on the final tree | Result | Note |
 | --- | --- | --- |
 | Focused unit | **2 files / 15 passed** | `cutscene-screen.test.ts` **10** (the 8 before this row plus its 2) · `cutscene-trigger.test.ts` **5**, unmodified |
-| `pnpm test` | **100 files / 2,421 passed** | run green on the code tree and re-run green on the docs tree (`Duration 2.71s`); the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
+| `pnpm test` | **100 files / 2,421 passed** | green on the code tree `2b856da` and green again on each docs tree since (`Duration 2.71s` at `75f8b1e`, `3.24s` at `3cffc19`); the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
 | Focused integration | **2 files / 10 passed** | `catch-starts-busted-cutscene.test.ts` **3** (new) · `cutscene-pause-catch.test.ts` **7**, CUT-002's, unmodified in case count |
 | `pnpm test:integration` | **26 files / 172 passed** | this row's delta is the new file's 3; VIS-001 recorded 24 / 163 |
 | `pnpm lint` | exit **0** | `eslint .` |
