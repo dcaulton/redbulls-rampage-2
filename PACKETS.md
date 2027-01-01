@@ -414,11 +414,12 @@ row 4 was cut from, so all three packets `LOOP-001` names as dependencies are in
 stacks on an unmerged branch. `LOOP-001` has since been **merged** too — PR **#93**, `main` at `c874d84` — so its own cell
 still reading "PR not opened" is reconciled by this sentence the same way, and `c874d84` is in turn the base row 5 was cut
 from. `CRWD-005` has since been **merged** too — PR **#94**, `origin/main` at `9b19172` — so its own cell still reading
-"PR not opened" is reconciled by this sentence the same way, and `9b19172` is in turn the base row 6 was cut from, which
-means six of this wave's seven shipped rows now sit inside the remote's own history. `RNDR-009` is **committed and pushed**
-on `task/RNDR-009-hallway-lighting-material-pass`, cut from `origin/main` at `9b19172`, its PR still to open because this box
-has neither `gh` nor a `GITHUB_TOKEN`. The other two packet files in this table — `CHAR-005`, `AMB-001` — sit in
-`docs/packets/` as pickup briefs with no code written for either of them.
+"PR not opened" is reconciled by this sentence the same way, and `9b19172` is in turn the base row 6 was cut from: rows 4, 5
+and 6 form a chain that only row 6's own PR is missing from. `RNDR-009` is **committed and pushed** on
+`task/RNDR-009-hallway-lighting-material-pass`, cut from `origin/main` at `9b19172`, its PR still to open because this box
+has neither `gh` nor a `GITHUB_TOKEN`. Rows 2 and 3 stay **pushed but unmerged** — neither branch appears in
+`git branch -r --merged origin/main`, which is the check this sentence fails rather than assumes. The other two packet files
+in this table — `CHAR-005`, `AMB-001` — sit in `docs/packets/` as pickup briefs with no code written for either of them.
 
 | # | Stream | Packet | What it makes true | Status |
 |---|--------|--------|--------------------|--------|
