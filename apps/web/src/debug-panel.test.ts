@@ -217,6 +217,14 @@ class FakeControls implements DebugPanelControls {
   authorityText = "patrol · char.generic_hall_monitor · route walking";
   forceVerdict = "forced chase · char.generic_hall_monitor · reporting only";
   readonly forceAuthorityCalls: string[] = [];
+  // LOOP-001: the slice seam, recorded the way the prank and authority seams are. The panel forwards one click and
+  // prints whatever comes back, so the two facts worth asserting are that the click asked for the slice and that the
+  // sentence on screen is the one the harness handed it — stages, refusals and frame count included, in one line.
+  sliceVerdict =
+    "spawn: Roger moved to the boot placement · alarm: fired prank.fire_alarm (+150 pts) → cue: suspicious · " +
+    "char.generic_hall_monitor · authority: forced chase · busted: busted.started (caught, 30000 ms) → " +
+    "cutscene: pause_catch playing · resume: pause_catch ran its authored timeline out · frames driven: 197";
+  readonly sliceCalls: number[] = [];
 
   heat(): number {
     return this.heatValue;
@@ -266,6 +274,11 @@ class FakeControls implements DebugPanelControls {
     this.forceAuthorityCalls.push(state);
     return this.forceVerdict;
   }
+
+  runSlice(): string {
+    this.sliceCalls.push(0);
+    return this.sliceVerdict;
+  }
 }
 /** Everything a test needs in hand after the panel has mounted. */
 interface Mounted {
@@ -284,6 +297,8 @@ interface MountOptions {
   noAuthority?: boolean;
   /** The authority states the shell offers, for the case where the shell's list is not the shipped trio. */
   authorityList?: readonly string[];
+  /** Withhold the LOOP-001 seam — the shell of a build that booted without a slice harness. */
+  noSlice?: boolean;
   /** Leave `globalThis.window` unset, which is the headless page the panel has to tolerate. */
   withoutWindow?: boolean;
   /** Withhold `controls.storage` so the panel must find `globalThis.localStorage`, the way `main.ts` lets it. */
@@ -315,17 +330,17 @@ function mount(options: MountOptions = {}): Mounted {
   } else {
     controls.storage = storage;
   }
-  attachDebugPanel(
-    root as unknown as HTMLElement,
-    options.noAuthority === true ? withoutAuthoritySeam(controls) : controls,
-  );
+  let shell: DebugPanelControls = controls;
+  if (options.noAuthority === true) shell = withoutAuthoritySeam(controls);
+  if (options.noSlice === true) shell = withoutSliceSeam(controls);
+  attachDebugPanel(root as unknown as HTMLElement, shell);
   return { root, win, storage, controls };
 }
 
 /**
  * The same controls minus the AUTH-004 seam — what a handle built before this packet hands the panel. Written as a
  * forwarder rather than a `delete`, because class methods live on the prototype and no own property is there to
- * remove.
+ * remove. It withholds `runSlice` too, which that handle could not have had: LOOP-001 came later.
  */
 function withoutAuthoritySeam(controls: FakeControls): DebugPanelControls {
   return {
@@ -341,6 +356,28 @@ function withoutAuthoritySeam(controls: FakeControls): DebugPanelControls {
   };
 }
 
+/**
+ * The same controls minus the LOOP-001 seam only — a shell that reports authority but booted with no slice harness
+ * behind the row. This is the shape the row has to survive: a button a developer can press on a build that cannot run
+ * the loop, which must answer in words.
+ */
+function withoutSliceSeam(controls: FakeControls): DebugPanelControls {
+  return {
+    heat: () => controls.heat(),
+    setHeat: (value) => controls.setHeat(value),
+    clearHeat: () => controls.clearHeat(),
+    score: () => controls.score(),
+    awardScore: (points) => controls.awardScore(points),
+    prankIds: () => controls.prankIds(),
+    firePrank: (prankId) => controls.firePrank(prankId),
+    statusLines: () => controls.statusLines(),
+    authorityStates: () => controls.authorityStates(),
+    authorityState: () => controls.authorityState(),
+    forceAuthorityState: (state) => controls.forceAuthorityState(state),
+    ...(controls.storage === undefined ? {} : { storage: controls.storage }),
+  };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -350,7 +387,10 @@ function rows(root: FakeElement): FakeElement[] {
   return root.childElements.filter((child) => child.className === "debug-row");
 }
 
-function rowNamed(root: FakeElement, label: "heat" | "score" | "prank" | "authority"): FakeElement {
+function rowNamed(
+  root: FakeElement,
+  label: "heat" | "score" | "prank" | "authority" | "loop → busted",
+): FakeElement {
   const found = rows(root).find(
     (row) => row.childElements.find((child) => child.className === "debug-label")?.textContent === label,
   );
@@ -377,6 +417,28 @@ function authorityOutcome(root: FakeElement): string {
     (child) => child.className === "debug-outcome",
   );
   if (outcome === undefined) throw new Error("authority row is missing its outcome span");
+  return outcome.textContent ?? "";
+}
+
+/**
+ * The slice row's readers. Like the authority row this one has no field or select in its control slot — a single
+ * `run` button — so `widgets()` is the wrong reader here too: it would hand the button back as the row's "control"
+ * and an empty button list.
+ */
+function sliceButton(root: FakeElement): FakeElement {
+  const slot = rowNamed(root, "loop → busted").childElements.find((child) => child.className === "debug-controls");
+  if (slot === undefined) throw new Error("slice row is missing its controls slot");
+  const [button] = slot.childElements;
+  if (button === undefined) throw new Error("slice row offers no run button");
+  return button;
+}
+
+/** What the slice row last printed — readiness at mount, the harness's whole sentence after a press. */
+function sliceOutcome(root: FakeElement): string {
+  const outcome = rowNamed(root, "loop → busted").childElements.find(
+    (child) => child.className === "debug-outcome",
+  );
+  if (outcome === undefined) throw new Error("slice row is missing its outcome span");
   return outcome.textContent ?? "";
 }
 
@@ -461,16 +523,18 @@ describe("DEV-001 mounting the panel", () => {
     expect(childOnly.childNodes).toHaveLength(0);
   });
 
-  it("mounts the handle, the four control rows and the status readout", () => {
+  it("mounts the handle, the five control rows and the status readout", () => {
     const { root } = mount();
 
     expect(handleOf(root).textContent).toContain("drag");
-    // DEV-001's three rows keep their order; AUTH-004 appended a fourth rather than renumbering the panel.
+    // DEV-001's three rows keep their order; AUTH-004 appended a fourth and LOOP-001 a fifth rather than either
+    // renumbering the panel, so a developer's muscle memory for the heat row survives both packets.
     expect(rows(root).map((row) => row.childElements[0]?.textContent)).toEqual([
       "heat",
       "score",
       "prank",
       "authority",
+      "loop → busted",
     ]);
     expect(statusLine(root).textContent).toBe("heat 1.25 (CAUTION)\nscore 1234");
   });
@@ -518,7 +582,7 @@ describe("DEV-001 mounting the panel", () => {
   it("builds the panel on a page with no window, and just cannot drag or poll", () => {
     const { root } = mount({ withoutWindow: true });
 
-    expect(rows(root)).toHaveLength(4);
+    expect(rows(root)).toHaveLength(5);
     expect(handleOf(root).listeners.get("mousedown")).toBeUndefined();
   });
 });
@@ -573,6 +637,52 @@ describe("AUTH-004 the authority row", () => {
 
     expect(authorityButtons(root)).toHaveLength(0);
     expect(authorityOutcome(root)).toBe("authority not reported");
+  });
+});
+
+describe("LOOP-001 the slice row", () => {
+  it("offers one run button for the whole sequence and prints what the harness answers", () => {
+    const { root, controls } = mount();
+
+    expect(sliceButton(root).textContent).toBe("run");
+    expect(sliceOutcome(root)).toBe("ready");
+
+    sliceButton(root).fire("click");
+
+    // One call and no argument: the row asks for the sequence and nothing else, because the order of stages is
+    // `debug-slice.ts`'s decision and the panel neither knows nor guesses it. The sentence goes up as it arrived —
+    // `test/debug-loop-slice.test.ts` is what proves that sentence describes a real game.
+    expect(controls.sliceCalls).toEqual([0]);
+    expect(sliceOutcome(root)).toBe(controls.sliceVerdict);
+  });
+
+  it("prints a stage that refused inside the sentence, unwritten-over", () => {
+    // The common failure a developer actually sees: the button ran and one stage said no. The panel has to leave the
+    // refusal in the line rather than show the stages that did occur, which is how `alarm: refused: …` stays readable
+    // at a glance instead of looking like a slice that stopped early for no stated reason.
+    const { root, controls } = mount();
+    controls.sliceVerdict =
+      "spawn: Roger moved to the boot placement · alarm: refused: cooldown_active (prank.fire_alarm) · frames driven: 0";
+
+    sliceButton(root).fire("click");
+
+    expect(sliceOutcome(root)).toBe(
+      "spawn: Roger moved to the boot placement · alarm: refused: cooldown_active (prank.fire_alarm) · frames driven: 0",
+    );
+  });
+
+  it("says the build has no slice wired — at mount and under a press", () => {
+    // A panel mounted against a shell that grew no harness: the row still appears, because the row is where a
+    // developer looks to find out whether this build can run the loop, and it answers in words both times.
+    const { root, controls } = mount({ noSlice: true });
+
+    expect(sliceOutcome(root)).toBe("loop slice not wired");
+
+    sliceButton(root).fire("click");
+
+    expect(sliceOutcome(root)).toBe("loop: no slice wired on this build");
+    // And nothing on the shell was asked for a slice it never offered.
+    expect(controls.sliceCalls).toEqual([]);
   });
 });
 

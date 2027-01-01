@@ -89,7 +89,7 @@ import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
 import { describeCameraFraming, resolveCameraFraming, savedCameraPreset } from "./boot-camera";
 import { describeBootZone, resolveBootZone } from "./boot-zone";
-import { describeSpawnPlacement, spawnPlacementFor } from "./boot-spawn";
+import { describeSpawnPlacement, spawnPlacementFor, type SpawnPlacement } from "./boot-spawn";
 import { applyAuthorityWorldCue } from "./authority-feedback";
 import { attachPointerLockRequest, cameraGestureCommands, type PointerLockRequestTarget } from "./camera-gestures";
 import {
@@ -316,6 +316,16 @@ export interface GameHandle {
    * not absent — so a zone transition is `setActive`, not a rebuild.
    */
   readonly patrol: PatrolRouteSystem;
+  /**
+   * LOOP-001: the pose `boot()` seated the capsule at — PLY-008 / D-770's answer, published rather than discarded.
+   *
+   * `boot()` already computed this (`spawnPlacementFor`, used for its own `spawn:` report line) and kept only the
+   * sentence. The debug slice needs the *value*, because the first thing `docs/ws8/01_sequence.md:116-121` asks the
+   * button to do is ensure the player is in the boot zone, and a harness that re-derived a spawn would be a second
+   * resolver with a second chance to disagree with the pack. Required, not optional: every handle this shell returns
+   * has one, since boot cannot report a start position it did not resolve.
+   */
+  readonly spawnPlacement: SpawnPlacement;
   readonly save: SaveService;
 
   /**
@@ -2764,6 +2774,9 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
     interaction: interactionPrompt,
     crowd,
     patrol,
+    // LOOP-001: the resolved pose itself, for the debug slice's first stage. One wiring site, no second resolver —
+    // this is the same object `spawn:`'s report line above was worded from.
+    spawnPlacement,
     save,
     hud,
     cutscene,
