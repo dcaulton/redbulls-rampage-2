@@ -1258,9 +1258,9 @@ describe("the crowd's presence cue (CRWD-005)", () => {
   });
 
   it("is a pure function of the member, so a draw loop cannot walk the crowd by redrawing it", () => {
-    // `gait.ts:14-16` warns that its own accumulator is not persisted between calls. This cue keeps no
-    // accumulator: standing at the route head answers zero, and asking twice answers twice the same, which is what
-    // makes a frame callback that draws the crowd more than once per tick safe.
+    // ANIM-001's walk phase is an accumulator its caller owns (`packages/render-three/src/animation/gait.ts:13-14`).
+    // This cue keeps no accumulator: standing at the route head answers zero, and asking twice answers twice the
+    // same, which is what makes a frame callback that draws the crowd more than once per tick safe.
     const standing = { index: 0, yawRadians: 0, position: { x: 0, y: 0, z: 0 } };
     expect(crowdPresenceBobMetres(standing)).toBe(0);
     expect(crowdPresencePhaseRadians(standing)).toBe(0);
@@ -1293,8 +1293,9 @@ describe("the crowd's presence cue (CRWD-005)", () => {
     const before = JSON.stringify(members);
     const entities = crowdCharacterEntities(members, { assetId: pool[0] ?? null });
 
-    // No write-back into the snapshot. The sim's numbers are the panel's numbers (CRWD-004), and the loop publishes
-    // exactly one position per crowd member per tick (D-904); this function is not a second publisher.
+    // No write-back into the snapshot. The sim's numbers are the panel's numbers (CRWD-004), and D-904 lets a
+    // presentation packet change what is drawn and nothing else (`docs/ws8/00_decisions.md:25`); this function is
+    // not a second position publisher.
     expect(JSON.stringify(members)).toBe(before);
     // Nothing about the cue travels in `visualState` or in the label: it is the transform, or it is not this packet.
     for (const [position, entity] of entities.entries()) {

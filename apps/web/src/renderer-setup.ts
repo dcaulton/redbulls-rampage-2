@@ -551,39 +551,45 @@ export function crowdStanceFor(
  * CRWD-005: the crowd's presence cue, and the one channel it is allowed to ride.
  *
  * `docs/packets/CRWD-005.md` asks for one thing: `crowd.snapshot().live > 0` has to look different in the world,
- * not only on the panel. CRWD-002 already sends one body per live student, so the count was never the whole
- * presentation problem — the problem is what arrives. The descriptor that reaches the renderer is `lanePosition`
- * plus a yaw (`crowdCharacterEntities` below), which is exactly the shape CRWD-001 pinned on its first drawn
- * student; the shipped glTF body never animates, because
- * `packages/render-three/src/gltf-character.ts:14` says clip selection "waits for the field that carries `clip`".
- * A live crowd is therefore a freeze-frame of students, and the panel is the only surface that says otherwise.
+ * not only on the panel. `boot.ts` already hands the renderer one descriptor per live member every frame
+ * (`:2912-2918`), so the count was never the presentation problem — the sameness is. A crowd body is a cloned glTF
+ * template with nothing moving it: `packages/render-three/src` contains no `AnimationMixer` and no clip, and
+ * ANIM-001/002's procedural gait — `stepGait` and `CharacterJointRig`, exported at
+ * `packages/render-three/src/index.ts:345,353` — has no caller in the shipped boot loop, because `boot.ts` never
+ * builds a pose stream. A live crowd is therefore one freeze-frame per student, and the panel is the only surface
+ * that says otherwise.
  *
  * The channels a render descriptor carries were checked one at a time before picking one:
  *
- *   · colour has no route to a glTF body. `entity-visuals.ts:630` records `visualState.slots` as unimplemented,
- *     `gltf-character.ts:24-30` wants "a field that carries slots" before it tints a rig, and `debugLabel` is a
- *     label (`visuals.setEntityLabel`), not a colour.
- *   · scale does not exist on the descriptor at all — `packages/shared/src/renderer.ts:345-349` files it as the
- *     first thing the contract lacks.
+ *   · colour has no route to a glTF body. `entity-visuals.ts:348-354` records that `RenderEntity.color` is ignored
+ *     for glb entities and that slot tint waits for `visualState.slots`; `gltf-character.ts:21-24` says it again
+ *     from the importer's side — a tint means cloning materials, which breaks the one-material-set rule that makes
+ *     a crowd affordable — and `debugLabel` is a dev-build affordance (`render-three.ts:1077`), not a colour.
+ *   · scale does not exist on the descriptor at all — `packages/shared/src/renderer.ts:191-221` gives `RenderEntity`
+ *     no scale field (only a `VfxCue` has one), which is why `CrowdMember.heightScale` is still unread here.
  *   · visibility and removal are the wrong verbs: not drawing a live crowd *is* the packet's falsifier, and
- *     removal is retirement's channel (`crowd-system.ts`'s `removed`).
- *   · transform is the one field the glTF path writes unconditionally (`render-three.ts:891` hands every
- *     descriptor's transform to `writeTransform`, `gltf-character.ts:124`).
+ *     removal is retirement's channel (`crowd-system.ts`'s `removed`, read at `boot.ts:2901-2906`).
+ *   · transform is the one field the character path writes unconditionally: `applyTransform`
+ *     (`entity-visuals.ts:399-403`) copies every descriptor's position and quaternion onto its node and "never
+ *     reads it back", so an offset written here is not second-guessed by the renderer.
  *
  * Which leaves the transform, and the bob is the cue the sequence names first
- * (`docs/ws8/01_sequence.md:131`, "walk cycle or bob"). It is ANIM-001's walking phase from
- * `packages/game-core/src/animation/gait.ts:49-53` — metres travelled over a stride — rebuilt here from the two
- * fields a `CrowdMember` already publishes, because `gait.ts:14-16` states its accumulator is "not persisted
- * between calls" and this runs inside a per-frame draw that may be called any number of times per tick. So the
- * phase is a pure function of the member's route point: a student walking its route bobs, one standing at a
- * waypoint stops, and a zone at `live = 0` sends zero descriptors, which is the state the cue must not claim.
+ * (`docs/ws8/01_sequence.md:140`, "a subtle bob, a coloured marker, or a …"). It is ANIM-001's rule for a walk
+ * phase — advance by `2π · distance / stride` (`packages/render-three/src/animation/gait.ts:11-12`) — rebuilt here
+ * from the two fields a `CrowdMember` already publishes, because that package's phase is an *accumulator its caller
+ * owns*: `stepGait` threads a state whose walk phase is "wrapped into `[0, 2π)` every frame" (`gait.ts:13-14`) and
+ * is driven from a pose stream for a `biped_v1` rig, neither of which a per-frame crowd draw has. Accumulating here
+ * would let the number of draws per tick move the crowd, so the phase is a pure function of the member's route
+ * point instead: a student walking its route bobs, one standing at a waypoint stops, and a zone at `live = 0` sends
+ * zero descriptors, which is the state the cue must not claim.
  *
- * What it deliberately does *not* do is move the simulation. `game-core` is untouched, `member.position` stays the
- * one position the loop publishes, and D-904's "crowd position is written by exactly one system per tick" holds —
- * this is a bounded presentation offset on the draw, the same class as CRWD-003's `CONTACT_SEPARATION_METRES`
- * landing in `lanePosition`. Doing it is a deliberate move against CRWD-001's decision D4
- * (`docs/packets/CRWD-001.md:95`, "no third source of position truth"); what contains the move is one axis, one
- * named bound, and x and z left exactly as the system reported them.
+ * What it deliberately does *not* do is change the simulation. D-904 (`docs/ws8/00_decisions.md:25`, "Presentation
+ * packets do not change simulation") is the clause this is written against: `packages/game-core` is untouched,
+ * `member.position` and `member.lanePosition` stay the only positions a student has, and the offset is added at the
+ * last step into a descriptor that is rebuilt and thrown away every frame. CRWD-003's lane and contact push are the
+ * nearby precedent — but they reach the shell as a *published* second point, `CrowdMember.lanePosition`
+ * (`crowd-system.ts:94-97`), and this row adds no third one, published or stored. What contains the move is one
+ * axis, one named bound, and `x` and `z` left exactly as the system reported them.
  * ------------------------------------------------------------------------- */
 
 /** CRWD-005: how far a walking student is lifted at the top of its bob, in metres. A lift past a knee is a jump. */
@@ -609,8 +615,9 @@ export type CrowdBobSource = Pick<CrowdMember, "index" | "position" | "yawRadian
  *
  * game-core walks the polyline and reports the heading it walked, so the member's own yaw is its travel direction
  * and projecting its route point onto that heading accumulates the metres actually travelled — the same quantity
- * `gait.ts:49-53` divides by a stride, with no accumulator to go out of step with a re-draw. `position` is read
- * rather than `lanePosition` because the lane is the shell's draw-side shift; the walk belongs to the sim.
+ * ANIM-001 divides by a stride (`packages/render-three/src/animation/gait.ts:11-12`), with no accumulator to go out
+ * of step with a re-draw. `position` is read rather than `lanePosition` because the lane is the draw-side shift of
+ * the walk; the walk belongs to the sim.
  */
 export function crowdPresencePhaseRadians(member: CrowdBobSource): number {
   const travelledMetres =
@@ -652,8 +659,8 @@ export function crowdPresenceBobMetres(member: CrowdBobSource): number {
  * (`y = 0` in both shipped routes), which is the convention the asset already obeys (P5-3), so there is no body
  * height to subtract, no magic number in `apps/web`, and nothing on `x`/`z` that is not the system's own. The yaw
  * is the same +Y rotation {@link yawQuaternion} builds for a placement, so a student faces the way PLY-004's
- * convention says it is facing, and `boot.ts`'s F-3 comment above the frame callback stays the repository's only
- * statement of that convention.
+ * `atan2(x, z)` convention says it is facing (`player/movement.ts:243-249`, restated at
+ * `packages/game-core/src/crowd/crowd-system.ts:89`).
  *
  * `member.heightScale` is deliberately **not** applied here: `@rbr2/shared`'s `RenderEntity` / `Transform` carry no
  * scale channel and `packages/shared` is Architecture-owned — the request is filed in this packet's PR.
