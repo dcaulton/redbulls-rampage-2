@@ -30,6 +30,14 @@
  * *relations* — each band's measured amplitude and cadence inside the range the table itself quotes for it —
  * so re-authoring a number moves the gate with it instead of breaking it. A-8 exists only to prove the band
  * machinery left the pre-band walk numbers exactly where `ANIM-001` shipped them.
+ *
+ * C-1…C-9 are `CHAR-005`'s gates, and they read the scene graph rather than a `GaitPose`. `PLY-007` proved the
+ * stance reaches the pose *numbers*; this packet's falsifier is one step further along the pipe — "the stance
+ * changes in the data but the drawn mesh is identical to the same entity standing". The committed rigs are
+ * rigid node chains with no clips, skins or limb morphs, so a bent `crouchPose` cannot shorten a body, and
+ * `CharacterLocomotion.apply` now also sets the instance's `scale.y` (`tuning.crouchSilhouetteYScale`). C-1…C-9
+ * pin the rotations, the silhouette, the single eased blend that drives both, the renderer's part in it, and the
+ * two things the driver still refuses to write: a bone's position, and an instance's facing.
  */
 
 import { readFileSync } from "node:fs";
@@ -54,7 +62,7 @@ import {
   type MotionEstimate,
 } from "./gait";
 import { CharacterJointRig } from "./joints";
-import { CharacterLocomotion } from "./locomotion";
+import { CharacterLocomotion, stanceSilhouetteYScale } from "./locomotion";
 import {
   BIPED_V1_JOINT_NODES,
   BIPED_V1_REQUIRED_JOINTS,
@@ -1064,8 +1072,9 @@ describe("the crouch stance (PLY-007: crouch is a bent, motionless hold)", () =>
     expect(bent.legLowerL).toBeCloseTo(CROUCH.legLowerL.pitch, 4);
     expect(bent.torso).toBeCloseTo(CROUCH.torso.pitch, 4);
 
-    // Turning on the spot, still crouched: PLY-007 stops the legs, never the facing. The driver writes joints
-    // and never the root, so the yaw the game decided is what gets drawn however deep the stance is.
+    // Turning on the spot, still crouched: PLY-007 stops the legs, never the facing. The driver writes joint
+    // rotations — and since CHAR-005 the instance's vertical scale, which is not its facing — and never the
+    // root's rotation, so the yaw the game decided is what gets drawn however deep the stance is.
     const rootRest = tree.root.quaternion.clone();
     for (let frame = 0; frame < 30; frame += 1) {
       driver.startFrame((120 + frame) * FRAME_MS);
@@ -1690,3 +1699,380 @@ describe("ANIM-002 gates — gait bands, run hysteresis, crouch stride, second b
     }
   });
 });
+// ── CHAR-005: the stance has to reach the pixels ────────────────────────────────────────────────────
+//
+// `PLY-007` proved the stance reaches the pose numbers. This packet's falsifier is one step further along the
+// pipe: the stance changes in the render data and the *drawn* body is the one that was already there. So every
+// gate below reads the scene graph — the quaternions actually written on nodes, the scale actually written on
+// the instance — and not one of them reads a `GaitPose`.
+//
+// They also pin the edges of the one channel `CHAR-005` adds. The committed rigs are rigid node chains
+// (`tuning.crouchSilhouetteYScale`'s note carries the evidence), so rotations cannot shorten a body and the
+// driver now also writes the instance's `scale.y`. Two claims need gates because of that: the body really does
+// draw shorter, and nothing else moved — no bone changed position, no instance changed width, no prop was touched.
+
+/**
+ * Where each fixture bone sits relative to its parent, in metres.
+ *
+ * {@link bipedTree} hangs every node at the origin, which is right for rotation gates and useless for a gate
+ * about height. These offsets make the same tree a 1.00 m body — hips 0.95 up, head 0.30 over the torso, shin
+ * 0.45 under the thigh — so "the drawn body got shorter" is a measurement, not a restatement of `scale.y`.
+ * Programmer placeholder proportions, the same family as the tuning numbers.
+ */
+const FIXTURE_BONES: Readonly<Record<BipedJoint, readonly [number, number, number]>> = {
+  hips: [0, 0.95, 0],
+  torso: [0, 0.25, 0],
+  head: [0, 0.3, 0],
+  armUpperL: [0.22, 0, 0],
+  armUpperR: [-0.22, 0, 0],
+  armLowerL: [0, -0.28, 0],
+  armLowerR: [0, -0.28, 0],
+  legUpperL: [0.1, 0, 0],
+  legUpperR: [-0.1, 0, 0],
+  legLowerL: [0, -0.45, 0],
+  legLowerR: [0, -0.45, 0],
+};
+
+/** {@link bipedTree} with the fixture body's proportions, at whatever scale the "asset" was authored. */
+function riggedBody(baseScaleY = 1): BipedTree {
+  const tree = bipedTree();
+  for (const [joint, offset] of Object.entries(FIXTURE_BONES) as [
+    BipedJoint,
+    readonly [number, number, number],
+  ][]) {
+    const node = jointOf(tree, joint);
+    node.position.set(offset[0], offset[1], offset[2]);
+  }
+  tree.root.scale.set(1, baseScaleY, 1);
+  return tree;
+}
+
+/** Metres between the lowest and the highest joint of a fixture body, in world space, as drawn right now. */
+function drawnHeight(tree: BipedTree): number {
+  tree.root.updateWorldMatrix(true, true);
+  const scratch = new Vector3();
+  let low = Number.POSITIVE_INFINITY;
+  let high = Number.NEGATIVE_INFINITY;
+  for (const node of Object.values(tree.nodes)) {
+    const { y } = node.getWorldPosition(scratch);
+    low = Math.min(low, y);
+    high = Math.max(high, y);
+  }
+  return high - low;
+}
+
+/** Radians one joint node is turned between two drawings of the same body — stance-blind, axis-blind. */
+function turnedBetween(a: Object3D, b: Object3D): number {
+  return a.quaternion.angleTo(b.quaternion);
+}
+
+/** A fixture body and the stance its controller is holding, so one frame loop can drive several of them. */
+interface DrivenBody {
+  readonly tree: BipedTree;
+  stance: CharacterStance;
+}
+
+/**
+ * Hold these stances, standing still, for `frames` frames — one `startFrame` per frame with every body placed
+ * inside it, the shape `ThreeRenderer.update()`/`placeTransform()` produce (V-9) and the only shape that lets
+ * two bodies share one driver's clock instead of being fed a zero delta every other frame.
+ */
+function holdPoses(
+  driver: CharacterLocomotion,
+  bodies: readonly DrivenBody[],
+  fromFrame: number,
+  frames: number,
+): void {
+  for (let offset = 0; offset < frames; offset += 1) {
+    driver.startFrame((fromFrame + offset) * FRAME_MS);
+    for (const body of bodies) {
+      expect(driver.apply(body.tree.root, worldAt(0, 0), body.stance), `frame ${fromFrame + offset}`).toBe(true);
+    }
+  }
+}
+
+/** Long enough for `crouchBlendTauSeconds` at 60 Hz to saturate: about thirty time constants. */
+const SETTLE_FRAMES = 300;
+
+describe("the stance reaches the drawing (CHAR-005: no clip, so the rig itself has to change)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("C-1 — the falsifier: one world transform drawn standing and drawn crouched is not one drawing", () => {
+    const driver = new CharacterLocomotion();
+    const bodies: DrivenBody[] = [
+      { tree: riggedBody(), stance: "stand" },
+      { tree: riggedBody(), stance: "stand" },
+    ];
+    // Two bodies, one clock, one identical transform: everything asserted below differs by the stance argument
+    // and by nothing else, which is what makes this the falsifier rather than a fixture.
+    holdPoses(driver, bodies, 0, SETTLE_FRAMES);
+    bodies[1]!.stance = "crouch";
+    holdPoses(driver, bodies, SETTLE_FRAMES, SETTLE_FRAMES);
+
+    const standing = bodies[0]!.tree;
+    const crouched = bodies[1]!.tree;
+
+    // What the crouched body is drawn as, joint by joint, read off the nodes with the same sign table the
+    // ANIM/PLY gates use. A saturated stance replaces the pose (`S-4`), so these are the authored angles —
+    // signs and all — rather than a difference that depends on what the standing body happened to be doing.
+    const drawn = semanticPitches(crouched);
+    for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+      expect(drawn[joint], `${joint} drawn at its authored crouch pitch`).toBeCloseTo(
+        CROUCH[joint].pitch,
+        6,
+      );
+    }
+
+    // And the pair is not one drawing: every joint the stance turns is turned by at least three degrees on
+    // screen. The forearms pay for `elbowFlexRad` here — a standing body already holds its elbows at 0.25 rad,
+    // so the forearm's *difference* (0.45) is smaller than its authored angle (0.7) — which is why this loop
+    // measures the visible gap and the loop above owns the exact angles.
+    for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+      const delta = turnedBetween(jointOf(standing, joint), jointOf(crouched, joint));
+      expect(delta, `${joint} is different on screen, not only in the numbers`).toBeGreaterThan(0.05);
+    }
+
+    // The rotations are the half `PLY-007` could already see. This is the half that was missing: at the same
+    // transform, on the same frame, the drawn body is smaller.
+    expect(standing.root.scale.y).toBe(1);
+    expect(crouched.root.scale.y).toBeLessThan(standing.root.scale.y);
+
+    for (const [name, node] of Object.entries(crouched.nodes)) {
+      for (const component of quaternionParts(node.quaternion)) {
+        expect(Number.isFinite(component), `${name} quaternion`).toBe(true);
+      }
+    }
+    expect(Number.isFinite(crouched.root.scale.y)).toBe(true);
+    expect(driver.stats().animated).toBe(2);
+  });
+
+  it("C-2 — a crouch draws a shorter body, and shortens it along one axis only", () => {
+    const driver = new CharacterLocomotion();
+    const bodies: DrivenBody[] = [
+      { tree: riggedBody(), stance: "stand" },
+      { tree: riggedBody(), stance: "crouch" },
+    ];
+    const upright = drawnHeight(bodies[0]!.tree);
+    // The fixture body is exactly a metre joint to joint before anything drives it, so every ratio below is a
+    // height and not a coincidence of the offsets.
+    expect(upright).toBeGreaterThan(0.98);
+    expect(upright).toBeLessThan(1.02);
+
+    holdPoses(driver, bodies, 0, SETTLE_FRAMES);
+
+    const lowered = drawnHeight(bodies[1]!.tree);
+    // Down by at least a fifth of the body — the silhouette cue, with the fold of the knees doing the rest —
+    // and not flat on the floor, which would read as a bug rather than as a stance.
+    expect(lowered).toBeLessThanOrEqual(0.8 * upright);
+    expect(lowered).toBeGreaterThanOrEqual(0.35 * upright);
+
+    const root = bodies[1]!.tree.root;
+    expect(root.scale.y).toBeCloseTo(LOCOMOTION_TUNING.crouchSilhouetteYScale, 10);
+    // Width is never written: shoulders and hips stay as wide as the asset made them, so a crouched body
+    // becomes a lower body rather than a thinner character.
+    expect(root.scale.x).toBe(1);
+    expect(root.scale.z).toBe(1);
+  });
+
+  it("C-3 — the silhouette and the pose are one eased blend, frame for frame", () => {
+    const driver = new CharacterLocomotion();
+    const tree = riggedBody();
+    // The same stance stepped on a state object in lockstep is the blend the driver must be drawing from. If
+    // the two channels ever ease on different curves, this is the gate that says so.
+    const state = createGaitState();
+    let previous = 1;
+    for (let frame = 0; frame < SETTLE_FRAMES; frame += 1) {
+      driver.startFrame(frame * FRAME_MS);
+      expect(driver.apply(tree.root, worldAt(0, 0), "crouch")).toBe(true);
+      // The driver's own clock, stepped in lockstep: frame 0 opens with zero elapsed time, so its blend does
+      // not move until there is a delta to ease over. Stepping a full frame here would make the harness and the
+      // driver disagree on the first frame, and the gate would be testing the harness.
+      stepGait(state, STILL, frame === 0 ? 0 : FRAME_SECONDS, LOCOMOTION_TUNING, "crouch");
+
+      const expected = stanceSilhouetteYScale(state.stanceBlend, LOCOMOTION_TUNING);
+      expect(tree.root.scale.y, `frame ${frame} draws the height its stance blend asks for`).toBeCloseTo(
+        expected,
+        12,
+      );
+      expect(tree.root.scale.y, `frame ${frame} sinks no further than the frame before`).toBeLessThanOrEqual(
+        previous + 1e-12,
+      );
+      previous = tree.root.scale.y;
+    }
+    // Monotone down, and it arrives at the tuned height without overshooting it.
+    expect(previous).toBeLessThan(1);
+    expect(previous).toBeCloseTo(LOCOMOTION_TUNING.crouchSilhouetteYScale, 10);
+  });
+
+  it("C-4 — bones keep their positions, and the instance keeps the renderer's position and facing", () => {
+    const tree = riggedBody();
+    const driver = new CharacterLocomotion();
+    holdPoses(driver, [{ tree, stance: "crouch" }], 0, SETTLE_FRAMES);
+
+    // WS4 AD-10 stays honoured at CHAR-005: the crouch is rotations plus a silhouette scale, never a bone
+    // offset. No `pelvis.y` compensation, no dropped hip — the joints keep the places the asset put them.
+    for (const [joint, offset] of Object.entries(FIXTURE_BONES) as [
+      BipedJoint,
+      readonly [number, number, number],
+    ][]) {
+      expect(jointOf(tree, joint).position.toArray(), `${joint} position`).toEqual([...offset]);
+    }
+
+    // And the instance's own transform is still the renderer's to write: `placeVisual` owns position and
+    // facing, and the driver took only the vertical scale.
+    const root = tree.root;
+    expect(root.position.toArray()).toEqual([0, 0, 0]);
+    expect(root.quaternion.toArray()).toEqual([0, 0, 0, 1]);
+    expect(root.scale.x).toBe(1);
+    expect(root.scale.z).toBe(1);
+    expect(root.scale.y).toBeCloseTo(LOCOMOTION_TUNING.crouchSilhouetteYScale, 10);
+  });
+
+  it("C-5 — an instance crouches from the height it arrived at, and standing keeps it exactly", () => {
+    const driver = new CharacterLocomotion();
+    // A cloned asset authored at 1.5 and a unit-conversion box at 1.0, so `baseScaleY` is proved to be composed
+    // with the authored scale rather than written over it, and the crouch is proved to be a fraction of a body
+    // rather than an absolute height.
+    const bodies: DrivenBody[] = [
+      { tree: riggedBody(1.5), stance: "stand" },
+      { tree: riggedBody(1), stance: "stand" },
+    ];
+    holdPoses(driver, bodies, 0, SETTLE_FRAMES);
+    // Standing multiplies by one: a body the packet did not touch keeps its pre-CHAR-005 transform bit for bit.
+    expect(bodies[0]!.tree.root.scale.toArray()).toEqual([1, 1.5, 1]);
+    expect(bodies[1]!.tree.root.scale.toArray()).toEqual([1, 1, 1]);
+
+    for (const body of bodies) body.stance = "crouch";
+    holdPoses(driver, bodies, SETTLE_FRAMES, SETTLE_FRAMES);
+    expect(bodies[0]!.tree.root.scale.y).toBeCloseTo(
+      1.5 * LOCOMOTION_TUNING.crouchSilhouetteYScale,
+      10,
+    );
+    expect(bodies[1]!.tree.root.scale.y).toBeCloseTo(LOCOMOTION_TUNING.crouchSilhouetteYScale, 10);
+    // The authored scale was read once, at bind: what the renderer or a hook does to the instance afterwards
+    // is its own business, and is not folded back into the height.
+    bodies[0]!.tree.root.scale.y = 4;
+    holdPoses(driver, bodies, SETTLE_FRAMES * 2, SETTLE_FRAMES);
+    expect(bodies[0]!.tree.root.scale.y).toBeCloseTo(1.5 * LOCOMOTION_TUNING.crouchSilhouetteYScale, 10);
+  });
+
+  it("C-6 — an omitted stance keeps the pre-CHAR-005 drawing, height included", () => {
+    const driver = new CharacterLocomotion();
+    const told = riggedBody();
+    const defaulted = riggedBody();
+    for (let frame = 0; frame < SETTLE_FRAMES; frame += 1) {
+      driver.startFrame(frame * FRAME_MS);
+      expect(driver.apply(told.root, worldAt(0, 0), "stand")).toBe(true);
+      // Pre-`PLY-007` callers: a renderer built before stances existed never passes the third argument, and
+      // gets exactly what it got before this packet — including the height.
+      expect(driver.apply(defaulted.root, worldAt(0, 0))).toBe(true);
+    }
+    expect(defaulted.root.scale.toArray()).toEqual([1, 1, 1]);
+    for (const joint of BIPED_V1_REQUIRED_JOINTS) {
+      // Component by component, exactly as S-5 compares them: `angleTo` reads its arc out of `acos` of the dot
+      // product, so two identical unit quaternions still report a few ten-millionths of a radian.
+      const toldQuaternion = jointOf(told, joint).quaternion;
+      const defaultedQuaternion = jointOf(defaulted, joint).quaternion;
+      for (const axis of ["x", "y", "z", "w"] as const) {
+        expect(defaultedQuaternion[axis], `${joint}.${axis}`).toBe(toldQuaternion[axis]);
+      }
+    }
+  });
+
+  it("C-7 — a prop or a placeholder box keeps the scale it arrived with", () => {
+    const driver = new CharacterLocomotion();
+    const crate = new Object3D();
+    crate.name = "hallway.crate";
+    crate.scale.set(1, 3, 1);
+    for (let frame = 0; frame < 4; frame += 1) {
+      driver.startFrame(frame * FRAME_MS);
+      expect(driver.apply(crate, worldAt(0, 0), "crouch")).toBe(false);
+    }
+    // Not rigged, so not touched: the crouch of a character must never become a squash of the furniture, and
+    // `CharacterJointRig.bind` answering `null` is the only guard the height channel needs.
+    expect(crate.scale.toArray()).toEqual([1, 3, 1]);
+    expect(crate.quaternion.toArray()).toEqual([0, 0, 0, 1]);
+    expect(driver.stats().unrigged).toBe(1);
+  });
+
+  it("C-8 — stanceSilhouetteYScale answers on the interval for any blend it is handed", () => {
+    const crouch = LOCOMOTION_TUNING.crouchSilhouetteYScale;
+    // Deep enough to read as a stance at the camera's distance, shallow enough that a headband and an eye line
+    // survive it. Both ends of this range are authored, so both are worth pinning.
+    expect(crouch).toBeGreaterThan(0.4);
+    expect(crouch).toBeLessThan(1);
+    expect(stanceSilhouetteYScale(0)).toBe(1);
+    expect(stanceSilhouetteYScale(1)).toBe(crouch);
+    expect(stanceSilhouetteYScale(0.5)).toBeCloseTo((1 + crouch) / 2, 12);
+    expect(stanceSilhouetteYScale(2)).toBe(crouch);
+    expect(stanceSilhouetteYScale(-3)).toBe(1);
+    // A bad blend from a bad estimate has to answer with a standing height, never with a zero or a negative
+    // one, which is the only way this channel can turn a character into an invisible one.
+    expect(stanceSilhouetteYScale(Number.NaN)).toBe(1);
+    const custom: LocomotionTuning = { ...LOCOMOTION_TUNING, crouchSilhouetteYScale: 0.5 };
+    expect(stanceSilhouetteYScale(1, custom)).toBe(0.5);
+    expect(stanceSilhouetteYScale(0.25, custom)).toBeCloseTo(0.875, 12);
+  });
+
+  it("C-9 — the stance in the render data reaches the instance the renderer put in the scene graph", async () => {
+    // The seam this packet depends on and does not own: `RenderEntity.stance` travels from `createOrUpdateEntity`
+    // through `placeTransform` into the driver. Everything above this line could pass with the renderer still
+    // dropping the field, which is the version of this where nothing breaks and nothing crouches. The placeholder
+    // is the one rig the harness can drive without a loader or a GPU, and the hook resolves rigs by node name
+    // (AD-8), so hanging the committed joint names under the placed objects makes them characters to the hook.
+    const backend = "webgl2";
+    const warnings: string[] = [];
+    let now = 0;
+    vi.stubGlobal("performance", { now: () => now });
+    const renderer = new ThreeRenderer(backend, "high", {
+      backends: { [backend]: async () => fakeRenderer(backend) } as BackendLoaderMap,
+      warn: (message) => warnings.push(message),
+    });
+    await renderer.init(CANVAS, {});
+
+    renderer.createOrUpdateEntity({ ...boxEntity("student.1", 0), stance: "crouch" });
+    renderer.createOrUpdateEntity(boxEntity("student.2", 4));
+    for (const id of ["student.1", "student.2"]) {
+      const placed = placedObjectOf(renderer, id);
+      const tree = bipedTree();
+      for (const child of [...tree.root.children]) placed.add(child);
+    }
+    // The hook resolves a rig once and remembers the verdict, including "this object is not a rig" — and the
+    // renderer hands it the placeholder during `createOrUpdateEntity`, before any test can hang a chain on it.
+    // So the fixture lifts that stale verdict for its two objects, through the same private window it reads
+    // `locomotion` and `entities` through. Everything after this line is the shipped per-frame path: the
+    // renderer's own `update()` → `placeTransform()` → `apply()` with the stance it recorded.
+    const nonRigs = (
+      renderer as unknown as { locomotion: { nonRigs: WeakSet<Object3D> } }
+    ).locomotion.nonRigs;
+    for (const id of ["student.1", "student.2"]) {
+      expect(nonRigs.has(placedObjectOf(renderer, id)), `${id} was classed before the rig arrived`).toBe(true);
+      nonRigs.delete(placedObjectOf(renderer, id));
+    }
+
+    for (let tick = 1; tick <= SETTLE_FRAMES; tick += 1) {
+      renderer.update({ tick, alpha: 0, camera: DEFAULT_CAMERA_STATE });
+      now += FRAME_MS;
+    }
+    expect(warnings).toEqual([]);
+
+    const driver = locomotionOf(renderer);
+    expect(driver.stats().animated).toBe(2);
+
+    const crouched = placedObjectOf(renderer, "student.1");
+    const standing = placedObjectOf(renderer, "student.2");
+    expect(standing.scale.y).toBe(1);
+    expect(crouched.scale.y).toBeCloseTo(LOCOMOTION_TUNING.crouchSilhouetteYScale, 10);
+    expect(crouched.scale.x).toBe(1);
+    expect(crouched.scale.z).toBe(1);
+    // Still the renderer's placement: the crouch changed the height, not where the entity is or which way it
+    // got turned by the facing fix.
+    expect(crouched.position.x).toBe(0);
+    expect(standing.position.x).toBe(4);
+    renderer.dispose();
+  });
+});
+
+
