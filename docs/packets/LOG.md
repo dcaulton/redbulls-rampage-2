@@ -2747,16 +2747,17 @@ of the seam at once.
 | Gate | Result | Note — measured on the code tree `2b856da` unless the note names a docs tree |
 | --- | --- | --- |
 | Focused unit | **2 files / 15 passed** | `cutscene-screen.test.ts` **10** (the 8 before this row plus its 2) · `cutscene-trigger.test.ts` **5**, unmodified |
-| `pnpm test` | **100 files / 2,421 passed** | green on the code tree `2b856da` and green again on every docs tree since (`Duration 2.71s` at `75f8b1e`, `3.24s` at `3cffc19`, `6.43s` at `214df6a`); the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
+| `pnpm test` | **100 files / 2,421 passed** | green on the code tree `2b856da` and green again on every docs tree since (`Duration 2.71s` at `75f8b1e`, `3.24s` at `3cffc19`, `6.43s` at `214df6a`, `2.93s` at `7e6ed4f`); the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
 | Focused integration | **2 files / 10 passed** | `catch-starts-busted-cutscene.test.ts` **3** (new) · `cutscene-pause-catch.test.ts` **7**, CUT-002's, unmodified in case count |
-| `pnpm test:integration` | **26 files / 172 passed** | green at the head too (`4.38s` at `214df6a`); this row's delta is the new file's 3; VIS-001 recorded 24 / 163 |
-| `pnpm lint` | exit **0** | `eslint .`; exit 0 again at `214df6a` |
-| `pnpm typecheck` / `pnpm typecheck:root` | both exit **0** | the root project is the only place the new root-level test file is typechecked; exit 0 again at `214df6a` |
+| `pnpm test:integration` | **26 files / 172 passed** | green on the code tree and green again on every docs tree since (`4.38s` at `214df6a`, `2.15s` at `7e6ed4f`); this row's delta is the new file's 3; VIS-001 recorded 24 / 163 |
+| `pnpm lint` | exit **0** | `eslint .`; exit 0 again at `214df6a` and at `7e6ed4f` |
+| `pnpm typecheck` / `pnpm typecheck:root` | both exit **0** | the root project is the only place the new root-level test file is typechecked; exit 0 again at `214df6a` and at `7e6ed4f` |
 | `pnpm content:validate` | exit **0** | 16 files / 528 records / 0 errors, the inherited `vfx.steam_burst` / `vfx.stink_cloud` / `item.bottle_rocket` warnings; `pause_catch` untouched, and its authored waits total **3.2 s** (`pause_catch.json:11-13`) |
 | `pnpm assets:validate` | exit **0** | 1 manifest / 5 entries / 0 errors |
-| `pnpm build` | exit **0** | `✓ built in 4.48s` on the code tree, `2.10s` at `214df6a`; the inherited >500 kB chunk warning untouched |
-| `e2e/smoke.spec.ts` | **8 passed** | green on the code tree (13.5s), and re-run green at `75f8b1e` (20.6s) and at `214df6a` (17.3s), including `:779` "a cutscene freezes the simulation, and a real click on the HUD skip button resumes it" |
-| `e2e/visual-smoke` + `character-assets` + `designer-smoke` | **17 passed (1.7m)** | green again at `214df6a`; the card's new copy sits under the veil those specs shoot |
+| `pnpm build` | exit **0** | `✓ built in 4.48s` on the code tree, `2.10s` at `214df6a`, `5.88s` at `7e6ed4f`; the inherited >500 kB chunk warning untouched |
+| `e2e/smoke.spec.ts` | **8 passed** | green on the code tree (13.5s), re-run green at `75f8b1e` (20.6s), at `214df6a` (17.3s) and at `7e6ed4f` (14.3s), including `:779` "a cutscene freezes the simulation, and a real click on the HUD skip button resumes it" |
+| `e2e/visual-smoke` + `character-assets` + `designer-smoke` | **17 passed (1.7m)** | green again at `214df6a` (1.7m) and at `7e6ed4f` (1.8m); the card's new copy sits under the veil those specs shoot |
+| `pnpm test:e2e` → `playwright test` (the whole suite) | **26 passed (2.0m)**, exit **0** | taken at `7e6ed4f`; the only invocation in this row's evidence that reaches `e2e/audio-gate.spec.ts`, which the two focused Playwright rows above skip. Two earlier invocations of this same command on this same tree ran concurrently and one reported 2 `visual-smoke` failures, both `ENOENT` writing trace/screencast files into the shared `artifacts/playwright` directory during `context.close()`; both cases pass uncontended, and neither failure names product code — recorded rather than quietly kept |
 | `pnpm docker:build` | **not run** | no `deploy/**` or build config in the diff |
 
 | Item | Owner | Note |
