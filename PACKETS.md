@@ -433,6 +433,29 @@ in this table — `CHAR-005`, `AMB-001` — sit in `docs/packets/` as pickup bri
 | 7 | B | [`CHAR-005`](docs/packets/CHAR-005.md) | Stance or simple anim on glTF | **PLANNED** |
 | 8 | B | [`AMB-001`](docs/packets/AMB-001.md) | Ambient school bed | **PLANNED** |
 
+## WS8 Amendment — visible school (planning)
+
+Planned in [`docs/ws8-amend/README.md`](docs/ws8-amend/README.md), ratified in
+[`docs/ws8-amend/00_decisions.md`](docs/ws8-amend/00_decisions.md) — opens **D-A01…D-A06** — and
+sequenced in [`docs/ws8-amend/01_sequence.md`](docs/ws8-amend/01_sequence.md). Written after
+`RNDR-009` merged. Adds the visual packets that make the first minute look like a school, keeps
+`AMB-001`, and defers `CHAR-005`. Higher-fidelity glTF may replace current bodies later under the
+same ids (D-A03, CR-8A-5). Change requests in
+[`docs/ws8-amend/02_change_requests.md`](docs/ws8-amend/02_change_requests.md).
+
+**Five packets are booked; every row is `PLANNED`.** Packet files exist as pickup briefs. No code
+has been written for any row in this amendment.
+
+| # | Stream | Packet | What it makes true | Status |
+|---|--------|--------|--------------------|--------|
+| 1 | A | [`RNDR-011`](docs/packets/RNDR-011.md) | Hallway visible from courtyard | **PLANNED** |
+| 2 | A | [`CUT-004`](docs/packets/CUT-004.md) | Obvious trigger for pause_catch; card unmistakable | **PLANNED** |
+| 3 | B | [`VIS-003`](docs/packets/VIS-003.md) | Courtyard has green/entrance props | **PLANNED** |
+| 4 | B | [`CHAR-006`](docs/packets/CHAR-006.md) | Role colour; draw path fidelity-open | **PLANNED** |
+| 5 | B | [`AMB-001`](docs/packets/AMB-001.md) | Ambient bed (kept from original WS8) | **PLANNED** |
+
+`CHAR-005` remains in the original Wave 8 table as deferred (D-A06).
+
 ## Off-wave packets (off the Wave 3 sequence)
 
 Nothing here appears in `docs/ws3/01_sequence.md` or in 08's wave tables. Each row is a packet opened

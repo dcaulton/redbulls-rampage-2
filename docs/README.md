@@ -47,6 +47,7 @@ packet's Findings, in `STATE_OF_THE_GAME.md`, or as a CCR — and let a human ap
 | [ws6/](ws6/README.md) | The Wave 6 plan: the school tells the truth. |
 | [ws7/](ws7/README.md) | The Wave 7 plan: make the foundation observable and exercisable. |
 | [ws8/](ws8/README.md) | The Wave 8 plan: make the vertical slice feel like a game. |
+| [ws8-amend/](ws8-amend/README.md) | WS8 amendment: visible school (hallway, courtyard, character colour, ambient, cutscene trigger). |
 
 ## Directory guides
 
