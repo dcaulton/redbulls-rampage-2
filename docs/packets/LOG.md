@@ -2690,3 +2690,90 @@ pack, the deployment, or the test harness is the one that has no character. **F-
 close: nobody has watched `draws: player glTF · char.<name> glTF` appear on a real panel and then watched the sentence —
 not the count — change when the base url breaks.
 
+## CUT-003 — the catch finally proves itself against a real machine, and the proof shows the machine was never wired into the game (branch `task/CUT-003-reliable-catch-busted`, cut from **`main` at `b8d4fbc`** — PRNK-006's merge, PR **#91**, and `origin/main`'s tip at cut time, so nothing here stacks on an unmerged branch and the PR base is plain **`main`**; code at **`2b856da`** (4 files, +476/−10), the branch's only code commit, plus these records; committed and **pushed**, PR **not opened** — no `gh` CLI and no `GITHUB_TOKEN` on this box, so the compare link and the finished body are the hand-over, AGENTS §1; the packet file [`CUT-003.md`](./CUT-003.md) is a completion record written after the code)
+
+| Field | Value | Note |
+| --- | --- | --- |
+| Branch | `task/CUT-003-reliable-catch-busted` | AGENTS §1 |
+| Cut from | **`main` at `b8d4fbc`** — `Merge pull request #91 from dcaulton/task/prnk006-prank-authority-reaction`, and `origin/main`'s tip at cut time | `git rev-parse HEAD main origin/main` printed the same SHA four times before the first commit, and `git merge-base main HEAD` equals it |
+| Code commit | **`2b856da`** `feat(web): carry the BUSTED card promise and prove the catch seam [CUT-003]` | 4 files, +476/−10; the branch's **only** code commit |
+| Docs commit | these records — [`CUT-003.md`](./CUT-003.md) as a completion record, the tracker row, and this log row | AGENTS §3 |
+| Remote | **pushed** — `git push -u origin task/CUT-003-reliable-catch-busted` | AGENTS §1 step 4 |
+| PR | **not opened** — no `gh` CLI, no `GITHUB_TOKEN`; compare link and finished body handed over | AGENTS §1 "Known gap" |
+| Wave position | row 3, after `AUTH-005` (row 1) and `PRNK-006` (row 2), both merged | `git log` shows `656a52e feat(web): wire the CUT-003 bust cutscene trigger [CUT-003]` is **not** an ancestor of `HEAD`; `git diff --quiet 656a52e HEAD -- apps/web/src/cutscene-trigger.ts` is empty, so nothing is being re-implemented — that commit sits on `a9001ec`, which sits under `785981c`, PRNK-006's first commit, and `git merge-base --is-ancestor 785981c b8d4fbc` says no. PR #91 merged PRNK-006's **squash**, not its branch history |
+| This log file | the newest entry before this one is `## VIS-001` at line 2596, and `grep -c AUTH-005` / `grep -c PRNK-006` on this file are both **0** | Wave 8's two merged rows never landed here; this row writes the entry for itself and reconstructs neither (packet Notes 9) |
+| Deviations from owned paths | **declared — DEV-1…DEV-5** | see the packet record; `docs/packets/LOG.md` is named by no issued Wave 8 file list |
+
+The packet is a handful of lines, and on the day it was written it read as the cheapest row in the wave: *a catch requests
+`cutscene.pause_catch`; the sim is paused for its whole run; Skip resumes it.* Every one of those three clauses already had a
+line of code behind it — `cutscene-trigger.ts:33` names the beat and `:56` subscribes `busted.started` to it, `boot.ts:1444`
+wires that subscription into the booted app, the manager's `simulationPaused` (`packages/cutscene/src/manager.ts:170`)
+freezes the world through `createSimulationGate` (`boot.ts:2237`), and `cutscene-screen.ts:134-144` raises the card and drops
+it. So the honest content of this row is not a feature. It is two things the packet asked for by name and the repository did
+not have: a **card that carries its own promise** — the card is the only signal a player gets that the world stopped, and it
+said `BUSTED` over nothing — and a **test that uses the real thing**, because the Exit gate is the sentence "a test drives
+`catchTarget()` and asserts the cutscene starts before the next rendered frame", and every test in the tree before this one
+drove the seam by hand.
+
+The copy is a `busted` heading with `SIM PAUSED` stacked over `SKIP TO RESUME`, and the interesting half is *how a newline
+survives getting there*. `textContent` was already what the card wrote, so the break is a `\n` in `CARD_HINT_LINES`
+(`cutscene-screen.ts:64`) plus one symmetric inline write, `whiteSpace: "pre-line"` when the card shows and `"normal"` when it
+hides (`:140`/`:143`), reached through a new optional `whiteSpace` member on the element port's `style` (`:83`). A CSS-only
+fix was the obvious move and was rejected on the record: the card's rule `.cutscene-overlay` (`styles.css:292`) declares no
+`white-space` and nothing above it does either — the three declarations in that region belong to the debug panel (`normal` at
+`:97`, `pre-wrap` at `:127` and `:203`) — so the card starts at the CSS initial `normal`, where the newline collapses into one
+long sentence at `700 clamp(2rem, 9vw, 6rem)/1`. The layer's own header comment (`styles.css:262-276`) already treats inline
+writes by this module as the design ("`.cutscene-fade` opacity is set inline by the module"), and `styles.css` is exactly the
+file DEV-001 had to reach outside its own list to move the panel for F-1. The rejected alternative, widening
+`data-panel-asset` to `busted busted-card`, was rejected because that attribute is a hook tests pin to exactly `busted` in
+three places, and because two classes is two owners for one card's identity.
+
+The integration file is the row's substance: `test/catch-starts-busted-cutscene.test.ts`, **355 lines / 3 cases**, driving
+`boot()` in jsdom with the real DOM and the real bus plus **one real `createAuthorityStateMachine()`** — no manager handle, so
+the only way in is the seam. Its control case is the load-bearing one: nothing may self-request, and the proof has to be
+structural rather than a timing gap, since the manager's `request()` is synchronous and an arrival-based assertion could be
+beaten by scheduling — so the test asserts `listenerCount("busted.started") === 1`, that the single listener belongs to the
+trigger subscription, and that the cutscene was **already `playing` before the next rendered frame**.
+
+The catch case then lets the machine's own `tick()` walk patrol → investigate → chase → catch and emits the beat before the
+next `renderFrame()`, with the payload still intact (`{ reason: "caught by char.test.hall_monitor", durationMs: 30_000 }`),
+and the Skip case has to prove the machine's `idle` phase resumes the loop *rather than re-requesting the beat* —
+`state "idle"`, `simulationPaused === false`, a hidden card and veil, and `pump(20)` yielding exactly 20 more fixed steps with
+nothing buffered. That last clause is where CUT-002's F-1 lives: `boot.ts:2099`'s own comment says the BUSTED and end-of-shift
+sequences "are not constructed by this shell", and the shell hands the manager a `clockRateHz` that does not pass through the
+gate, so an early `resumeGame()` mid-beat could replay buffered steps. It is pinned here, in the one file that holds both sides
+of the seam at once.
+
+| Gate, on the final tree | Result | Note |
+| --- | --- | --- |
+| Focused unit | **2 files / 15 passed** | `cutscene-screen.test.ts` **10** (CUT-002's 8 plus this row's 2) · `cutscene-trigger.test.ts` **5**, unmodified |
+| `pnpm test` | **100 files / 2,421 passed** | this row's delta is `cutscene-screen.test.ts` 8 → 10; the base tree was not re-measured, and the last number recorded in this file is VIS-001's 98 / 2,386 |
+| Focused integration | **2 files / 10 passed** | `catch-starts-busted-cutscene.test.ts` **3** (new) · `cutscene-pause-catch.test.ts` **7**, CUT-002's, unmodified in case count |
+| `pnpm test:integration` | **26 files / 172 passed** | this row's delta is the new file's 3; VIS-001 recorded 24 / 163 |
+| `pnpm lint` | exit **0** | `eslint .` |
+| `pnpm docker:build` | **not run** | no `deploy/**` or build config in the diff |
+
+| Item | Owner | Note |
+| --- | --- | --- |
+| **The blocker** — `createAuthorityStateMachine()` is constructed nowhere in product code | **a decision Stream A has to make before any row can take it** | `catchTarget()` (`state-machine.ts:522`, sole publisher of `busted.started` at `:530`, called only by the machine's own `tick()` at `:495`) has no production caller, so **no browser session can be caught**; `boot.ts:2099` says so, and every browser test fakes the cause (`e2e/smoke.spec.ts` uses `__RBR2_CUTSCENE__.request`, `e2e/chase-barks.spec.ts:107` hand-calls `catchTarget`). Both routes run through `apps/web/src/boot.ts`, a shared surface, and `cutscene-trigger.ts` is in no issued file list in `docs/ws8/01_sequence.md` — flagged, not decided (08:388) |
+| `LOOP-001`, the only open row downstream that touches the seam | Stream A, before its gate is rewritten | `docs/ws8/01_sequence.md:116-121` specifies its button as the thing that **emits** the catch/BUSTED signal, so `LOOP-001` cannot also be the row that closes this |
+| The clock disagreement | Stream A + content, via a change request | the beat carries 3.2 s of authored waits and the machine's clock is `BUSTED_SEQUENCE_SECONDS = 30` (`packages/game-core/src/authorities/tuning.ts:26`); `durationMs` crosses the seam with nothing reading it — `cutscene-trigger.ts` forwards it, the manager ignores it, and `BustedEffect.durationMs` is never read by `prank-authority-link.ts` or the debug rows |
+| D-312's partial post-BUSTED reset | the loop wave | `north_entrance.json:209` clears the player's heat on the zone's catch hook, so the caught heat survives the card — but a browser never reaches the card, which is why this reads as a discrepancy and not a bug today |
+| The PR | the human — compare link and finished body handed over | no `gh`, no token (AGENTS §1), and agents never merge their own (08:426) |
+
+This row's value is a claim the repository could not previously make: the BUSTED seam works, end to end, against the real
+authority machine, with the card and the freeze and the resume all asserted in one file. What it costs the wave is a sentence
+nobody wanted to write — the seam is proven and still unreachable, because nothing in `apps/` builds an authority machine. A
+green test suite and a browser where the player cannot be caught are both true at once, and the tests are the reason nobody
+noticed: three specs drive the seam by hand and one browser spec asks the manager directly. Whoever resolves the blocker owns
+`boot.ts` and owes a change request; this row deliberately did not, because a packet with four owned files that starts
+constructing authorities in the shell would be a different packet wearing this one's number.
+
+| `pnpm typecheck` / `pnpm typecheck:root` | both exit **0** | the root project is the only place the new root-level test file is typechecked |
+| `pnpm content:validate` | exit **0** | 16 files / 528 records / 0 errors, the inherited `vfx.steam_burst` / `vfx.stink_cloud` / `item.bottle_rocket` warnings; `pause_catch` untouched, and its authored waits total **3.2 s** (`pause_catch.json:11-13`) |
+| `pnpm assets:validate` | exit **0** | 1 manifest / 5 entries / 0 errors |
+| `pnpm build` | exit **0** | `✓ built in 4.48s`, the inherited >500 kB chunk warning untouched |
+| `e2e/smoke.spec.ts` | **8 passed** | run on the code tree and re-run green on the docs tree (EXIT=0, 20.6s), including `:779` "a cutscene freezes the simulation, and a real click on the HUD skip button resumes it" |
+| `e2e/visual-smoke` + `character-assets` + `designer-smoke` | **17 passed (1.7m)** | the card's new copy sits under the veil those specs shoot |
+| `pnpm docker:build` | **not run** | no `deploy/**` or build config in the diff |
+
