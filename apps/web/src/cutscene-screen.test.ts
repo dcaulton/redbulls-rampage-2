@@ -14,10 +14,22 @@
  * the UI the beat has stopped. Both ends are asserted: held for the shot, gone with the shot. The release
  * matters because a veil that
  * outlives the beat eats the player's clicks, and nothing else owns `pointer-events` on the canvas.
+ *
+ * CUT-003's cases are the card's second sentence. The word alone told a player what happened, not that the
+ * world is being held or that Skip is the way out, so the card now carries `CARD_HINT_LINES` under every
+ * panel asset — which is why the label assertions go through `cardText`: the word is still the thing under
+ * test, and the hint is asserted as copy exactly once. The `white-space` case exists because the hint is
+ * authored as lines and nothing in `apps/web/src/styles.css` asks for them to be honoured; the module writes
+ * it, so a card that stopped honouring it would fail here rather than read as a wall of text in a browser.
  */
 
 import { describe, expect, it } from "vitest";
-import { createCutsceneScreen, type CutsceneScreen, type CutsceneScreenElement } from "./cutscene-screen";
+import {
+  CARD_HINT_LINES,
+  createCutsceneScreen,
+  type CutsceneScreen,
+  type CutsceneScreenElement,
+} from "./cutscene-screen";
 
 /**
  * A shot, taken off the screen's own `sync` instead of imported from `@rbr2/cutscene` — this project's tests
@@ -29,9 +41,19 @@ type Shot = NonNullable<Parameters<CutsceneScreen["sync"]>[0]>;
 const VISIBLE = "is-visible";
 const SINK = "is-pointer-sink";
 
+/**
+ * A card's whole text as of CUT-003: the word the `panel` step asked for, then the hint, one line each. The
+ * assertions below read as `cardText("BUSTED")` so the word under test stays the thing being looked at; the
+ * literal copy of the hint is asserted once, on its own.
+ */
+function cardText(word: string): string {
+  return [word, ...CARD_HINT_LINES].join("\n");
+}
+
 class FakeElement implements CutsceneScreenElement {
   readonly classes = new Set<string>();
-  readonly style = { opacity: "0" };
+  /** `whiteSpace` is the card's (CUT-003); the fake starts it where a `<div>`'s stylesheet leaves it. */
+  readonly style = { opacity: "0", whiteSpace: "normal" };
   readonly attributes = new Map<string, string>();
   textContent: string | null = null;
 
@@ -92,7 +114,7 @@ describe("cutscene screen (CUT-002)", () => {
     rig.screen.sync(shot("busted"));
 
     expect(rig.overlay.visible).toBe(true);
-    expect(rig.overlay.textContent).toBe("BUSTED");
+    expect(rig.overlay.textContent).toBe(cardText("BUSTED"));
     expect(rig.overlay.attributes.get("data-panel-asset")).toBe("busted");
   });
 
@@ -100,7 +122,37 @@ describe("cutscene screen (CUT-002)", () => {
     const rig = new FakeScreen();
     rig.screen.applyStep({ type: "panel", asset: "panel_class_bored_01" });
     rig.screen.sync(shot("panel_class_bored_01"));
-    expect(rig.overlay.textContent).toBe("PANEL CLASS BORED 01");
+    expect(rig.overlay.textContent).toBe(cardText("PANEL CLASS BORED 01"));
+  });
+
+  it("says the world is held and how to get it back — the resume path CUT-003 is for", () => {
+    // The copy itself is the contract a player reads, so it is asserted here rather than reached through
+    // `cardText`: the word is `@rbr2/ui`'s Skip button's business, and "paused" is the fact the card owes.
+    expect(CARD_HINT_LINES).toEqual(["SIM PAUSED", "SKIP TO RESUME"]);
+
+    const busted = new FakeScreen();
+    busted.screen.applyStep({ type: "panel", asset: "busted" });
+    busted.screen.sync(shot("busted"));
+    const bored = new FakeScreen();
+    bored.screen.applyStep({ type: "panel", asset: "panel_class_bored_01" });
+    bored.screen.sync(shot("panel_class_bored_01"));
+
+    // The same two lines under both cards: this is not a table of per-beat strings, so no beat can be the one
+    // that quietly stops telling the player how to get the world back.
+    expect((busted.overlay.textContent ?? "").split("\n").slice(1)).toEqual([...CARD_HINT_LINES]);
+    expect((bored.overlay.textContent ?? "").split("\n").slice(1)).toEqual([...CARD_HINT_LINES]);
+  });
+
+  it("keeps the hint on its own lines, which is the only thing pre-line is for", () => {
+    const rig = new FakeScreen();
+    rig.screen.applyStep({ type: "panel", asset: "busted" });
+    rig.screen.sync(shot("busted"));
+    // A `<div>` with no `white-space` in its rule collapses the newlines into spaces, and the card becomes one
+    // 6rem sentence. `styles.css` is RNDR-009's path this wave, so the module writes it.
+    expect(rig.overlay.style.whiteSpace).toBe("pre-line");
+
+    rig.screen.sync(null);
+    expect(rig.overlay.style.whiteSpace).toBe("normal");
   });
 
   it("takes the card down with the shot, because no step in the timeline took it down", () => {

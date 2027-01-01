@@ -25,7 +25,9 @@
  *  - `busted.started` is emitted by hand. Its only publisher in the repo is the authority state machine's
  *    `catchTarget()` (`packages/game-core/src/authorities/state-machine.ts:392`), and that path is already
  *    covered by `test/authority-state-machine.test.ts:211`; what is untested until this file is what the
- *    shell does with the event.
+ *    shell does with the event. CUT-003 took that seam apart in its own file afterwards —
+ *    `test/catch-starts-busted-cutscene.test.ts` drives the publisher into this same composition root — so the
+ *    hand-fired event here stays the narrow question it says it is.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import type { CameraPresetId } from "@rbr2/shared";
@@ -99,7 +101,8 @@ const PROBE: CapabilityProbe = {
  */
 class ScreenElement implements CutsceneScreenElement {
   readonly classes = new Set<string>();
-  readonly style = { opacity: "0" };
+  /** `whiteSpace` (CUT-003) is written by the card so its hint's line breaks are breaks. */
+  readonly style = { opacity: "0", whiteSpace: "normal" };
   readonly attrs = new Map<string, string>();
   textContent: string | null = null;
 
@@ -264,8 +267,10 @@ describe("the BUSTED catch drives the cutscene screen and the camera through the
     running.pump(1);
 
     // The card `panel busted` asks for: the slug uppercased for the caption, and verbatim on the attribute
-    // so a stylesheet can style by asset once ART-001's real panel art exists.
-    expect(overlay.textContent).toBe("BUSTED");
+    // so a stylesheet can style by asset once ART-001's real panel art exists. The two lines under it are
+    // CUT-003's — the beat holds the world, and Skip is the way out. `cutscene-screen.test.ts` owns the copy;
+    // this is the proof it arrives through `boot()`, not just through the module's own rig.
+    expect(overlay.textContent).toBe("BUSTED\nSIM PAUSED\nSKIP TO RESUME");
     expect(overlay.attrs.get("data-panel-asset")).toBe("busted");
     expect(overlay.visible()).toBe(true);
     // The veil is up with it: boot's input system already drops the camera gesture while the sim is held, and

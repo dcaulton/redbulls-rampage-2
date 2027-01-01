@@ -25,6 +25,21 @@
  * The DOM is reached through an element port so boot, not this module, decides which nodes are the
  * screen's, and so the tests here run without jsdom — `apps/web` has never had DOM in a test, and
  * inventing a fake element tree is not worth the fake.
+ *
+ * CUT-003 adds the other half of the card. The word says what happened; it does not say what the machine is
+ * doing about it or what the player can do next. Canon is that a cutscene holds the world and is skipped
+ * straight out of (D-315, 03's BUSTED beat), and the control that honours it is the HUD's Skip button — in
+ * `.ui-root`, which `apps/web/src/styles.css:52` stacks at z-index 55, deliberately *above* the veil (50) and
+ * the card (40) so it stays clickable mid-beat; `e2e/smoke.spec.ts:779` is that button's gate. The shell could
+ * not add a word to the button without editing `packages/ui`, and the veil swallows everything under it, so the
+ * card is where the shell says the rest: the world is held, and Skip gives it back. `data-panel-asset` keeps
+ * carrying the bare asset, so keying a stylesheet on an asset still works exactly as CUT-002 left it.
+ *
+ * The hint is the card's own text rather than a second element, because this module's host is three nodes
+ * `index.html` already declares and boot already hands over — inventing a fourth would be a boot change
+ * (`boot.ts` is not this packet's to edit). It is the same `textContent` on every card on purpose: holding the
+ * simulation is true of every beat the shell ships, and `cardTextFor` is a join, not a table of per-beat
+ * strings, so a beat that ever stops holding the world needs a rule here rather than another string.
  */
 
 import type { CutsceneShot } from "@rbr2/cutscene";
@@ -36,12 +51,36 @@ const VISIBLE_CLASS = "is-visible";
 /** The class that hands the window's clicks to the veil instead of the canvas. */
 const POINTER_SINK_CLASS = "is-pointer-sink";
 
+/**
+ * The two lines under every card (CUT-003): what the beat is doing to the world, and how to get it back.
+ *
+ * Authored as separate lines because that is how they read on a card a player glances at once, and short
+ * because the card's font is `700 clamp(2rem, 9vw, 6rem)/1` at `apps/web/src/styles.css:298` — a stylesheet this
+ * packet does not own. At that size the widest of these, `SKIP TO RESUME`, is about 0.9 of the viewport's
+ * width at every clamp stop (the `9vw` middle term scales with it), so the hint cannot push the card past the
+ * window, and three lines reach roughly 0.4 of its height at 720p. Sizing the hint *below* the word is
+ * `styles.css`'s call and is filed as a follow-up rather than guessed at from here.
+ */
+export const CARD_HINT_LINES: readonly string[] = Object.freeze(["SIM PAUSED", "SKIP TO RESUME"]);
+
+/** What the card's `white-space` has to be for the hint's line breaks to be breaks. */
+const CARD_WHITE_SPACE = "pre-line";
+
+/** What it goes back to with the card down: prose rules, which is what nothing in particular is claimed about. */
+const DEFAULT_WHITE_SPACE = "normal";
+
 export interface CutsceneScreenElement {
   readonly classList: {
     add(...names: string[]): void;
     remove(...names: string[]): void;
   };
-  readonly style: { opacity: string };
+  /**
+   * The two members this module paints. `opacity` is the fade's whole contract; `whiteSpace` (CUT-003) is the
+   * card's, and is optional because a host node that carries only opacity is still a valid host — the module
+   * writes it, never reads it, and a host that cannot carry it loses the hint's line breaks and nothing else.
+   * A real `HTMLElement` carries both.
+   */
+  readonly style: { opacity: string; whiteSpace?: string };
   textContent: string | null;
   setAttribute(name: string, value: string): void;
 }
@@ -72,6 +111,15 @@ function cardLabelFor(panelAsset: string): string {
   return panelAsset.replace(/[_-]+/g, " ").toUpperCase();
 }
 
+/**
+ * Everything the card says (CUT-003): the word the `panel` step asked for, then the hint. A join rather than a
+ * lookup — the label rule stays `cardLabelFor`'s, and the hint is the same for every beat the shell ships
+ * because every one of them holds the simulation.
+ */
+function cardTextFor(panelAsset: string): string {
+  return [cardLabelFor(panelAsset), ...CARD_HINT_LINES].join("\n");
+}
+
 export function createCutsceneScreen(host: CutsceneScreenHost): CutsceneScreen {
   let dimmed = false;
   let disposed = false;
@@ -83,10 +131,16 @@ export function createCutsceneScreen(host: CutsceneScreenHost): CutsceneScreen {
     // begin disagreeing mid-beat.
     const panelAsset = shot?.panelAsset ?? null;
     if (panelAsset !== null) {
-      host.overlay.textContent = cardLabelFor(panelAsset);
+      host.overlay.textContent = cardTextFor(panelAsset);
       host.overlay.setAttribute("data-panel-asset", panelAsset);
+      // The hint is authored as lines, and `index.html`'s card is a bare `<div>` whose stylesheet rule
+      // (`styles.css:292`) declares no `white-space` — left alone, the newlines collapse to spaces and the
+      // card reads as one sentence wrapped at 6rem. Written here rather than in the stylesheet because
+      // `styles.css` belongs to RNDR-009 this wave; `CARD_HINT_LINES` documents the layout budget.
+      host.overlay.style.whiteSpace = CARD_WHITE_SPACE;
       host.overlay.classList.add(VISIBLE_CLASS);
     } else {
+      host.overlay.style.whiteSpace = DEFAULT_WHITE_SPACE;
       host.overlay.classList.remove(VISIBLE_CLASS);
     }
     host.fade.style.opacity = dimmed ? "1" : "0";
