@@ -37,11 +37,14 @@ import {
   CHARACTER_BINDER_SCHEMA_VERSION,
   CharacterAssetLoadError,
   CharacterBinderError,
+  CharacterSlotTinter,
   bindCharacter,
   characterAssetPaths,
+  characterSlotNames,
   httpCharacterAssetSource,
   parseCharacterBinder,
   parseGltfScene,
+  type CharacterAsset,
   type CharacterAssetBundle,
   type CharacterBinder,
 } from "./gltf-character";
@@ -1255,6 +1258,198 @@ describe("ThreeRenderer character visuals on the camera rig", () => {
       bound.characterVisualReport().fallbacks.map((entry) => [entry.assetId, entry.reason]),
     ).toEqual([["char.roger", "binder"]]);
     bound.dispose();
+  });
+});
+
+/**
+ * CHAR-006: `RenderEntity.visualState.slots` reaching a glTF body without repainting the asset.
+ *
+ * The contract lets two entities naming one asset wear two colours; the asset cache shares one material set
+ * per asset and `Object3D.clone()` shares `Material` by reference. Both hold only with a clone at the point
+ * of use, so these tests hold that clone to three things: it paints the named slot and nothing else, it
+ * belongs to one instance rather than to the asset, and it dies with the entity that asked for it.
+ *
+ * The fixture's slot/material pairing is positional and a little odd — `rogerBinder` names `cap` at
+ * `materialIndex: 3`, which in `BODY_NODES` is the `attach_apron` mesh — so the assertions below follow the
+ * pairing, which is what the tinter reads, rather than the names.
+ */
+describe("per-instance slot tint (CHAR-006)", () => {
+  /** The player's gold and the monitor's navy, as `apps/web`'s role table paints them. */
+  const PLAYER_GOLD = 0xf2c230;
+  const AUTHORITY_NAVY = 0x2f6fb0;
+  const SKIN = 0xc9a27a;
+
+  async function rogerAsset(): Promise<{ library: CharacterAssetLibrary; asset: CharacterAsset }> {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { library } = libraryFor(source);
+    return { library, asset: await library.load("char.roger") };
+  }
+
+  /** The material one mesh of a loaded body is wearing, narrowed to the field tinting touches. */
+  function wornBy(root: Object3D, name: string): MeshStandardMaterial {
+    const material = meshNamed(root, name).material;
+    if (Array.isArray(material)) throw new Error(`${name} wears a material array`);
+    return material as MeshStandardMaterial;
+  }
+
+  function hexOf(root: Object3D, name: string): number {
+    return wornBy(root, name).color.getHex();
+  }
+
+  it("pairs a sidecar's slot records with the materials they name, by index", () => {
+    const materials = [0, 1, 2, 3, 4].map(() => new MeshStandardMaterial());
+    expect(characterSlotNames(rogerBinder(), materials)).toEqual(["skin", "jersey", null, "cap", null]);
+    // `backpack`(5) and `apron`(6) name materials this model does not have — a sidecar regenerated against an
+    // older body. Recording `null` keeps the list positional: shifting those two down a place would silently
+    // rename every later slot, which is a wrong colour on the wrong part rather than a missing one.
+    expect(characterSlotNames(rogerBinder(), [])).toEqual([]);
+  });
+
+  it("carries the pairing on the asset, and instances wear those exact material objects", async () => {
+    const { library, asset } = await rogerAsset();
+    expect(asset.slotNames).toEqual(["skin", "jersey", null, "cap", null]);
+    const instance = instanceOf(library, "char.roger");
+    // Identity, not equality: the tinter looks a slot up by the material object, which is why only a clone of
+    // one of these is allowed to change what a character looks like.
+    expect(asset.materials).toContain(wornBy(instance, "torso"));
+    expect(asset.materials).toContain(wornBy(instance, "head"));
+  });
+
+  it("paints two entities on one shared body with two colours while sharing everything else", async () => {
+    const { library, asset } = await rogerAsset();
+    const tinter = new CharacterSlotTinter();
+    const shared = asset.materials[1] as MeshStandardMaterial;
+    const sharedHex = shared.color.getHex();
+
+    const player = instanceOf(library, "char.roger");
+    const monitor = instanceOf(library, "char.roger");
+    tinter.apply(player, asset, { jersey: PLAYER_GOLD });
+    tinter.apply(monitor, asset, { jersey: AUTHORITY_NAVY });
+
+    expect(hexOf(player, "head")).toBe(PLAYER_GOLD);
+    expect(hexOf(monitor, "head")).toBe(AUTHORITY_NAVY);
+    // The asset's own material — what every fresh instance and every other consumer reads — is untouched.
+    expect(shared.color.getHex()).toBe(sharedHex);
+    expect(tinter.tintedMaterialCount).toBe(2);
+    // A slot the sidecar does not name stays shared, and a tint never clones geometry.
+    expect(wornBy(monitor, "attach_backpack")).toBe(wornBy(player, "attach_backpack"));
+    expect(meshNamed(player, "head").geometry).toBe(meshNamed(monitor, "head").geometry);
+  });
+  it("re-applies the same look without stacking clones or flickering it off", async () => {
+    const { library, asset } = await rogerAsset();
+    const tinter = new CharacterSlotTinter();
+    const instance = instanceOf(library, "char.roger");
+    const shared = asset.materials[1] as MeshStandardMaterial;
+
+    tinter.apply(instance, asset, { jersey: PLAYER_GOLD });
+    const clone = wornBy(instance, "head");
+    expect(clone).not.toBe(shared);
+    const freed = vi.spyOn(clone, "dispose");
+
+    // `createOrUpdateEntity` re-describes an entity whenever the shell sends it, so `apply` runs on bodies
+    // that are already wearing the wanted colour. Their material now reports the clone, which is not in
+    // `asset.materials` — a lookup that trusted the live material would answer "no slot here" and strip the
+    // tint, so the second describe would undo the first and the colour would blink with the frame rate.
+    tinter.apply(instance, asset, { jersey: PLAYER_GOLD });
+    tinter.apply(instance, asset, { jersey: PLAYER_GOLD });
+    expect(wornBy(instance, "head")).toBe(clone);
+    expect(hexOf(instance, "head")).toBe(PLAYER_GOLD);
+    expect(tinter.tintedMaterialCount).toBe(1);
+    expect(freed).not.toHaveBeenCalled();
+
+    // A changed colour is one clone replaced by one clone, not a second clone left behind.
+    tinter.apply(instance, asset, { jersey: AUTHORITY_NAVY });
+    expect(hexOf(instance, "head")).toBe(AUTHORITY_NAVY);
+    expect(tinter.tintedMaterialCount).toBe(1);
+    expect(freed).toHaveBeenCalledTimes(1);
+
+    // Withdrawing the slot from the map is deliberately not a no-op: that is how a changed look unwinds.
+    tinter.apply(instance, asset, {});
+    expect(wornBy(instance, "head")).toBe(shared);
+    expect(tinter.tintedMaterialCount).toBe(0);
+  });
+
+  it("frees one instance's clones on release, and every leftover on clear", async () => {
+    const { library, asset } = await rogerAsset();
+    const tinter = new CharacterSlotTinter();
+    const kept = instanceOf(library, "char.roger");
+    const dropped = instanceOf(library, "char.roger");
+    tinter.apply(kept, asset, { jersey: PLAYER_GOLD, skin: SKIN });
+    tinter.apply(dropped, asset, { jersey: PLAYER_GOLD, skin: SKIN });
+    expect(tinter.tintedMaterialCount).toBe(4);
+
+    const droppedClone = wornBy(dropped, "head");
+    const freed = vi.spyOn(droppedClone, "dispose");
+    tinter.release(dropped);
+    expect(wornBy(dropped, "head")).toBe(asset.materials[1]);
+    expect(freed).toHaveBeenCalledTimes(1);
+    // Release is per subtree: the body next to it keeps both of its colours.
+    expect(hexOf(kept, "head")).toBe(PLAYER_GOLD);
+    expect(hexOf(kept, "torso")).toBe(SKIN);
+    expect(tinter.tintedMaterialCount).toBe(2);
+
+    // `clear` is teardown cover for instances that went away without a `release()` — it frees, it does not
+    // restore, because at teardown there is no body left to put the shared material back on.
+    const leftover = wornBy(kept, "torso");
+    const alsoFreed = vi.spyOn(leftover, "dispose");
+    tinter.clear();
+    expect(alsoFreed).toHaveBeenCalled();
+    expect(tinter.tintedMaterialCount).toBe(0);
+  });
+  it("paints the tint a descriptor asked for once its body lands, and frees it with the entity", async () => {
+    const { source } = fakeSource({ "char.roger": bundleFor() });
+    const { renderer } = characterRig(source);
+
+    /** The jersey a drawn entity is wearing, or `null` while it is still the placeholder box. */
+    const jerseyOf = (entityId: string): number | null => {
+      const head = visualOf(renderer, entityId).getObjectByName("head");
+      if (!(head instanceof Mesh) || Array.isArray(head.material)) return null;
+      return (head.material as MeshStandardMaterial).color.getHex();
+    };
+
+    // A `char.*` descriptor is sent on the frame the entity appears and its glb resolves some frames later, so
+    // the colour is queued with the descriptor and applied at the upgrade — this is that hand-off.
+    renderer.createOrUpdateEntity({
+      ...characterEntity("entity.roger", "char.roger", 0),
+      visualState: { slots: { jersey: PLAYER_GOLD } },
+    });
+    renderer.createOrUpdateEntity({
+      ...characterEntity("entity.monitor", "char.roger", 2),
+      visualState: { slots: { jersey: AUTHORITY_NAVY } },
+    });
+    await until(() => jerseyOf("entity.roger") === PLAYER_GOLD, "the player's jersey");
+    expect(jerseyOf("entity.monitor")).toBe(AUTHORITY_NAVY);
+
+    // Removing one body takes its clone with it — an entity that is gone cannot be re-tinted, and a clone
+    // wired to a detached mesh is a colour nobody can see and nothing else can free.
+    const gone = visualOf(renderer, "entity.roger").getObjectByName("head") as Mesh;
+    const freed = vi.spyOn(gone.material as MeshStandardMaterial, "dispose");
+    renderer.removeEntity("entity.roger");
+    expect(freed).toHaveBeenCalledTimes(1);
+    expect(jerseyOf("entity.monitor")).toBe(AUTHORITY_NAVY);
+
+    // `dispose()` covers the clone that outlived its entity's removal: teardown does not walk entities.
+    const remaining = visualOf(renderer, "entity.monitor").getObjectByName("head") as Mesh;
+    const alsoFreed = vi.spyOn(remaining.material as MeshStandardMaterial, "dispose");
+    renderer.dispose();
+    expect(alsoFreed).toHaveBeenCalled();
+  });
+
+  it("loads a body declaring far more triangles than the committed one — nothing filters by poly count", async () => {
+    // CHAR-006's exit gate is that the loader stayed fidelity-open: the retired triangle-count rejection must
+    // stay retired, so a heavier body is something this package reports and draws, never something it refuses.
+    // `binder.triangles` is carried as data; no path in this package reads it as a bound (`character-budget.ts`
+    // counts instances, not triangles), which is what "stats-only" means here.
+    const { source } = fakeSource({
+      "char.roger": { glb: loaderStub.bytes(BODY_NODES), binder: binderWith({ triangles: 484_000 }, "char.roger") },
+    });
+    const { library, warnings } = libraryFor(source);
+
+    const asset = await library.load("char.roger");
+    expect(asset.binder.triangles).toBe(484_000);
+    expect(asset.nodeCount).toBe(BODY_NODES.length);
+    expect(instanceOf(library, "char.roger").children).toHaveLength(BODY_NODES.length);
+    expect(warnings.filter((line) => /triangle|polygon|poly\b/i.test(line))).toEqual([]);
   });
 });
 

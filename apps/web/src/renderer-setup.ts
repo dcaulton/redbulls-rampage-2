@@ -23,7 +23,9 @@ import type {
   ActiveZone,
   AuthorityState,
   CameraState,
+  CharacterSlotName,
   CharacterStance,
+  CharacterVisualState,
   EntityId,
   IRenderer,
   RendererBackend,
@@ -255,6 +257,9 @@ export function playerRenderEntity(
     primitive: CHARACTER_FALLBACK_CAPSULE,
     transform,
     debugLabel: entityId,
+    // CHAR-006: the capsule route still has to say *whose* body it stands in for. `visualState` is ignored on
+    // a built primitive, so this is the half of the role read that survives a deployment with no `.glb` tree.
+    color: CHARACTER_ROLE_FALLBACK_COLORS.player,
     // PLY-007: the stance the movement system decided, re-described every frame. It arrives as a parameter
     // rather than being read from `input.held("crouch")` here so that the one system which also zeroes the
     // speed is the one that says what the body is doing — the shell cannot then render a crouch the physics
@@ -382,7 +387,137 @@ export function playerCharacterRenderEntity(
     // has to be carried here as much as on the capsule fallback above — a crouch that only reached the
     // placeholder box would be a crouch nobody ever sees in the shipped game.
     stance,
+    // CHAR-006: and so does the role colour, for the same reason — the dressed body is the one the player
+    // actually looks at. `jersey`/`jumpsuit`/`backpack` are Roger's slots; a body that authors fewer of them
+    // draws the tints it can and keeps the rest as art committed them.
+    visualState: characterRoleVisualState("player"),
   };
+}
+
+/* ---------------------------------------------------------------------------
+ * CHAR-006: role colour — the one place `apps/web` says what a role looks like.
+ *
+ * The packet's ask is that the player, an authority and a student read apart by colour rather than by where
+ * they happen to stand. The shell is the only place that knows which of the three a body is:
+ * `playerCharacterRenderEntity` draws the sim's subject, `patrolCharacterRenderEntity` the boot zone's one
+ * authority, `crowdCharacterEntities` the crowd's students, `placedCharacterEntities` whatever the pack parks
+ * in a zone. `packages/render-three` is deliberately not told that roles exist — it paints the slots a
+ * descriptor names and no more, which is what keeps a mock deployment and a shipped one on one renderer.
+ *
+ * `visualState.slots` is the channel, and it is the only one that works. `RenderEntity.color` cannot do this
+ * job: `packages/shared/src/renderer.ts:140-152` rules that an unnamed slot "never falls back to
+ * `RenderEntity.color`, which would repaint a nine-slot character with one tint", and `debugLabel` is a
+ * dev-build affordance, not a colour. Slot names come from the shared nine-name union, so a typo here is a
+ * type error in this file rather than a body that silently keeps its authored colour.
+ *
+ * *Which* slots get tinted is read off the five committed binders, not off the union: `roger_binder.json`
+ * authors `skin jersey jumpsuit cap shoe backpack apron`, and `generic_hall_monitor` plus all three
+ * `generic_student_*` author `skin hair jersey cap shoe backpack`. So `jersey` is the only slot both present
+ * and drawn on every body — `cap`, `hair` and `backpack` are attachments whose `defaultVisible` is `false` on
+ * the monitor and the students, so tinting one buys a material clone that paints nothing, and `skin` is
+ * off-limits (`char.schema.json`'s `varySlots` omits it because the shared base keeps one skin). `jumpsuit` is
+ * Roger's alone, which is why he is the only role with more than one tinted slot.
+ *
+ * One generic slot per generic body is also the clone budget talking: 06:189 counts a material clone per
+ * varying slot, and the WebGL2 ceiling is 16 instances (`gltf-character.ts`'s `CHARACTER_INSTANCE_CEILING`),
+ * so three tinted slots on a full crowd is 48 clones for a read one jersey settles by itself.
+ * ------------------------------------------------------------------------- */
+
+/** The character roles the shell can tell apart from the sources it already draws from. */
+export type CharacterRole = "player" | "authority" | "student";
+
+/** One role's per-slot tint, in the descriptor's numeric `0xRRGGBB` form. */
+export type CharacterRoleSlots = Partial<Record<CharacterSlotName, number>>;
+
+/**
+ * The slot tint each role wears (`CHAR-006`).
+ *
+ * Three hue families rather than three shades — gold for the player, navy for the authority, olive for a
+ * student — because the read has to survive chase-camera distance, where a silhouette does not change and a
+ * 20-unit difference in one channel does not register. These are presentation values, not contract: art may
+ * retune any of them, and what the packet's test holds is that the three roles differ from each other and
+ * that each role's tint reaches `visualState.slots`.
+ *
+ * A slot a served body does not author is dropped by the tinter (`gltf-character.ts`), so `jumpsuit` and
+ * `backpack` being Roger's is a look decision here, not a coupling to one asset: point the same role at a
+ * body without them and it draws its other tints.
+ */
+export const CHARACTER_ROLE_SLOT_COLORS: Record<CharacterRole, CharacterRoleSlots> = {
+  player: { jersey: 0xf2c230, jumpsuit: 0x2b3a67, backpack: 0xa32b37 },
+  authority: { jersey: 0x2f6fb0 },
+  student: { jersey: 0x8fa254 },
+};
+
+/**
+ * The colour a role's fallback capsule takes when {@link CHARACTER_ROLE_SLOT_COLORS} gives it no `jersey`.
+ *
+ * Unreachable with the shipped table — all three roles author a jersey — and kept rather than inlined so the
+ * table stays the single place a role's look is authored: adding a fourth role that tints only its `cap` then
+ * draws a neutral capsule instead of failing to compile, and the neutral is named once if that ever happens.
+ */
+export const CHARACTER_FALLBACK_COLOR_DEFAULT = 0x9aa0a6;
+
+/**
+ * The colour the same role wears when its body was never served — {@link CHARACTER_FALLBACK_CAPSULE}.
+ *
+ * `visualState` is ignored on a built primitive, so without this the capsule route paints all three roles in
+ * one grey and CHAR-006's read becomes the first thing a deployment without the `.glb` tree loses (D-735's
+ * point is that the fallback stays legible as *itself*, and "itself" includes whose body it stands in for).
+ * Each entry mirrors that role's `jersey` so a role has one colour to retune, with
+ * {@link CHARACTER_FALLBACK_COLOR_DEFAULT} behind it for a role this table gives no jersey.
+ */
+export const CHARACTER_ROLE_FALLBACK_COLORS: Record<CharacterRole, number> = {
+  player: CHARACTER_ROLE_SLOT_COLORS.player.jersey ?? CHARACTER_FALLBACK_COLOR_DEFAULT,
+  authority: CHARACTER_ROLE_SLOT_COLORS.authority.jersey ?? CHARACTER_FALLBACK_COLOR_DEFAULT,
+  student: CHARACTER_ROLE_SLOT_COLORS.student.jersey ?? CHARACTER_FALLBACK_COLOR_DEFAULT,
+};
+
+/**
+ * A role's tint, freshly copied.
+ *
+ * The copy is the point: these descriptors are rebuilt every frame and handed to `IRenderer`, and
+ * `CharacterVisualState`'s first rule is that no consumer writes back into a state it was given. Handing out
+ * the table object itself would let one adapter call write a role's colour for every body that reads it after.
+ */
+export function characterRoleSlots(role: CharacterRole): CharacterRoleSlots {
+  return { ...CHARACTER_ROLE_SLOT_COLORS[role] };
+}
+
+/**
+ * The `visualState` a role's descriptor carries — `undefined` for a role that names no slot.
+ *
+ * `undefined` rather than `{}` because rule 3 of `CharacterVisualState` is that omission is the default and
+ * there is deliberately no shared empty state to hand out; a role with nothing to say keeps drawing the
+ * authored body it always drew.
+ */
+export function characterRoleVisualState(role: CharacterRole): CharacterVisualState | undefined {
+  const slots = characterRoleSlots(role);
+  return Object.keys(slots).length === 0 ? undefined : { slots };
+}
+
+/** Whether a content record is one of the crowd's student bodies — CRWD-001's own test, the `crowd` tag. */
+function isCrowdRecord(record: Record<string, unknown>): boolean {
+  const tags = record.tags;
+  return Array.isArray(tags) && (tags as unknown[]).includes("crowd");
+}
+
+/**
+ * The role a placed character record is drawn as (`CHAR-006`).
+ *
+ * Two branches, both content's own words rather than a name pattern: a record tagged `crowd` is a student
+ * body — the same test {@link crowdBodiesFor} uses to build the body pool — and anything else the pack parks
+ * in a zone is somebody the player has to route around. The `playerCharacter` branch is defensive:
+ * {@link placedCharacterEntities} skips that record before it gets here, and a role table that could not name
+ * the player if asked is a table a later caller will misuse.
+ *
+ * Flagged, not decided: the shipped pack contains one non-crowd placed body (the hall monitor), so "not a
+ * student ⇒ authority" is a two-way default standing in for a distinction this pack has never had to draw. A
+ * pack that places a janitor who is neither needs a fourth `CharacterRole`, which is an `apps/web` change
+ * alone — no shared field, no renderer change.
+ */
+export function placedCharacterRole(record: Record<string, unknown>): CharacterRole {
+  if (record.playerCharacter === true) return "player";
+  return isCrowdRecord(record) ? "student" : "authority";
 }
 
 /**
@@ -423,6 +558,11 @@ export function placedCharacterEntities(
         rotation: yawQuaternion(placement.yawRadians),
       },
       debugLabel: typeof record.displayName === "string" ? record.displayName : assetId,
+      // CHAR-006: the record's role tint, so a placed monitor and a placed student do not read as the same
+      // grey body. Deliberately no `color` on this route: it is always a `char.*` mesh, and a glTF body
+      // ignores `RenderEntity.color` by contract — the slot map is the only colour that reaches it. (If this
+      // route ever grows a capsule, {@link CHARACTER_ROLE_FALLBACK_COLORS} is where its colour comes from.)
+      visualState: characterRoleVisualState(placedCharacterRole(record)),
     });
   }
   return entities;
@@ -645,10 +785,14 @@ export function crowdStanceFor(
  *
  * The channels a render descriptor carries were checked one at a time before picking one:
  *
- *   · colour has no route to a glTF body. `entity-visuals.ts:348-354` records that `RenderEntity.color` is ignored
- *     for glb entities and that slot tint waits for `visualState.slots`; `gltf-character.ts:21-24` says it again
- *     from the importer's side — a tint means cloning materials, which breaks the one-material-set rule that makes
- *     a crowd affordable — and `debugLabel` is a dev-build affordance (`render-three.ts:1077`), not a colour.
+ *   · colour had no route to a glTF body when this was written, and it is why the bob went on the transform.
+ *     `entity-visuals.ts` recorded that `RenderEntity.color` is ignored for glb entities and that slot tint
+ *     waits for `visualState.slots`; `gltf-character.ts` said it again from the importer's side — a tint means
+ *     cloning materials, which breaks the one-material-set rule that makes a crowd affordable — and
+ *     `debugLabel` is a dev-build affordance (`render-three.ts:1077`), not a colour. CHAR-006 has since opened
+ *     that route (per-slot clones, bounded by `asset.slotNames`), so the claim below about scale, visibility and
+ *     transform still decides the *cue*; a student's *colour* now rides `visualState.slots`, and only the role
+ *     colour, which says nothing about where a student is or whether it is moving.
  *   · scale does not exist on the descriptor at all — `packages/shared/src/renderer.ts:191-221` gives `RenderEntity`
  *     no scale field (only a `VfxCue` has one), which is why `CrowdMember.heightScale` is still unread here.
  *   · visibility and removal are the wrong verbs: not drawing a live crowd *is* the packet's falsifier, and
@@ -784,6 +928,13 @@ export function crowdCharacterEntities(
         rotation: yawQuaternion(member.yawRadians),
       },
       debugLabel: member.id,
+      // CHAR-006: the student role. Every member of a crowd is a student by definition, so the role is a
+      // constant here — the variety the crowd needs is the bodies the seed dealt and the phases CRWD-005
+      // staggers, not a per-member colour this file would have to invent. `color` covers the one student that
+      // reaches the renderer as the labelled capsule (nothing dealt, nothing authored); on a dealt body the
+      // slot map is what paints.
+      color: CHARACTER_ROLE_FALLBACK_COLORS.student,
+      visualState: characterRoleVisualState("student"),
     };
   });
 }
@@ -1110,6 +1261,12 @@ export function patrolCharacterRenderEntity(
       rotation: yawQuaternion(snapshot.yawRadians),
     },
     debugLabel: options.debugLabel ?? snapshot.entityId,
+    // CHAR-006: the authority role, on both routes. `visualState` is what tints the monitor's glTF body;
+    // `color` is what colours the labelled fallback capsule this function drops to when the asset source does
+    // not serve its bytes — the same navy either way, so an unserved deployment loses the body, not the read
+    // that this body is not a student.
+    color: CHARACTER_ROLE_FALLBACK_COLORS.authority,
+    visualState: characterRoleVisualState("authority"),
   };
 }
 

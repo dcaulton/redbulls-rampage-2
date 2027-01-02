@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ActiveZone, RendererCapability, Transform } from "@rbr2/shared";
+import type { ActiveZone, RenderEntity, RendererCapability, Transform } from "@rbr2/shared";
 import {
   createCrowdSystem,
   createPatrolRouteSystem,
@@ -15,6 +15,9 @@ import {
   bootActiveZones,
   CHARACTER_FALLBACK_CAPSULE,
   characterFeetY,
+  CHARACTER_ROLE_SLOT_COLORS,
+  characterRoleSlots,
+  characterRoleVisualState,
   characterVisualLine,
   createRendererAdapter,
   crowdAssetIdFor,
@@ -46,6 +49,7 @@ import {
   writeAuthorityCue,
   writeCrowdCue,
   zonePropSourceFromRecords,
+  type CharacterRole,
   type CharacterVisualNote,
   type CrowdCueFacts,
   type CrowdPresenceFacts,
@@ -1475,11 +1479,14 @@ describe("the crowd's presence cue (CRWD-005)", () => {
     // presentation packet change what is drawn and nothing else (`docs/ws8/00_decisions.md:25`); this function is
     // not a second position publisher.
     expect(JSON.stringify(members)).toBe(before);
-    // Nothing about the cue travels in `visualState` or in the label: it is the transform, or it is not this packet.
+    // CHAR-006 gives the crowd a look — a student tint on its own descriptor — and no fact. What used to be
+    // asserted here was `"visualState" in entity === false`, which pinned the absence of a look rather than
+    // the absence of a gameplay fact; the label, the dealt body and the untouched snapshot below are what keep
+    // CRWD-005's "adds no fact anywhere else" true, and the tint's own value is pinned by CHAR-006's section.
     for (const [position, entity] of entities.entries()) {
       const member = members[position];
       expect(entity.debugLabel).toBe(member?.id);
-      expect("visualState" in entity).toBe(false);
+      expect(entity.visualState?.slots).toEqual({ jersey: 0x8fa254 });
       expect(entity.primitive).toEqual({ kind: "mesh", meshId: member?.bodyAssetId });
     }
     // The labelled capsule fallback carries the same cue: a crowd whose assets were never served is still a crowd,
@@ -1491,6 +1498,205 @@ describe("the crowd's presence cue (CRWD-005)", () => {
     expect(fallback.map((entity) => entity.transform.position.y)).toEqual(
       unassigned.map((member) => member.lanePosition.y + crowdPresenceBobMetres(member)),
     );
+  });
+});
+
+/**
+ * CHAR-006 — role colour at the shell's descriptor seam.
+ *
+ * The packet's exit gate is three roles a player can tell apart, and the shell is where a role is *decided*:
+ * `render-three` has no notion of a hall monitor, it paints the slots a descriptor names. Two decisions live
+ * here that the package cannot see:
+ *
+ * **The role is read off content, not off an id this file knows.** `placedCharacterRole` classifies a record by
+ * the two pieces of evidence that exist in the pack — a `crowd` tag and a `playerCharacter` flag — and defaults
+ * the rest to authority, because every placed record this pack ships apart from the crowd is the monitor. So
+ * every case below uses a made-up id: if a test could only pass by naming `char.generic_hall_monitor`, the
+ * colour would be keyed to a name.
+ *
+ * **The role travels in `visualState.slots`; `color` is the same role for the bodyless route.** A glTF body has
+ * nine slots and `RenderEntity.color` is one hex, so the roles ride the per-slot map (07:192) and the labelled
+ * fallback capsule — what a deployment without the served `.glb` tree draws — carries the same role coarsely.
+ * Setting both for one subject is deliberate: an unserved asset tree must not flatten three roles into one grey.
+ */
+describe("role colours at the renderer seam (CHAR-006)", () => {
+  /** The three hue families, spelled out here so a retune in `renderer-setup.ts` fails loudly. */
+  const PLAYER_GOLD = 0xf2c230;
+  const AUTHORITY_NAVY = 0x2f6fb0;
+  const STUDENT_OLIVE = 0x8fa254;
+
+  /** The shipped table's tightest pair is gold against olive; the diagonal of the colour cube is ~441. */
+  const MIN_ROLE_DISTANCE = 100;
+
+  const PLAYER_BODY: Transform = {
+    position: { x: 0, y: 0.95, z: -4 },
+    rotation: { x: 0, y: 0, z: 0, w: 1 },
+  };
+
+  function patrolSnapshotAt(secondsWalked: number): PatrolRouteSnapshot {
+    const patrol = createPatrolRouteSystem({
+      entityId: "char.generic_hall_monitor",
+      waypoints: [
+        { x: 1.25, y: 0, z: 14 },
+        { x: 1.25, y: 0, z: 26 },
+      ],
+      speedMps: 1.2,
+    });
+    patrol.tick(secondsWalked);
+    return patrol.snapshot();
+  }
+
+  /** The three subjects, each on the route that draws it when the assets are served. */
+  function rolesWorn(): Record<CharacterRole, RenderEntity> {
+    return {
+      player: playerCharacterRenderEntity("entity.roger", "char.roger", PLAYER_BODY),
+      authority: patrolCharacterRenderEntity(patrolSnapshotAt(1), {
+        assetId: "char.generic_hall_monitor",
+      }),
+      student: crowdCharacterEntities(crowdMembersAt(1, ["char.generic_student_a"]), {
+        assetId: "char.generic_student_a",
+      })[0] as RenderEntity,
+    };
+  }
+
+  /** Euclidean distance between two `0xRRGGBB` ints — how far apart two paints actually look. */
+  function colourDistance(a: number, b: number): number {
+    const channel = (hex: number, shift: number) => ((hex >> shift) & 0xff) / 255;
+    return Math.hypot(
+      255 * (channel(a, 16) - channel(b, 16)),
+      255 * (channel(a, 8) - channel(b, 8)),
+      255 * (channel(a, 0) - channel(b, 0)),
+    );
+  }
+  it("tints each role's body through the slot map the glTF route reads", () => {
+    const roles = rolesWorn();
+    expect(roles.player.visualState?.slots).toEqual({
+      jersey: PLAYER_GOLD,
+      jumpsuit: 0x2b3a67,
+      backpack: 0xa32b37,
+    });
+    expect(roles.authority.visualState?.slots).toEqual({ jersey: AUTHORITY_NAVY });
+    expect(roles.student.visualState?.slots).toEqual({ jersey: STUDENT_OLIVE });
+    // One slot for the crowd by design: `06:189` charges a material clone per varying slot, so a 48-body crowd
+    // reads on one jersey rather than on three-slot clones nobody needs to tell a student from a monitor.
+    expect(Object.keys(roles.student.visualState?.slots ?? {})).toEqual(["jersey"]);
+  });
+
+  it("keeps the three roles a distance apart rather than three nearby shades", () => {
+    // "Visually distinct" is a claim about paint, so it is asserted about paint: this fails if a retune brings
+    // two roles together, even while all three constants stay distinct numbers. Gold against olive is the
+    // binding pair; navy is far from both.
+    expect(colourDistance(PLAYER_GOLD, AUTHORITY_NAVY)).toBeGreaterThan(MIN_ROLE_DISTANCE);
+    expect(colourDistance(AUTHORITY_NAVY, STUDENT_OLIVE)).toBeGreaterThan(MIN_ROLE_DISTANCE);
+    expect(colourDistance(PLAYER_GOLD, STUDENT_OLIVE)).toBeGreaterThan(MIN_ROLE_DISTANCE);
+    // And the distance asserted is the one the drawn descriptors actually carry, not only the table's.
+    const roles = rolesWorn();
+    const worn = [
+      roles.player.visualState?.slots?.jersey ?? 0,
+      roles.authority.visualState?.slots?.jersey ?? 0,
+      roles.student.visualState?.slots?.jersey ?? 0,
+    ];
+    expect(new Set(worn).size).toBe(3);
+    expect(colourDistance(worn[0] as number, worn[1] as number)).toBeGreaterThan(MIN_ROLE_DISTANCE);
+    expect(colourDistance(worn[1] as number, worn[2] as number)).toBeGreaterThan(MIN_ROLE_DISTANCE);
+    expect(colourDistance(worn[0] as number, worn[2] as number)).toBeGreaterThan(MIN_ROLE_DISTANCE);
+  });
+
+  it("paints the labelled fallback capsule with the same role, since visualState never reaches it", () => {
+    // Every asset id null is the deployment D-735 describes: no served `.glb` tree, so `render-three` builds a
+    // capsule and ignores `visualState` entirely (`entity-visuals.ts`'s capsule route). The role still reads.
+    // The player's bodyless route is `playerRenderEntity` — `playerCharacterRenderEntity` only ever describes a
+    // mesh, and `boot.ts` calls the capsule builder when `playerCharacterAssetId` came back null.
+    const player = playerRenderEntity("entity.roger", PLAYER_BODY);
+    const authority = patrolCharacterRenderEntity(patrolSnapshotAt(1), { assetId: null });
+    const students = crowdCharacterEntities(crowdMembersAt(3, []), { assetId: null });
+
+    expect(player.primitive).toEqual(CHARACTER_FALLBACK_CAPSULE);
+    expect(player.color).toBe(PLAYER_GOLD);
+    expect(authority.primitive).toEqual(CHARACTER_FALLBACK_CAPSULE);
+    expect(authority.color).toBe(AUTHORITY_NAVY);
+    expect(students.map((entity) => entity.color)).toEqual([
+      STUDENT_OLIVE,
+      STUDENT_OLIVE,
+      STUDENT_OLIVE,
+    ]);
+  });
+  it("classifies a placed record by its own content, using ids this file has never heard of", () => {
+    const placed = (id: string, extra: Record<string, unknown> = {}) => ({
+      id,
+      displayName: `Placed ${id}`,
+      placement: { zoneId: "zone.hallway_north_1", position: { x: 0, y: 0, z: 1 }, yawRadians: 0 },
+      ...extra,
+    });
+    const entities = placedCharacterEntities([
+      placed("char.body_in_the_crowd", { tags: ["crowd"] }),
+      placed("char.someone_walking_a_leg"),
+      placed("char.the_subject", { playerCharacter: true }),
+    ]);
+
+    expect(
+      entities.map((entity) => [entity.entityId, entity.visualState?.slots?.jersey ?? null]),
+    ).toEqual([
+      ["char.body_in_the_crowd", STUDENT_OLIVE],
+      ["char.someone_walking_a_leg", AUTHORITY_NAVY],
+    ]);
+    // The player claim places nothing: `placedCharacterEntities` skips that record before its role is ever
+    // asked, so `placedCharacterRole`'s player branch is defensive and observable only through the player's
+    // own route — which is the assertion on the next line, at the seam the player actually arrives by.
+    expect(entities.some((entity) => entity.entityId === "char.the_subject")).toBe(false);
+    expect(playerCharacterRenderEntity("entity.roger", "char.roger", PLAYER_BODY).visualState).toEqual(
+      characterRoleVisualState("player"),
+    );
+  });
+
+  it("copies the role table into each descriptor instead of sharing one mutable map", () => {
+    // `CharacterVisualState`'s first rule: no consumer writes back into a state it was given. Descriptors are
+    // rebuilt every frame, so handing out the table object itself would let one write set a role's colour for
+    // the rest of the session.
+    const options = { assetId: "char.generic_student_a" };
+    const members = crowdMembersAt(1, ["char.generic_student_a"]);
+    const first = crowdCharacterEntities(members, options)[0] as RenderEntity;
+    const second = crowdCharacterEntities(members, options)[0] as RenderEntity;
+    expect(first.visualState).not.toBe(second.visualState);
+    expect(first.visualState?.slots).not.toBe(CHARACTER_ROLE_SLOT_COLORS.student);
+
+    (first.visualState?.slots as Record<string, number>).jersey = 0x010203;
+    expect(second.visualState?.slots?.jersey).toBe(STUDENT_OLIVE);
+    expect(CHARACTER_ROLE_SLOT_COLORS.student.jersey).toBe(STUDENT_OLIVE);
+    expect(characterRoleSlots("student")).toEqual({ jersey: STUDENT_OLIVE });
+    expect(characterRoleVisualState("student")).toEqual({ slots: { jersey: STUDENT_OLIVE } });
+  });
+
+  it("decides a role without writing into the records, the crowd or the body it was handed", () => {
+    const pool = ["char.generic_student_a", "char.generic_student_b"];
+    const members = crowdMembersAt(4, pool);
+    const beforeMembers = JSON.stringify(members);
+    crowdCharacterEntities(members, { assetId: pool[0] ?? null });
+    expect(JSON.stringify(members)).toBe(beforeMembers);
+
+    const records = [
+      {
+        id: "char.body_in_the_crowd",
+        tags: ["crowd"],
+        placement: { zoneId: "zone.x", position: { x: 0, y: 0, z: 1 }, yawRadians: 0 },
+      },
+      {
+        id: "char.someone_walking_a_leg",
+        placement: { zoneId: "zone.x", position: { x: 1, y: 0, z: 1 }, yawRadians: 0 },
+      },
+    ];
+    const beforeRecords = JSON.stringify(records);
+    placedCharacterEntities(records);
+    expect(JSON.stringify(records)).toBe(beforeRecords);
+
+    const body: Transform = {
+      position: { ...PLAYER_BODY.position },
+      rotation: { ...PLAYER_BODY.rotation },
+    };
+    const beforeBody = JSON.stringify(body);
+    playerCharacterRenderEntity("entity.roger", "char.roger", body);
+    patrolCharacterRenderEntity(patrolSnapshotAt(1), { assetId: "char.generic_hall_monitor" });
+    expect(JSON.stringify(body)).toBe(beforeBody);
   });
 });
 

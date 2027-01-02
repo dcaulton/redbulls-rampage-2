@@ -113,6 +113,7 @@ import {
   createEntityVisual,
   stanceOf,
   swapVisualObject,
+  tintOf,
   type EntityVisual,
   VisualResources,
 } from "./entity-visuals";
@@ -122,6 +123,7 @@ import {
   CharacterAssetLibrary,
   CharacterAssetLoadError,
   CharacterBinderError,
+  CharacterSlotTinter,
   type CharacterAsset,
   type CharacterAssetLibraryStats,
   type CharacterAssetSource,
@@ -407,6 +409,14 @@ export class ThreeRenderer implements IRenderer {
   private readonly characterRig = new CharacterVisualRig();
   /** Where `char.*` visuals hang (RNDR-005 R5-1): `"world"` unless the caller opts into the rig. */
   private readonly characterPlacement: CharacterVisualPlacement;
+  /**
+   * Per-instance slot colour (CHAR-006): the only place a descriptor's `visualState.slots` can be painted,
+   * because an instance shares its asset's materials and the asset is shared by every body of that kind.
+   *
+   * Owned by the adapter rather than the asset library because the thing being tinted is an entity's node:
+   * the clones are freed from `removeEntity`, and `dispose()` clears whatever the entity walk missed.
+   */
+  private readonly characterTints = new CharacterSlotTinter();
   /**
    * Procedural locomotion for `biped_v1` instances (ANIM-001): the frame clock `update()` opens and the
    * per-instance pose writer `placeTransform()` calls. Objects that are not rigs are remembered and
@@ -748,7 +758,10 @@ export class ThreeRenderer implements IRenderer {
     this.vfx.clear();
     // Detach from whichever root actually holds the node: under `"camera-rig"` a resolved instance is a
     // child of `rbr2.camera-rig`, and `entityRoot.remove()` of a non-child is a silent no-op.
-    for (const entry of this.entities.values()) entry.object.removeFromParent();
+    for (const entry of this.entities.values()) {
+      entry.object.removeFromParent();
+      if (entry.gltf) this.characterTints.release(entry.object);
+    }
     this.entities.clear();
     this.labels.clear();
     this.poses.clear();
@@ -765,6 +778,9 @@ export class ThreeRenderer implements IRenderer {
 
     // Instances are already detached, so the assets' geometry and materials now have no
     // references left; the ledger then releases them alongside everything else it owns.
+    // CHAR-006: the per-instance tint clones go first — they are instance-owned, so the ledger never
+    // registered them and nothing else in this method would ever free them.
+    this.characterTints.clear();
     this.characters?.dispose();
     this.visuals.clear();
     this.ledger.release();
@@ -794,6 +810,13 @@ export class ThreeRenderer implements IRenderer {
       // PLY-007: refreshed here, not inside `applyEntityVisual`, because that helper returns early for a
       // character instance and a rigged player is one — a stance recorded there would never change again.
       existing.stance = stanceOf(entity);
+      // CHAR-006: the same reason applies to the per-slot tint — `applyEntityVisual` returns early for a
+      // character instance, so the descriptor's `visualState.slots` have no other route to a material. It is
+      // applied only once an instance exists: a placeholder box has one material and takes `RenderEntity.color`
+      // whole, so a `char.*` entity whose glb never arrived is not missing a slot colour, it is wearing the
+      // fallback the packet keeps on purpose.
+      existing.tint = tintOf(entity);
+      if (existing.gltf) this.applyCharacterTint(existing);
       this.placeTransform(entity.entityId, existing.object);
     } else {
       const visual = createEntityVisual(entity, this.visuals);
@@ -827,6 +850,11 @@ export class ThreeRenderer implements IRenderer {
     // drawing — and its draw calls counted — after the entity that owns it is gone.
     entry.object.removeFromParent();
     if (entry.gltf && entry.assetId) {
+      // CHAR-006: the instance's tinted material clones go with the instance. Done before the count is
+      // reported gone so the pair cannot be observed apart — an asset whose `releaseInstance` left it with no
+      // live instances can be unloaded by the next `disposeCharacterAsset`, and a clone still wired to a
+      // detached mesh at that point is a colour nobody can see and nothing can free.
+      this.characterTints.release(entry.object);
       this.characters?.releaseInstance(entry.assetId);
       this.checkCharacterCeiling();
     }
@@ -1465,9 +1493,27 @@ export class ThreeRenderer implements IRenderer {
       }
       visual.object = instance;
       visual.gltf = true;
+      // CHAR-006: the tint usually arrives *before* the clone (a `char.*` descriptor is sent on the frame the
+      // entity appears, its glb resolves some frames later), so this is where a queued look actually lands.
+      this.applyCharacterTint(visual);
       upgraded += 1;
     }
     if (upgraded > 0) this.checkCharacterCeiling();
+  }
+
+  /**
+   * Paints one entity's resolved instance with the tint its latest descriptor asked for (`CHAR-006`).
+   *
+   * A no-op — never an error — when the asset is not resident. `disposeCharacterAsset` can unload an asset
+   * while entities still hold instances of it (a designer preview rebuilding the same body), and keeping a
+   * freed asset alive to preserve a colour would invert what that call is for; the body keeps whatever
+   * material it is already wearing.
+   */
+  private applyCharacterTint(visual: EntityVisual): void {
+    if (!visual.gltf || !visual.assetId) return;
+    const asset = this.characters?.get(visual.assetId);
+    if (!asset) return;
+    this.characterTints.apply(visual.object, asset, visual.tint);
   }
 
   /**

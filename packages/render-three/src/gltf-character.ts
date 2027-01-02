@@ -21,15 +21,16 @@
  * fetches. This file stays the repo's only glTF importer, exactly as `tools/charpipe` is
  * its only exporter (07:25 "All Three.js code lives in render-three").
  *
- * What is deliberately absent: per-slot colour. `RenderEntity.color` is ignored for glb
- * entities because the shared channel for character look (`RenderEntity.visualState`) is
- * XWR-1, shipped by `ARCH-003`, and `packages/shared/**` is not this packet's to write.
- * Per-instance tint would mean cloning materials, which breaks the one-material-set rule
- * that makes the crowd affordable - so it waits for the field that carries `slots`.
+ * What `CHAR-006` added on top of this: per-slot colour. `RenderEntity.visualState.slots` is the shared
+ * channel for character look (`RenderEntity.visualState`, shipped by `ARCH-003`), and `CharacterSlotTinter`
+ * in this file paints it. The sharing discipline above is kept: a tint clones **only the materials the
+ * descriptor named**, per entity, and leaves the asset's material set as the fallback for every slot nobody
+ * tinted. A crowd of 110 bodies in two tinted slots costs 220 cloned materials, not the 660 a
+ * clone-everything approach would pay, and the geometry stays one set per asset.
  */
 
 import { type BufferGeometry, type Material, type Object3D } from "three";
-import type { RendererBackend } from "@rbr2/shared";
+import type { CharacterSlotName, RendererBackend } from "@rbr2/shared";
 
 import { countRenderables, countVisibleRenderables, type ResourceLedger } from "./resources";
 
@@ -51,6 +52,20 @@ export const CHARACTER_INSTANCE_CEILING: Record<RendererBackend, number> = {
 
 /** The asset-id namespace CHRP-003 committed (`char.<name>`). */
 export const CHARACTER_ASSET_ID_PREFIX = "char.";
+
+/**
+ * One character body's per-slot tint, resolved to the number form three.js colours with.
+ *
+ * Lives next to {@link CharacterSlotTinter}, the only thing that can act on it, because it is the seam
+ * between the two halves of CHAR-006: a descriptor carries `visualState.slots` as `0xRRGGBB` numbers
+ * (`packages/shared/src/renderer.ts`), `entity-visuals.ts` validates that map into this, and a
+ * `CharacterSlotTinter` paints them onto one instance's materials.
+ *
+ * A slot this map omits does not mean "paint it nothing" — the body keeps whatever colour its committed
+ * material ships with. That is what lets a role table say "the monitor wears a blue jersey and a dark cap"
+ * without also authoring skin, hair and shoes for art that already has them.
+ */
+export type CharacterSlotColor = Partial<Record<CharacterSlotName, number>>;
 
 export interface CharacterBinderAttachment {
   readonly node: string;
@@ -278,6 +293,37 @@ export interface CharacterAsset {
   readonly drawCalls: number;
   readonly geometries: readonly BufferGeometry[];
   readonly materials: readonly Material[];
+  /**
+   * Which named slot, if any, each entry of `materials` carries — positionally parallel, `null` for a
+   * material the sidecar does not name (`CHAR-006`).
+   *
+   * Derived from the binder's `slots[].materialIndex` against the same traversal order `adoptResources`
+   * uses to collect `materials`, which is what makes it safe to feed to {@link CharacterSlotTinter}: an
+   * instance's meshes hold these exact material objects, so a name can be looked up by identity rather
+   * than by node name. A `materialIndex` past the end of the list — a sidecar regenerated against an
+   * older model — records `null` there: that slot's material is not in the file, so nothing can tint it,
+   * and the body still draws in the colours the file does have.
+   */
+  readonly slotNames: readonly (string | null)[];
+}
+
+/**
+ * Pairs a sidecar's slot records with the asset's material list, by index.
+ *
+ * Exported for the test that pins the pairing (and the out-of-range rule) rather than leaving both to be
+ * inferred from a tinted pixel.
+ */
+export function characterSlotNames(
+  binder: CharacterBinder,
+  materials: readonly Material[],
+): (string | null)[] {
+  const names: (string | null)[] = new Array<string | null>(materials.length).fill(null);
+  for (const slot of binder.slots) {
+    if (slot.materialIndex >= 0 && slot.materialIndex < names.length) {
+      names[slot.materialIndex] = slot.slot;
+    }
+  }
+  return names;
 }
 
 /** Per-instance settings resolved once at load, so cloning stays a loop over names. */
@@ -521,6 +567,7 @@ export class CharacterAssetLibrary {
       drawCalls: countVisibleRenderables(template),
       geometries,
       materials,
+      slotNames: characterSlotNames(binder, materials),
     };
   }
 }
@@ -641,6 +688,163 @@ export function applyInstanceBinding(root: Object3D, binding: InstanceBinding): 
     if (influences && morph.index < influences.length) {
       influences[morph.index] = morph.weight;
     }
+  }
+}
+
+/**
+ * One mesh whose material this tinter replaced, and what it has to go back to.
+ *
+ * Keyed by the *mesh*, never by the material: every instance of an asset shares one `jersey` material
+ * object, so keying by material would let the second body's colour overwrite the first body's record and
+ * leave a clone nobody could find again to free.
+ */
+interface TintedMesh {
+  /** The asset's shared material the mesh wore before the tint — what {@link CharacterSlotTinter.release} puts back. */
+  readonly source: Material;
+  /** This instance's clone, which the instance now wears and this tinter therefore frees. */
+  readonly tinted: Material;
+  /** The hex it was painted with, so re-describing the same look costs a comparison rather than a clone. */
+  readonly hex: number;
+}
+
+/**
+ * The materials this tinter can paint: anything carrying a `color` that accepts a hex.
+ *
+ * Checked structurally rather than with `instanceof MeshStandardMaterial`, because the committed bodies are
+ * standard materials today and could be physical tomorrow, and because a `ShaderMaterial` with no `color`
+ * has to be *skipped* rather than crashed on — a slot that cannot take a colour is a slot keeping its art.
+ */
+interface ColorableMaterial extends Material {
+  color: { setHex: (hex: number) => unknown };
+}
+
+function colorableMaterial(material: Material): material is ColorableMaterial {
+  const candidate = material as Partial<ColorableMaterial>;
+  return typeof candidate.color?.setHex === "function";
+}
+
+/** A node three will submit geometry for, narrowed to the one field the tinter touches. */
+type MaterialHolder = Object3D & { material?: Material | Material[] };
+
+/**
+ * Paints one character instance's named slots without touching the asset's shared materials (`CHAR-006`).
+ *
+ * `RenderEntity.visualState.slots` is a per-entity field on a scene that shares one material set per asset
+ * (`createInstance` clones the template, and `Object3D.clone()` shares `Material` by reference). The only way
+ * both can be true at once is a clone at the point of use, so this class does exactly that and no more: for
+ * one instance's subtree it finds the meshes wearing a material the sidecar names, replaces each *named*
+ * material with a recoloured clone on that mesh, and leaves every other mesh wearing the shared one. Two
+ * entities naming the same asset can then wear two different jerseys while sharing every `BufferGeometry` in
+ * the body — which is what keeps Q6's one-shared-generic-body crowd affordable, at
+ * `tinted slots × tinted bodies` materials rather than `all slots × all bodies`.
+ *
+ * Ownership, since this is the class that adds per-instance GPU objects to a package whose design is not to:
+ * - a clone is **instance-owned**, deliberately *not* `ResourceLedger.adopt()`ed — the ledger frees at
+ *   adapter teardown, and a tinted crowd body is usually long gone by then. `release()` frees them on entity
+ *   removal; `clear()` covers a teardown that never walked the entities.
+ * - `disposeSubtree` frees what the ledger does not own, so an instance detached without a `release()` still
+ *   loses its clone with its subtree instead of leaking it.
+ * - the asset's own materials are never recoloured and never un-ledgered; `release()` puts them back on the
+ *   meshes that borrowed them.
+ *
+ * Known limit, recorded here and in the PR: a mesh carrying a `Material[]` is left alone. No committed body
+ * has one (charpipe writes one material per node), and tinting one means cloning the array as well as its
+ * contents — an asset that starts using them needs that case added rather than silently drawing flat.
+ */
+export class CharacterSlotTinter {
+  private readonly overrides = new WeakMap<Object3D, TintedMesh>();
+  private readonly live = new Set<Material>();
+  private readonly slotNamesByMaterial = new WeakMap<CharacterAsset, Map<Material, string>>();
+
+  /** Which slot one asset's material carries, as an identity lookup — built once per asset, never per frame. */
+  private slotsOf(asset: CharacterAsset): Map<Material, string> {
+    const cached = this.slotNamesByMaterial.get(asset);
+    if (cached) return cached;
+    const built = new Map<Material, string>();
+    asset.materials.forEach((material, index) => {
+      const slot = asset.slotNames[index];
+      if (typeof slot === "string") built.set(material, slot);
+    });
+    this.slotNamesByMaterial.set(asset, built);
+    return built;
+  }
+
+  /**
+   * Makes `root`'s meshes wear `tint`, adding to and withdrawing from whatever they already wear.
+   *
+   * Idempotent, and cheap to call on every describe: `ThreeRenderer.createOrUpdateEntity` re-describes
+   * entities whenever the shell sends them, and cloning per describe would hand the GPU a new shader program
+   * per frame. A mesh already wearing the wanted colour is left exactly as it is; a slot that has gone from
+   * the map is restored to the shared material and its clone freed. `undefined` is therefore not a no-op —
+   * it means "this entity asks for no tint now", which is how a withdrawn look gets unwound.
+   *
+   * An untintable slot, a slot the sidecar does not name, and a placeholder box (whose material is not in
+   * `asset.materials` at all) are all skipped rather than errored: a colour that cannot be applied is a look
+   * that did not arrive, not a reason to stop drawing the body.
+   */
+  apply(root: Object3D, asset: CharacterAsset, tint: CharacterSlotColor | undefined): void {
+    const slots = this.slotsOf(asset);
+    root.traverse((object) => {
+      const holder = object as MaterialHolder;
+      const material = holder.material;
+      if (material === undefined || Array.isArray(material)) return;
+      const current = this.overrides.get(object);
+      // The material the sidecar's slot record points at. For a mesh that is already tinted that is the
+      // *source* behind its clone, not what `Object3D.material` reports: the clone is not in `asset.materials`,
+      // so looking the slot up on the live material would answer "this mesh names no slot" for a body correctly
+      // wearing a colour, and the branch below would strip it — the second describe of an entity would undo the
+      // first, and the tint would flicker with the frame rate.
+      const base = current === undefined ? material : current.source;
+      const slot = slots.get(base);
+      const wanted = slot === undefined || tint === undefined ? undefined : tint[slot as CharacterSlotName];
+      if (wanted === undefined) {
+        if (current !== undefined) this.restore(object, holder, current);
+        return;
+      }
+      if (current !== undefined) {
+        if (current.tinted === material && current.hex === wanted) return;
+        this.restore(object, holder, current);
+      }
+      if (colorableMaterial(base) === false) return;
+      // Cloned from the asset's material and never from the clone being replaced: `restore` has just freed that
+      // one, and recording it as the source to go back to would hand the next restore a disposed material.
+      const tinted = base.clone();
+      (tinted as ColorableMaterial).color.setHex(wanted);
+      holder.material = tinted;
+      this.overrides.set(object, { source: base, tinted, hex: wanted });
+      this.live.add(tinted);
+    });
+  }
+
+  /**
+   * Takes every tint off `root`: its meshes go back to the asset's shared materials and the clones are freed.
+   *
+   * The adapter calls it from `removeEntity`. An untinted `root` is the common case — most entities in a
+   * scene are props — and costs one traversal and nothing else.
+   */
+  release(root: Object3D): void {
+    root.traverse((object) => {
+      const current = this.overrides.get(object);
+      if (current !== undefined) this.restore(object, object as MaterialHolder, current);
+    });
+  }
+
+  /** Frees every outstanding clone. Adapter teardown, for instances that went without a `release()`. */
+  clear(): void {
+    for (const material of this.live) material.dispose();
+    this.live.clear();
+  }
+
+  /** How many material clones are alive right now — what a crowd test asserts is bounded, not per-material. */
+  get tintedMaterialCount(): number {
+    return this.live.size;
+  }
+
+  private restore(object: Object3D, holder: MaterialHolder, current: TintedMesh): void {
+    holder.material = current.source;
+    this.overrides.delete(object);
+    this.live.delete(current.tinted);
+    current.tinted.dispose();
   }
 }
 
