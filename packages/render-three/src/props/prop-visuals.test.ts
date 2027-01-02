@@ -104,6 +104,10 @@ const KIND_TAGS: Readonly<Record<PropVisualKind, string>> = {
   stairwell: "stair",
   vehicle: "furniture",
   bus_stop: "decoration",
+  planter: "decoration",
+  shrub: "decoration",
+  bench: "decoration",
+  bollard: "decoration",
   generic: "wall",
 };
 
@@ -188,6 +192,14 @@ const SHIPPED_SIZES: readonly {
   { kind: "stairwell", tag: "stair", id: "prop.stairwell.north_1", size: [1.0, 3.4, 2.0] },
   { kind: "vehicle", tag: "furniture", id: "prop.vehicle.mop_bucket_hallway_01", size: [0.6, 0.85, 0.6] },
   { kind: "bus_stop", tag: "decoration", id: "prop.bus_stop.north_01", size: [6.0, 0.2, 3.0] },
+  // VIS-003's courtyard pack: the pair of each shape at its ends, plus the hedge's and the backrest's
+  // extremes — a planter and a bollard are the smallest records the entrance now ships.
+  { kind: "planter", tag: "decoration", id: "prop.planter.north_west", size: [1.4, 0.6, 1.4] },
+  { kind: "shrub", tag: "decoration", id: "prop.shrub.north_west", size: [1.0, 0.8, 1.0] },
+  { kind: "shrub", tag: "decoration", id: "prop.shrub.hedge_west", size: [1.2, 0.9, 8.0] },
+  { kind: "bench", tag: "decoration", id: "prop.bench.north_east", size: [1.8, 0.45, 0.7] },
+  { kind: "bench", tag: "decoration", id: "prop.bench.north_east_back", size: [1.8, 0.45, 0.1] },
+  { kind: "bollard", tag: "decoration", id: "prop.bollard.north_west", size: [0.2, 0.9, 0.2] },
   { kind: "generic", tag: "wall", id: "prop.wall.north_entrance_perimeter_east", size: [0.2, 2.8, 33.8] },
   { kind: "generic", tag: "floor", id: "prop.floor.hallway_north_1_slab_west", size: [0.15, 0.2, 0.6] },
 ];
@@ -214,7 +226,7 @@ describe("the dressing registry's census (ENVD-001 V-1)", () => {
       expect(isRegisteredKind(kind), kind).toBe(false);
       expect(dressingsForKind(kind), kind).toEqual([]);
     }
-    expect(SHIPPED_PROP_KINDS).toHaveLength(10);
+    expect(SHIPPED_PROP_KINDS).toHaveLength(14);
     expect(UNBUILT_SCHEMA_KINDS).toHaveLength(5);
   });
 
@@ -339,15 +351,26 @@ describe("the kind recolour (ENVD-001 V-5)", () => {
     expect(introduced.size).toBeLessThanOrEqual(KIND_PALETTE_SLOTS);
     expect(KIND_PALETTE_SLOTS).toBe(14);
     expect(baseSlots.size).toBe(17);
-    // Six of the ten kinds have something to say; four answer "nothing", which is a decision (ED-6).
+    // Nine of the fourteen kinds have something to say; five answer "nothing", which is a decision (ED-6,
+    // and VIS-003's hedge, which arrives on the green it wants).
     const speaking = SHIPPED_PROP_KINDS.filter((kind) => paletteRemapForKind(kind).size > 0);
     expect(speaking.sort()).toEqual(
-      ["bus_stop", "fire_alarm", "notice_board", "pa_speaker", "storage", "vehicle"].sort(),
+      [
+        "bench",
+        "bollard",
+        "bus_stop",
+        "fire_alarm",
+        "notice_board",
+        "pa_speaker",
+        "planter",
+        "storage",
+        "vehicle",
+      ].sort(),
     );
   });
 
   it("says nothing for generic, for the kinds already in their own colour, and for null", () => {
-    for (const kind of ["generic", "locker", "door", "stairwell", ...UNBUILT_SCHEMA_KINDS]) {
+    for (const kind of ["generic", "locker", "door", "stairwell", "shrub", ...UNBUILT_SCHEMA_KINDS]) {
       expect(paletteRemapForKind(kind), kind).toEqual(new Map());
     }
     expect(paletteRemapForKind(null)).toEqual(new Map());
@@ -464,9 +487,9 @@ describe("dressing bounds (ENVD-001 V-6)", () => {
           total + partsForRecord(record(kind, tag, fx, fy, fz, id)).length,
         0,
       );
-      // 62: the fifteen shipped extents at the counts in `PROPART_COUNT_BY_TAG` plus their dressings.
+      // 68: the twenty-one shipped extents at the counts in `PROPART_COUNT_BY_TAG` plus their dressings.
       expect(built.report.parts).toBe(expected);
-      expect(expected).toBe(62);
+      expect(expected).toBe(68);
       // One material per distinct hex, and the batch's own count is the census's bound: 17 base slots plus
       // every colour this layer is allowed to introduce. A runaway kind still trips this.
       const colours = new Set<number>();

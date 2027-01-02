@@ -702,10 +702,12 @@ test("the debug overlay carries backend and quality identity when asked for", as
   expect(text).toMatch(/webgl2\/(high|medium|low)/);
   expect(text).toContain("physics: rapier");
   // `bodies` was 1 ("no colliders yet") until WRLD-001 built a fixed body for every blockable prop
-  // record; `colliders:` is that packet's own segment. Both counts come from the 52-record pack WRLD-003
-  // ships — 51 blockable, one `decoration`.
+  // record; `colliders:` is that packet's own segment. The first number is the physics world's — one
+  // capsule plus the 51 blockable records — and the second pair is the pack's. VIS-003 moves the pack from
+  // 52 records to 61 and the world not at all: its nine courtyard records are all `decoration`, so dressing
+  // never becomes an obstacle (D-A02) and `bodies 52` is exactly where WRLD-001 left it.
   expect(text).toContain("bodies 52");
-  expect(text).toContain("colliders: 51 of 52 props");
+  expect(text).toContain("colliders: 51 of 61 props");
   expect(text).toMatch(/ticks \d+/);
 });
 

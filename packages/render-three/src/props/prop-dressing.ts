@@ -130,8 +130,8 @@ export function dressingAlongWidth(along: DressingAlong): number {
 /**
  * Every `kind` that gets detail parts, and what it gets.
  *
- * The registry covers the ten `kind`s the shipped packs use (census asserted in `prop-visuals.test.ts`)
- * empty entries at the end, which are answers rather than gaps:
+ * The registry covers the fourteen `kind`s the shipped packs use (census asserted in
+ * `prop-visuals.test.ts`) empty entries at the end, which are answers rather than gaps:
  *
  *   - `bus_stop` gets nothing. The `decoration` grammar hands the record one box filling its entire AABB
  *     (the `decoration` case), so a second box on that record is either coplanar with it or inside
@@ -141,6 +141,13 @@ export function dressingAlongWidth(along: DressingAlong): number {
  *   - `generic` gets nothing. Twenty-eight shipped records — every wall and every floor slab — are
  *     `generic`, and the `wall` / `floor` grammars fill their AABB the same way. Dressing them would buy
  *     nothing a slab can show and would cost a part per record across the whole scene.
+ *   - `planter`, `shrub`, `bench` and `bollard` get nothing, for the `bus_stop` reason and by
+ *     VIS-003's own design. All four arrive on `decoration` (D-723: dressing is not a collider), so each
+ *     is one box filling its record and a fifth part would be coplanar with it. The courtyard therefore
+ *     reads the way the pack already reads a building: by *stacking records*. A planter is a timber record
+ *     with a green record standing in it, a bench is a seat record with a backrest record behind it, and a
+ *     bollard is one short post in `kind-palette.ts`'s painted steel. Each is still one part per record —
+ *     nine new records, nine new draw calls — which is the cheap half of a set-dressing pass.
  *
  * `door` and `storage` are separate entries although both are `semanticTag: "door"` and share a
  * silhouette: `storage` is the janitor's closet (0.50 m thick, one leaf), `door` a classroom doorway
@@ -286,6 +293,10 @@ export const PROP_KIND_DRESSINGS: Readonly<Record<string, readonly PropDressingS
     },
   ],
   bus_stop: [],
+  planter: [],
+  shrub: [],
+  bench: [],
+  bollard: [],
   generic: [],
 };
 
@@ -294,7 +305,7 @@ export const PROP_KIND_PART_COUNT: Readonly<Record<string, number>> = Object.fro
   Object.entries(PROP_KIND_DRESSINGS).map(([kind, dressings]) => [kind, dressings.length]),
 );
 
-/** Every `kind` the registry has an answer for — including the two it answers with nothing. */
+/** Every `kind` the registry has an answer for — including the entries whose answer is "no parts". */
 export const REGISTERED_PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_DRESSINGS);
 
 const NO_DRESSINGS: readonly PropDressingSpec[] = [];
@@ -388,6 +399,10 @@ export const PROP_KIND_GRAMMAR: Readonly<Record<PropVisualKind, string>> = {
   vehicle: "one bail bar across the furniture apron band",
   stairwell: "one newel post standing over the lowest tread",
   bus_stop: "nothing — the decoration box fills the whole of a 0.20 m record, so colour carries the banner",
+  planter: "nothing — the timber bed is its own record and the planting is the green record standing in it",
+  shrub: "nothing — the decoration box is already 0x6fae6b, the green every hedge wants",
+  bench: "nothing — a seat record and a backrest record, stacked; colour keeps the seat off its planter",
+  bollard: "nothing — one short post, in the painted steel a sign post already wears",
   generic: "nothing — the record's tag is its silhouette, and this is a decision rather than a gap",
 };
 
@@ -408,6 +423,10 @@ export const PROP_KIND_VISUAL_NAMES: Readonly<Record<PropVisualKind, readonly st
   vehicle: ["bail"],
   stairwell: ["newel"],
   bus_stop: [],
+  planter: [],
+  shrub: [],
+  bench: [],
+  bollard: [],
   generic: [],
 };
 
@@ -422,6 +441,10 @@ export const SHIPPED_PROP_KINDS: readonly PropVisualKind[] = [
   "fire_alarm",
   "storage",
   "stairwell",
+  "planter",
+  "shrub",
+  "bench",
+  "bollard",
   "generic",
 ];
 

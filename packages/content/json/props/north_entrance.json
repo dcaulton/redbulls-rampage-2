@@ -284,6 +284,168 @@
       "interactable": false,
       "states": ["idle"],
       "tags": ["wall", "containment"]
+    },
+    {
+      "id": "prop.planter.north_west",
+      "displayName": "Entrance Planter (west)",
+      "debugLabel": "PLANTER_NORTH_WEST",
+      "kind": "planter",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -5.2, "y": 0, "z": -11.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -5.9, "y": 0, "z": -11.7 },
+        "max": { "x": -4.5, "y": 0.6, "z": -10.3 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "greenery", "entrance"]
+    },
+    {
+      "id": "prop.shrub.north_west",
+      "displayName": "Entrance Planter Shrub (west)",
+      "debugLabel": "SHRUB_NORTH_WEST",
+      "kind": "shrub",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -5.2, "y": 0, "z": -11.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -5.7, "y": 0.6, "z": -11.5 },
+        "max": { "x": -4.7, "y": 1.4, "z": -10.5 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "greenery", "entrance"]
+    },
+    {
+      "id": "prop.planter.north_east",
+      "displayName": "Entrance Planter (east)",
+      "debugLabel": "PLANTER_NORTH_EAST",
+      "kind": "planter",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 5.2, "y": 0, "z": -11.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 4.5, "y": 0, "z": -11.7 },
+        "max": { "x": 5.9, "y": 0.6, "z": -10.3 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "greenery", "entrance"]
+    },
+    {
+      "id": "prop.shrub.north_east",
+      "displayName": "Entrance Planter Shrub (east)",
+      "debugLabel": "SHRUB_NORTH_EAST",
+      "kind": "shrub",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 5.2, "y": 0, "z": -11.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 4.7, "y": 0.6, "z": -11.5 },
+        "max": { "x": 5.7, "y": 1.4, "z": -10.5 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "greenery", "entrance"]
+    },
+    {
+      "id": "prop.shrub.hedge_west",
+      "displayName": "Bus Loop Hedge (west)",
+      "debugLabel": "SHRUB_HEDGE_WEST",
+      "kind": "shrub",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -13.1, "y": 0, "z": -17.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -13.7, "y": 0, "z": -21.0 },
+        "max": { "x": -12.5, "y": 0.9, "z": -13.0 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "greenery"]
+    },
+    {
+      "id": "prop.bench.north_east",
+      "displayName": "Courtyard Bench (east)",
+      "debugLabel": "BENCH_NORTH_EAST",
+      "kind": "bench",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 7.1, "y": 0, "z": -11.85 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 6.2, "y": 0, "z": -12.2 },
+        "max": { "x": 8.0, "y": 0.45, "z": -11.5 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "seating", "entrance"]
+    },
+    {
+      "id": "prop.bench.north_east_back",
+      "displayName": "Courtyard Bench Backrest (east)",
+      "debugLabel": "BENCH_NORTH_EAST_BACK",
+      "kind": "bench",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 7.1, "y": 0, "z": -12.15 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 6.2, "y": 0.45, "z": -12.2 },
+        "max": { "x": 8.0, "y": 0.9, "z": -12.1 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "seating", "entrance"]
+    },
+    {
+      "id": "prop.bollard.north_west",
+      "displayName": "Entrance Bollard (west)",
+      "debugLabel": "BOLLARD_NORTH_WEST",
+      "kind": "bollard",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": -3.0, "y": 0, "z": -10.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": -3.1, "y": 0, "z": -10.1 },
+        "max": { "x": -2.9, "y": 0.9, "z": -9.9 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "entrance", "queue_line"]
+    },
+    {
+      "id": "prop.bollard.north_east",
+      "displayName": "Entrance Bollard (east)",
+      "debugLabel": "BOLLARD_NORTH_EAST",
+      "kind": "bollard",
+      "semanticTag": "decoration",
+      "zoneId": "zone.north_entrance",
+      "floor": 1,
+      "position": { "x": 3.0, "y": 0, "z": -10.0 },
+      "yawRadians": 0,
+      "bounds": {
+        "min": { "x": 2.9, "y": 0, "z": -10.1 },
+        "max": { "x": 3.1, "y": 0.9, "z": -9.9 }
+      },
+      "interactable": false,
+      "states": ["idle"],
+      "tags": ["exterior", "set_dressing", "entrance", "queue_line"]
     }
   ]
 }

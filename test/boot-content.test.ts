@@ -383,11 +383,13 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
           PLACED_SHIPPED_CHARACTER_IDS.has(entity.entityId as string),
       ),
     ).toBe(true);
-    // WRLD-001: the capsule plus one fixed body per blockable record. The one record that is not
-    // counted here is the bus stop, tagged `decoration` — paint, and meant to stay paint (D-723). That
-    // count is deliberately unchanged by WRLD-004: the split is a render-path decision, and the physics side
-    // never learned about it, which is what this line still proves.
-    expect(BLOCKABLE_SHIPPED_PROPS).toBe(SHIPPED_PROPS.length - 1);
+    // WRLD-001: the capsule plus one fixed body per blockable record. The records not counted are the
+    // `decoration` ones — the bus stop in WRLD-001, and the nine courtyard planters, shrubs, bench halves
+    // and bollards in VIS-003, which is 1 → 10 while the blockable 51 stays 51 (D-A02 keeps dressing out of
+    // the collider plan, so paint stays paint). That count is deliberately unchanged by WRLD-004: the split
+    // is a render-path decision, and the physics side never learned about it, which is what this line still
+    // proves.
+    expect(BLOCKABLE_SHIPPED_PROPS).toBe(SHIPPED_PROPS.length - 10);
     expect(rig.handle.physics.world.status().bodyCount).toBe(1 + BLOCKABLE_SHIPPED_PROPS);
     expect(rig.overlay.textContent).toContain(
       `colliders: ${String(BLOCKABLE_SHIPPED_PROPS)} of ${String(SHIPPED_PROPS.length)} props`,
@@ -428,15 +430,15 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
   it("reports the shipped pack's geometry in exact numbers, with nothing dropped quietly", async () => {
     // The packet's acceptance 4 as arithmetic. Every expectation is either read off the pack or written
     // out as a sum, so Content moving moves the test instead of moving the goalposts: `byTag` is what the
-    // records actually carry, and 178 is that histogram times the grammar's part table — `floor` 14×2 +
+    // records actually carry, and 187 is that histogram times the grammar's part table — `floor` 14×2 +
     // `wall` 12×1 + `locker` 9×6 + `equipment` 6×3 + `door` 4×3 + `sign` 3×2 + `furniture` 2×4 +
-    // `stair` 1×4 + `decoration` 1×1, which is WRLD-004's 143 — plus ENVD-001's 35 dressing parts, whose
+    // `stair` 1×4 + `decoration` 10×1, which is WRLD-004's 152 — plus ENVD-001's 35 dressing parts, whose
     // own histogram is `locker` 9×2 + `door` 3×1 + `notice_board` 3×2 + `pa_speaker` 4×1 + `storage` 1×1 +
-    // `fire_alarm` 1×1 + `vehicle` 1×1 + `stairwell` 1×1, with `bus_stop` and `generic` (28 records) adding
-    // nothing. The two tables themselves are pinned against the shipped constants in
-    // `packages/render-three/src/budgets.test.ts`; this project may not import `@rbr2/render-three`, so
-    // neither can be multiplied out here, and the pair of files is what makes "52 props produced
-    // 178 zone parts" a checkable sentence rather than a screenshot.
+    // `fire_alarm` 1×1 + `vehicle` 1×1 + `stairwell` 1×1, with `bus_stop`, `generic` (28 records) and the
+    // nine courtyard records VIS-003 adds (D-A02) adding nothing. The two tables themselves are pinned
+    // against the shipped constants in `packages/render-three/src/budgets.test.ts`; this project may not
+    // import `@rbr2/render-three`, so neither can be multiplied out here, and the pair of files is what
+    // makes "61 props produced 187 zone parts" a checkable sentence rather than a screenshot.
     const rig = await bootPack(SHIPPED);
     // `totalReport()` aggregates the zones the builder was actually asked for, so ask for all of them.
     const stubs = PROP_ZONE_IDS.map((zoneId) => rig.propSource(zoneId as `zone.${string}`));
@@ -445,13 +447,15 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
     const totals = rig.propSource.source.totalReport();
     expect(totals.zones).toBe(PROP_ZONE_IDS.length);
     expect(totals.props).toBe(ZONE_FED_PROPS.length);
-    expect(totals.parts).toBe(178);
+    expect(totals.parts).toBe(187);
     expect(totals.unplaceable).toEqual([]);
     expect(totals.unknownTags).toEqual([]);
     expect(totals.outOfBounds).toEqual([]);
     expect(totals.triggers).toEqual([]);
     expect(totals.byTag).toEqual({
-      decoration: 1,
+      // 1 → 10 in VIS-003: the bus-stop pad plus the forecourt's planters, shrubs, bench and bollards, all
+      // `decoration`, which is the tag D-723 keeps out of the collider plan.
+      decoration: 10,
       door: 4,
       equipment: 6,
       floor: 14,
@@ -468,18 +472,20 @@ describe("WRLD-002 — boot consumes the shipped content pack", () => {
         .sort(),
     );
     expect(totals.yawRequested).toHaveLength(2);
-    // And the budget sentence: 178 prop draw calls against the WebGL2 ceiling of 450 — under half of it even
-    // with the blockout's stub and the characters on top (196 of 450, `budgets.test.ts`), with the characters
+    // And the budget sentence: 187 prop draw calls against the WebGL2 ceiling of 450 — under half of it even
+    // with the blockout's stub and the characters on top (205 of 450, `budgets.test.ts`), with the characters
     // and lights still to come. An inequality, because the ceiling belongs to `@rbr2/render-three`; the
     // arithmetic against the real limit object is the budgets test's job.
     expect(totals.parts).toBeLessThan(450);
-    // Acceptance 3 counted rather than assumed: the 178 parts are drawn from a shared geometry cache — 116
+    // Acceptance 3 counted rather than assumed: the 187 parts are drawn from a shared geometry cache — 122
     // distinct boxes, not one `BoxGeometry` per mesh — and no zone's material batch is bigger than the
     // palette, which is why a cross-zone fade cannot travel through a material two zone roots hold in common.
     // ENVD-001 moved both numbers and neither bound: dressing parts go through the same size-keyed cache, and
     // a recoloured prop costs one more material in its own zone (17 flat slots in `prop-palette.ts` plus the
-    // 14 ENVD-001 may introduce, `PALETTE_SLOTS` above).
-    expect(totals.geometries).toBe(116);
+    // 14 ENVD-001 may introduce, `PALETTE_SLOTS` above). VIS-003 moves both again: nine courtyard records add
+    // nine parts and six new sizes to that cache — the two planters, two bench seats, two bollards and one
+    // hedge shrub are each other's twins, the other three shrubs each measure their own footprint.
+    expect(totals.geometries).toBe(122);
     expect(totals.geometries).toBeLessThan(totals.parts);
     const materialsPerZone = PROP_ZONE_IDS.map(
       (zoneId) => rig.propSource.source.reportFor(zoneId)?.materials ?? 0,
