@@ -11,6 +11,7 @@ import { createDomSurface } from "@rbr2/ui";
 import { boot, type GameHandle } from "./boot";
 import { attachDebugPanel, type DebugPanelControls } from "./debug-panel";
 import { debugSliceSummary } from "./debug-slice";
+import { debugPlayCutscene } from "./cutscene-trigger";
 import { formatDevFlags, parseDevFlags } from "./dev-flags";
 import { fatalNoticeFor } from "./fatal-screen";
 import { PRANK_EFFECT_FLASH_LAYER_ATTRIBUTE, stylePrankEffectFlashLayer } from "./prank-effect-flash";
@@ -287,6 +288,12 @@ export function debugPanelControlsFor(handle: GameHandle): DebugPanelControls {
     // is decided or ordered here — the stages, what each one asks and what each one refused all come back worded from
     // `debug-slice.ts`, so the panel row and the overlay can never disagree about how far the loop actually got.
     runSlice: (): string => debugSliceSummary(handle),
+    // CUT-004 (D-A05): the cutscene row, forwarded the same way `firePrank` forwards its seam. The id list is the
+    // manager's own `list()` rather than a name written here, so `cutscene.pause_catch` appears on the panel because
+    // the pack authored it, and the verdict comes from `cutscene-trigger.ts` — which asks `request()` and words the
+    // manager's answer. No refusal rule, no replay bookkeeping, no second trigger path lives in this file.
+    cutsceneIds: () => handle.cutscene.list(),
+    playCutscene: (cutsceneId: string): string => debugPlayCutscene(handle.cutscene, cutsceneId),
     statusLines: () => [
       `heat ${handle.heat.value} (${handle.heat.level})`,
       `score ${handle.score.value()}`,
