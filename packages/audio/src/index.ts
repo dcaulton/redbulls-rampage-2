@@ -111,3 +111,29 @@ export type { MusicTableStats } from "./music/tables";
 
 export { AMBIENCE_TABLE, ambienceBarForLoop, createAmbienceBed } from "./music/ambience";
 
+// The zone bed (AMB-001): the hallway recipe promoted to one of several, chosen from a zone's own tags. Exported for
+// `apps/web`'s host helper and its tests — `boot()` names a zone, never a room, so the vocabulary in
+// `./music/zone-ambience` is the only place a tag acquires a meaning, and `./zone-ambience-controls` is the seam.
+export {
+  AMBIENCE_TAG_PREFIX,
+  ENTRANCE_AMBIENCE,
+  ENTRANCE_AMBIENCE_RECIPE_ID,
+  ENTRANCE_ZONE_TAGS,
+  HALLWAY_AMBIENCE,
+  HALLWAY_ZONE_TAGS,
+  OUTDOOR_AMBIENCE,
+  OUTDOOR_AMBIENCE_RECIPE_ID,
+  OUTDOOR_ZONE_TAGS,
+  SCHOOL_DEFAULT_AMBIENCE_RECIPE,
+  ZONE_AMBIENCE_RECIPES,
+  ambienceRecipeForZoneTags,
+  createZoneAmbienceBed,
+  hallwayBedRecipe,
+  zoneAmbienceBarFor,
+  zoneAmbienceTableFor,
+} from "./music/zone-ambience";
+export type { ZoneAmbienceLayer, ZoneAmbienceRecipe } from "./music/zone-ambience";
+
+export { isZoneAmbienceControls } from "./zone-ambience-controls";
+export type { ActiveZoneAmbience, ZoneAmbienceControls } from "./zone-ambience-controls";
+

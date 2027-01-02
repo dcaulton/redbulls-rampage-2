@@ -84,6 +84,7 @@ import {
   attachAudioGestureGate,
   audioOverlaySegment,
   type AudioGestureHost,
+  startActiveZoneAmbience,
 } from "./audio-setup";
 import { detectRenderer, type CapabilityProbe } from "./capability";
 import { resolveQualityTier } from "./boot-quality";
@@ -1390,6 +1391,19 @@ export async function boot(deps: BootOptions): Promise<GameHandle> {
   if (spawnPlacement.applied) {
     physics.world.setKinematicTarget(PLAYER_ENTITY_ID, spawnPlacement.transform);
   }
+
+  // AMB-001 (D-904): the zone WRLD-006 resolved is also the room the player hears. `bootZones` is the same value
+  // `setActiveZones` was handed at the zone step and the crowd/patrol blocks read, and `contentZones` is the same
+  // record list the spawn lookup above used — so this names a zone and nothing else. Which room a zone's tags mean
+  // is `@rbr2/audio`'s business (`packages/audio/src/music/zone-ambience.ts`), not the composition root's, and this
+  // is the packet's one call site. Before `unlock()` on purpose: the adapter queues the bed and starts it at the
+  // first gesture, so a suspended context stays silent (D-580) and no sound arrives before the player acts.
+  const zoneAmbience = startActiveZoneAmbience(audio, bootZones, contentZones);
+  messages.push(
+    zoneAmbience === null
+      ? "zone-ambience: none — this audio adapter exposes no zone bed"
+      : `zone-ambience: ${zoneAmbience.name} (${zoneAmbience.recipeId}) — queued for the gesture gate`,
+  );
 
   reached = "loop-started";
 

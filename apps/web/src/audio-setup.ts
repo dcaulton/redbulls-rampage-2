@@ -6,14 +6,20 @@
  * from a user gesture (browser autoplay policy)". A DOM listener is a composition-root job, the same reason
  * `boot.ts` attaches and detaches the input adapter (INP-001) and the pointer-lock request (PLY-003).
  *
- * What is deliberately *not* here: no `AudioContext`, no `@rbr2/audio` import, no audio numbers. This takes an
- * `IAudio` and calls one method on it, so the gate can be tested with a recording fake and the browser types stay
- * inside the adapter. The events chosen are the two a desktop player performs first, and both are user
- * activation triggers in the engines this game targets; `pointerdown` rather than `click` because the wait ends
- * the moment the button goes down, and a click would also fire after a drag the player meant for the camera.
+ * What is deliberately *not* here: no `AudioContext` and no audio numbers. The gate takes an `IAudio` and calls one
+ * method on it, so it can be tested with a recording fake and the browser types stay inside the adapter. The events
+ * chosen are the two a desktop player performs first, and both are user activation triggers in the engines this game
+ * targets; `pointerdown` rather than `click` because the wait ends the moment the button goes down, and a click would
+ * also fire after a drag the player meant for the camera.
+ *
+ * AMB-001 added the zone-bed host helper at the bottom of the file. It is the one place this module speaks
+ * `@rbr2/audio`, and it imports the package's own `isZoneAmbienceControls` probe rather than re-declaring the seam
+ * locally — a host that wrote its own `typeof audio.startZoneAmbience` check would be free to call a method the
+ * adapter does not have.
  */
 
-import type { IAudio } from "@rbr2/shared";
+import { type ActiveZoneAmbience, isZoneAmbienceControls } from "@rbr2/audio";
+import type { ActiveZone, IAudio } from "@rbr2/shared";
 
 /** The listener plumbing this gate needs. `Window` and `Document` both satisfy it. */
 export interface AudioGestureHost {
@@ -163,5 +169,50 @@ export function audioOverlaySegment(audio: IAudio): string {
   return (
     `audio: ${status.contextState} @ ${String(status.sampleRate)} Hz` + ` · missing ${String(status.missingAssets)}`
   );
+}
+
+/**
+ * The slice of a zone record the room picker reads. `boot()`'s content records are parsed `Record<string, unknown>`
+ * values, so both fields are `unknown` and read defensively: naming a narrower type here would only move a cast from
+ * the caller to here, and the vocabulary decision belongs to `@rbr2/audio` anyway.
+ */
+export interface ZoneAmbienceRecord {
+  readonly id?: unknown;
+  readonly tags?: unknown;
+}
+
+/**
+ * Put the active zone's room under the game (AMB-001, D-904).
+ *
+ * `boot()` has already resolved where the player is: {@link ActiveZone} is the renderer's answer, and the record is
+ * the content pack's answer about the same id. This pairs them and hands the pair to the adapter's seam — the room
+ * itself is chosen by `@rbr2/audio` from the zone's tags, so the composition root names a zone and never a room
+ * (`packages/audio/src/music/zone-ambience.ts` owns that vocabulary).
+ *
+ * Called once, before the gesture gate has opened. The adapter queues the bed and starts it at `unlock()`; nothing
+ * audible happens here, which is what lets `boot()` say this before a player has pressed anything (D-580).
+ *
+ * Returns the room now assigned, or `null` when there is nothing to assign it to: an `IAudio` without the seam
+ * (`MockAudio`, a stub dependency, a host that refused to build an `AudioContext`), or no active zone. Both are
+ * silence, not failure — `IAudio`'s published contract is four methods wide, and a host may not assume more of it
+ * than the contract, so this probes rather than casts.
+ */
+export function startActiveZoneAmbience(
+  audio: IAudio,
+  activeZones: readonly ActiveZone[],
+  contentZones: readonly ZoneAmbienceRecord[],
+): ActiveZoneAmbience | null {
+  if (!isZoneAmbienceControls(audio)) return null;
+  // `weight === 1` is the zone the renderer treats as loaded and visible — the same pick `boot.ts` makes for the
+  // crowd and patrol blocks. `?? [0]` covers the single-active-zone case a partial stream still answers with.
+  const active = activeZones.find((zone) => zone.weight === 1) ?? activeZones[0];
+  if (active === undefined) return null;
+  const record = contentZones.find((zone) => zone.id === active.zoneId);
+  // An absent record — a fallback boot with no content pack — carries no tags, and a `tags` field that is not an
+  // array is read the same way: no tags is the school default, and a zone with an odd JSON field must not cost the
+  // player a room, let alone a boot.
+  const tags: unknown = record?.tags;
+  audio.startZoneAmbience(active.zoneId, Array.isArray(tags) ? tags : []);
+  return audio.activeZoneAmbience();
 }
 

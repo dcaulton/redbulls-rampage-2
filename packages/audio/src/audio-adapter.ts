@@ -49,6 +49,11 @@ import type {
   PannerNodeLike,
 } from "./webaudio-types";
 import { createAmbienceBed } from "./music/ambience";
+import {
+  ambienceRecipeForZoneTags,
+  createZoneAmbienceBed,
+  type ZoneAmbienceRecipe,
+} from "./music/zone-ambience";
 import { MusicBed } from "./music/scheduler";
 import type {
   AudioMusicStatus,
@@ -59,6 +64,7 @@ import type {
   MusicLogger,
 } from "./music/types";
 import { barForLoop, SCORE_TABLE, secondsPerBar } from "./music/tables";
+import type { ActiveZoneAmbience, ZoneAmbienceControls } from "./zone-ambience-controls";
 
 /** The bus `playCue` lands on when the caller does not say. */
 const DEFAULT_CUE_BUS: AudioBus = "sfx";
@@ -235,8 +241,12 @@ export function isLoopingCuePlayer(audio: object): audio is LoopingCuePlayer {
  * The class also exposes the read-only counters the boot overlay and the tests need — `requestedUrls`,
  * `missingAssetIds`, `activeVoices` — because "it logs it once, including the request it tried" is an acceptance
  * criterion, and a criterion nobody can observe is not one.
+ *
+ * AMB-001 adds the third capability seam, {@link ZoneAmbienceControls}: the room under the **active zone**, chosen
+ * from the zone's own tags (`./music/zone-ambience.ts`). It is a separate bed from the AUD-002 hallway on purpose —
+ * `MusicDirector` owns the hallway's start and stop, and a zone's room is the shell's business.
  */
-export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer {
+export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer, ZoneAmbienceControls {
   private readonly contextFactory: AudioContextFactory;
   private readonly loader: AudioAssetLoader;
   private readonly logger: AudioLogger;
@@ -264,6 +274,17 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
    */
   private scoreBed: MusicBed | null = null;
   private ambienceBed: MusicBed | null = null;
+  /**
+   * The room under the active zone (AMB-001), on the same `ambience` fader as the hallway bed above. A third field
+   * rather than a re-use of `ambienceBed` because `MusicDirector` starts and stops that one, and a zone's room
+   * follows the shell's boot zone — one owner each, or the two fight over one gain.
+   */
+  private zoneBed: MusicBed | null = null;
+  /** What `zoneBed` is playing for, so a re-ask for the same zone keeps the bed and a new zone swaps the room. */
+  private zoneId: string | null = null;
+  private zoneRecipe: ZoneAmbienceRecipe | null = null;
+  /** The zone bed asked for before unlock, replayed onto the graph with the others. */
+  private pendingZoneAmbience: { readonly zoneId: string; readonly tags: readonly unknown[] | null } | null = null;
   /** Beds asked for before unlock, started when the graph arrives — the {@link setMusic} rule, applied to the beds. */
   private pendingBeds: Partial<Record<MusicLayerKind, boolean>> = {};
   /** Host capabilities the beds' synths were missing, by name, counted across both layers. */
@@ -850,6 +871,70 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
   }
 
   /**
+   * **AMB-001** — put the active zone's room under the game.
+   *
+   * The recipe is chosen from the zone's own tags (`./music/zone-ambience.ts`), so an arrival at the north doors does
+   * not hear a corridor and `apps/web` never names a room. `tags` is the pack's `tags` field as the parser hands it
+   * over — `apps/web` holds content records as `Record<string, unknown>`, and this is the place that decides what a
+   * string means, which is what keeps this packet out of `packages/content/**` and out of `packages/shared/**`.
+   *
+   * Asked before `unlock()` the request is queued with the other beds and starts when the graph does, because there
+   * is no clock to place a beat on before the first gesture (D-580); the `false` it returns means "not audible yet",
+   * not "failed". Asking again for the same zone keeps the bed rather than restarting it, and asking for a different
+   * zone stops the room the player left — `docs/ws8/01_sequence.md:205` wants a stop on zone change, not two rooms.
+   */
+  startZoneAmbience(
+    zoneId: string,
+    tags: readonly unknown[] | null = null,
+    options: MusicBedStartOptions = {},
+  ): boolean {
+    if (this.disposed) return false;
+    const recipe = ambienceRecipeForZoneTags(tags);
+    const sameRoom = this.zoneId === zoneId && this.zoneRecipe?.id === recipe.id;
+    if (sameRoom && this.zoneBed !== null && this.zoneBed.playing) return true;
+    // Leaving is what stops the old room: two zones at once is not a crossfade, it is two corridors.
+    if (this.zoneId !== null && !sameRoom) this.stopZoneAmbience();
+    this.zoneId = zoneId;
+    this.zoneRecipe = recipe;
+    if (this.context === null || this.buses === null) {
+      this.pendingZoneAmbience = { zoneId, tags: tags ?? null };
+      this.logOnce(
+        "zone-ambience",
+        `the ${recipe.name} ambience for ${zoneId} was asked for before unlock, so it is queued for the first ` +
+          "gesture; WebAudio cannot start without a clock, and the game does not pretend otherwise (D-580)",
+      );
+      return false;
+    }
+    return this.startZoneBed(recipe, options);
+  }
+
+  /**
+   * Silence the zone's room and unplug it.
+   *
+   * Where a stopped score bed stays built, a stopped zone bed is disposed: its layers were chosen for a zone the
+   * player has left, and the next room is not the same instrument. Idempotent, and safe before unlock.
+   */
+  stopZoneAmbience(): void {
+    this.pendingZoneAmbience = null;
+    this.zoneId = null;
+    this.zoneRecipe = null;
+    const bed = this.zoneBed;
+    if (bed === null) return;
+    this.zoneBed = null;
+    bed.dispose(this.now());
+  }
+
+  /** The room assigned to the active zone, or `null` when none was asked for — what the boot panel prints. */
+  activeZoneAmbience(): ActiveZoneAmbience | null {
+    const recipe = this.zoneRecipe;
+    const activeZone = this.zoneId;
+    if (recipe === null || activeZone === null) return null;
+    // `playing` is the honest half: a room chosen before the gate opened is the room the player is in, and is not yet
+    // a bed. The panel is allowed to say the first and must not say the second (D-580).
+    return { zoneId: activeZone, recipeId: recipe.id, name: recipe.name, playing: this.zoneBed?.playing ?? false };
+  }
+
+  /**
    * Pull both beds down for `request.holdSec` at `request.gain` — the seam `MusicDirector` plays on when a prank
    * fires, since 06:193 has it that "a prank SFX would otherwise punch through the music bed".
    *
@@ -862,6 +947,7 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
     let ducked = false;
     if (this.scoreBed !== null && this.scoreBed.duck(request, now)) ducked = true;
     if (this.ambienceBed !== null && this.ambienceBed.duck(request, now)) ducked = true;
+    if (this.zoneBed !== null && this.zoneBed.duck(request, now)) ducked = true;
     return ducked;
   }
 
@@ -870,6 +956,7 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
     const now = this.now();
     this.scoreBed?.restore(now);
     this.ambienceBed?.restore(now);
+    this.zoneBed?.restore(now);
   }
 
   /**
@@ -889,6 +976,7 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
     let scheduled = 0;
     if (this.scoreBed !== null) scheduled += this.scoreBed.pump(now);
     if (this.ambienceBed !== null) scheduled += this.ambienceBed.pump(now);
+    if (this.zoneBed !== null) scheduled += this.zoneBed.pump(now);
     return scheduled;
   }
 
@@ -898,7 +986,10 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
    */
   musicStatus(): AudioMusicStatus {
     const score = this.scoreBed?.status();
-    const ambience = this.ambienceBed?.status();
+    // The hallway bed and the active zone's bed (AMB-001) are one room to everything downstream: they hang off the
+    // same `ambience` fader, so the status reports the louder/ducked-of-the-two rather than leaking a third layer
+    // into a shape `MusicDirector` and the boot overlay already agree on.
+    const ambience = roomStatus(this.ambienceBed?.status(), this.zoneBed?.status());
     return {
       scorePlaying: score?.playing ?? false,
       ambiencePlaying: ambience?.playing ?? false,
@@ -981,12 +1072,47 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
     });
   }
 
+  /**
+   * Build (once) and start the zone's bed on the `ambience` fader (AMB-001).
+   *
+   * Separate from `startBed` because the zone bed has no `MusicLayerKind` — it is not a third layer to the mix, it is
+   * the room the player is in — and because its recipe, not a constant, decides what a bar is made of.
+   */
+  private startZoneBed(recipe: ZoneAmbienceRecipe, options: MusicBedStartOptions): boolean {
+    const context = this.context;
+    const buses = this.buses;
+    if (context === null || buses === null || this.disposed) return false;
+    let bed = this.zoneBed;
+    if (bed === null) {
+      const layerGain = buses.node(BED_BUS.ambience);
+      if (layerGain === undefined) {
+        this.logger.warn(`there is no "${BED_BUS.ambience}" audio bus, so the zone ambience bed cannot play`);
+        return false;
+      }
+      bed = createZoneAmbienceBed(recipe, context, layerGain, {
+        logger: this.musicLogger,
+        onFallback: (name: string): void => {
+          this.musicFallbacks.set(name, (this.musicFallbacks.get(name) ?? 0) + 1);
+        },
+      });
+      this.zoneBed = bed;
+    }
+    const started = bed.start(context.currentTime, options);
+    if (started) this.pendingZoneAmbience = null;
+    return started;
+  }
+
   /** Replay any bed asked for before the graph existed. Called from `unlock()`, where the clock finally exists. */
   private startPendingBeds(): void {
     for (const kind of ["score", "ambience"] as const) {
       if (this.pendingBeds[kind] !== true) continue;
       this.pendingBeds[kind] = false;
       this.startBed(kind, {});
+    }
+    const pending = this.pendingZoneAmbience;
+    if (pending !== null) {
+      this.pendingZoneAmbience = null;
+      this.startZoneBed(this.zoneRecipe ?? ambienceRecipeForZoneTags(pending.tags), {});
     }
   }
 
@@ -998,6 +1124,11 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
     this.ambienceBed?.dispose(now);
     this.scoreBed = null;
     this.ambienceBed = null;
+    this.pendingZoneAmbience = null;
+    this.zoneBed?.dispose(now);
+    this.zoneBed = null;
+    this.zoneId = null;
+    this.zoneRecipe = null;
   }
 
   /**
@@ -1011,12 +1142,39 @@ export class AudioAdapter implements IAudio, MusicBedControls, LoopingCuePlayer 
     const now = this.now();
     this.scoreBed?.hold(holdSec, now);
     this.ambienceBed?.hold(holdSec, now);
+    this.zoneBed?.hold(holdSec, now);
   }
 
   /** The context clock, or 0 when there is no context — which is also the case in which no bed can be pumping. */
   private now(): number {
     return this.context?.currentTime ?? 0;
   }
+}
+
+/**
+ * The two rooms as one layer (AMB-001).
+ *
+ * The AUD-002 hallway and the active zone's bed hang separate faders off the same `ambience` bus, so the status shape
+ * stays what it was: the room is playing when either bed is, ducked when either is, and its counts are the sum. It is
+ * `undefined` only when neither exists, which is what keeps `ambiencePlaying: false` honest before unlock.
+ */
+function roomStatus(
+  hallway: MusicLayerStatus | undefined,
+  zone: MusicLayerStatus | undefined,
+): MusicLayerStatus | undefined {
+  const rooms = [hallway, zone].filter((room): room is MusicLayerStatus => room !== undefined);
+  if (rooms.length === 0) return undefined;
+  if (rooms.length === 1) return rooms[0];
+  return {
+    kind: "ambience",
+    playing: rooms.some((room) => room.playing),
+    // The louder of the two is what "the room's level" means when two faders share one bus.
+    level: Math.max(...rooms.map((room) => room.level)),
+    ducked: rooms.some((room) => room.ducked),
+    duckGain: Math.min(...rooms.map((room) => room.duckGain)),
+    voicesScheduled: rooms.reduce((total, room) => total + room.voicesScheduled, 0),
+    barsScheduled: rooms.reduce((total, room) => total + room.barsScheduled, 0),
+  };
 }
 
 /**

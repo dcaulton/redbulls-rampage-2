@@ -23,6 +23,7 @@ import { AudioAdapter, isLoopingCuePlayer, type AudioLogger } from "./audio-adap
 import { AudioAssetLoader, AUDIO_ASSET_SAMPLE_RATE, audioAssetCandidates } from "./audio-assets";
 import { AUDIO_BUSES, MUSIC_DUCK_AT_FULL_SEPARATION } from "./audio-buses";
 import { MUSIC_DUCK_GAIN } from "./music/types";
+import { ENTRANCE_AMBIENCE, HALLWAY_AMBIENCE } from "./music/zone-ambience";
 import type {
   BiquadFilterNodeLike,
   BiquadFilterTypeLike,
@@ -1103,6 +1104,179 @@ describe("the generated beds", () => {
     expect(rig.audio.musicStatus()).toMatchObject({ scorePlaying: true, sourcesActive: 0 });
     expect(rig.audio.musicStatus().fallbacks).toHaveProperty("oscillator");
     // The game loop is unaffected: the pump still answers with a number, and the status still answers honestly.
+    expect(rig.audio.tickMusic(1)).toBe(0);
+    rig.audio.dispose();
+  });
+});
+
+/**
+ * **AMB-001** — the room of the zone the player is standing in.
+ *
+ * Three rules hold this block together. The recipe comes from the zone's own tags, so the adapter is the thing that
+ * decides what a corridor sounds like and `apps/web` never names a room. A bed asked for before the first gesture is
+ * queued rather than faked (D-580): the `false` means "not audible yet", and `activeZoneAmbience()` may say which
+ * room was chosen while refusing to say it is playing. And it is a second room on the same `ambience` fader, never a
+ * third layer — `AudioMusicStatus` is the shape `MusicDirector` and the boot overlay already agree on, and this
+ * packet does not get to widen it.
+ */
+describe("the active zone's room", () => {
+  /** A corridor, tagged the way a content pack tags one, and a doorway — which is what no tags falls back to. */
+  const CORRIDOR = ["ambience:hallway", "primary_route", "locker_bank"];
+  const DOORWAY: string[] = [];
+
+  /** The zone bed's own fader: the mixer's seven buses are built first, so the room's is the eighth gain. */
+  const roomLayer = (context: FakeContext): FakeGainNode | undefined => context.gains[AUDIO_BUSES.length];
+
+  it("queues the room before the first gesture and names it without claiming it is audible", async () => {
+    const rig = makeRig();
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(false);
+    // No context, so no clock, so no bed — and the status says nothing is playing rather than echoing the request.
+    expect(rig.contexts).toEqual([]);
+    expect(rig.audio.musicStatus()).toMatchObject({ playing: false, ambiencePlaying: false, outputReady: false });
+    expect(rig.audio.activeZoneAmbience()).toEqual({
+      zoneId: "zone.hallway_north_1",
+      recipeId: "hallway",
+      name: HALLWAY_AMBIENCE.name,
+      playing: false,
+    });
+    expect(linesAbout(rig, "queued for the first gesture")).toHaveLength(1);
+    rig.audio.dispose();
+  });
+
+  it("plays the queued room when the gate opens, on a fader of its own under the ambience bus", async () => {
+    const rig = makeRig();
+    rig.audio.startZoneAmbience("zone.north_entrance", DOORWAY);
+    await rig.audio.unlock();
+    const context = built(rig);
+    // Untagged, so the default: the school's arrival threshold, which is what tonight's boot zone actually is.
+    expect(rig.audio.activeZoneAmbience()).toEqual({
+      zoneId: "zone.north_entrance",
+      recipeId: "entrance",
+      name: ENTRANCE_AMBIENCE.name,
+      playing: true,
+    });
+    expect(rig.audio.musicStatus()).toMatchObject({ playing: true, ambiencePlaying: true, scorePlaying: false });
+    // The room hangs one fader off the authored `ambience` bus and never wires itself to the speakers (06:231).
+    const layer = roomLayer(context);
+    expect(layer?.connections).toContain(context.nodeOf("ambience"));
+    expect(layer?.gain.value).toBeGreaterThan(0);
+    expect(context.toDestination).toBe(1);
+    rig.audio.dispose();
+  });
+
+  it("keeps one room per zone, so walking back past a doorway does not stack instruments", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    const builtGains = context.gains.length;
+    const layer = roomLayer(context);
+    // The same zone asked again — once with the same tags, once with different tags that mean the same room.
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", ["ambience:hallway"])).toBe(true);
+    expect(context.gains).toHaveLength(builtGains);
+    expect(roomLayer(context)).toBe(layer);
+    rig.audio.dispose();
+  });
+
+  it("swaps the room on a zone change instead of playing two corridors", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    const corridor = roomLayer(context);
+    expect(rig.audio.startZoneAmbience("zone.north_entrance", DOORWAY)).toBe(true);
+    expect(rig.audio.activeZoneAmbience()).toMatchObject({
+      zoneId: "zone.north_entrance",
+      recipeId: "entrance",
+      playing: true,
+    });
+    // Leaving is what silences the room the player left: its fader closes and unplugs rather than running on under the
+    // new one (`docs/ws8/01_sequence.md:205` wants a stop on zone change, and two corridors is not a crossfade).
+    expect(corridor?.gain.value).toBe(0);
+    expect(corridor?.connections).toEqual([]);
+    expect(rig.audio.musicStatus()).toMatchObject({ ambiencePlaying: true, scorePlaying: false });
+    rig.audio.dispose();
+  });
+
+  it("counts two rooms as the one ambience layer the status shape already has", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startAmbienceBed()).toBe(true); // AUD-002's hallway, which this packet leaves alone
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    const status = rig.audio.musicStatus();
+    // Both beds feed the authored `ambience` fader, so the room is a bit of one field rather than a third layer:
+    // `MusicDirector` and the boot overlay read `ambiencePlaying`, and widening that shape is not this packet's call.
+    expect(status).toMatchObject({ ambiencePlaying: true, scorePlaying: false, playing: true });
+    expect(Object.keys(status)).not.toContain("zonePlaying");
+    expect(Object.keys(status)).not.toContain("zoneAmbiencePlaying");
+    expect(context.toDestination).toBe(1);
+    rig.audio.dispose();
+  });
+
+  it("pumps the room off the frame clock and ducks it along with the rest of the music", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    const layer = roomLayer(context);
+    const authored = layer?.gain.value ?? 0;
+    expect(authored).toBeGreaterThan(0);
+
+    expect(rig.audio.tickMusic(context.currentTime)).toBeGreaterThanOrEqual(0);
+    expect(rig.audio.musicStatus().barsPlayed).toBeGreaterThan(0);
+
+    expect(rig.audio.duckMusic({ gain: MUSIC_DUCK_GAIN, holdSec: 1 })).toBe(true);
+    expect(layer?.gain.value).toBeCloseTo(authored * MUSIC_DUCK_GAIN, 6);
+    expect(rig.audio.musicStatus()).toMatchObject({ ducked: true, duckGain: MUSIC_DUCK_GAIN, ambiencePlaying: true });
+    rig.audio.restoreMusic();
+    expect(layer?.gain.value).toBeCloseTo(authored, 6);
+    expect(rig.audio.musicStatus().ducked).toBe(false);
+    // The authored bus fader above the bed took no part: the room goes quiet, the mix the player set does not.
+    expect(context.gainOf("ambience")).toBe(1);
+    rig.audio.dispose();
+  });
+
+  it("drops a queued room when the player leaves before the gate ever opens", async () => {
+    const rig = makeRig();
+    expect(rig.audio.startZoneAmbience("zone.north_entrance", DOORWAY)).toBe(false);
+    rig.audio.stopZoneAmbience();
+    expect(rig.audio.activeZoneAmbience()).toBeNull();
+    await rig.audio.unlock();
+    // The queue went with the request, so opening the gate builds the mixer and nothing else.
+    expect(built(rig).gains).toHaveLength(AUDIO_BUSES.length);
+    expect(rig.audio.musicStatus()).toMatchObject({ ambiencePlaying: false, playing: false });
+    rig.audio.dispose();
+  });
+
+  it("unplugs the room on stop, and again on dispose", async () => {
+    const rig = makeRig();
+    await rig.audio.unlock();
+    const context = built(rig);
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    const layer = roomLayer(context);
+    rig.audio.stopZoneAmbience();
+    expect(rig.audio.activeZoneAmbience()).toBeNull();
+    expect(rig.audio.musicStatus()).toMatchObject({ ambiencePlaying: false, playing: false });
+    // A stopped zone bed leaves the graph for good — unlike a stopped score bed, which stays built for a restart —
+    // because the room it was playing belongs to a zone the player may never come back to.
+    expect(layer?.gain.value).toBe(0);
+    expect(layer?.connections).toEqual([]);
+    expect(() => rig.audio.stopZoneAmbience()).not.toThrow();
+    rig.audio.dispose();
+    expect(() => rig.audio.startZoneAmbience("zone.north_entrance", DOORWAY)).not.toThrow();
+    expect(rig.audio.activeZoneAmbience()).toBeNull();
+  });
+
+  it("keeps the room honest on a host that cannot synthesise", async () => {
+    const rig = makeRig({ synth: false });
+    await rig.audio.unlock();
+    expect(rig.audio.startZoneAmbience("zone.hallway_north_1", CORRIDOR)).toBe(true);
+    // The room has nowhere to be built, so it degrades to silence: no throw, nothing scheduled, and the game loop
+    // is none the worse — the same posture AUD-004 pins for the score on a degraded context.
+    expect(() => rig.audio.tickMusic(0)).not.toThrow();
+    expect(rig.audio.musicStatus()).toMatchObject({ ambiencePlaying: true, playing: true });
     expect(rig.audio.tickMusic(1)).toBe(0);
     rig.audio.dispose();
   });
