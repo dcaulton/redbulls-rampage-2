@@ -138,7 +138,13 @@ async function bootPackZones(
   return { handle, renderer, line, zones: renderer.calls.setActiveZones.at(-1) ?? [] };
 }
 
-/** The zones boot asked the renderer to hold at weight 1 — there must be exactly one. */
+/**
+ * The zones boot asked the renderer to hold at weight 1, in the order it handed them.
+ *
+ * Since RNDR-011 this is the player's zone followed by the zones it connects to — a zone the player can see
+ * into is no longer invisible — so the file asks for `weighted(...)[0]` whenever it means "the zone the
+ * player is in", which is the same question `crowdBlockForActiveZone` and the overlay label ask.
+ */
 function weighted(zones: readonly ActiveZone[]): string[] {
   return zones.filter((zone) => zone.weight === 1).map((zone) => String(zone.zoneId));
 }
@@ -153,10 +159,17 @@ describe("WRLD-006 — boot resolves its zone from the shipped pack", () => {
 
     const rig = await bootPackZones(SHIPPED_ZONES);
 
-    // The decision reached the render seam: exactly one zone is weighted, and it is the arrival.
-    expect(weighted(rig.zones)).toEqual([arrival]);
-    // The pack's order is untouched — D-769's rung 4 is a fallback, not a re-sort.
-    expect(rig.zones.map((zone) => String(zone.zoneId))).toEqual(PACK_ORDER);
+    // The decision reached the render seam: the arrival zone owns the frame, which since RNDR-011 means it
+    // heads the list and is the first weight-1 entry. The zones it connects to ride behind it at the same
+    // weight — a zone the player can see into is no longer invisible — so "which zone is the player in" has
+    // to be asked of the first match, exactly as the crowd seed, the patrol route and the overlay do.
+    expect(weighted(rig.zones)[0]).toBe(arrival);
+    expect(String(rig.zones[0]?.zoneId)).toBe(arrival);
+    // Behind that leader the pack's order is untouched — D-769's rung 4 is a fallback, not a re-sort, and
+    // the leader's position comes from `spawnPoints`, not from where the record sits in the concatenation.
+    expect(rig.zones.slice(1).map((zone) => String(zone.zoneId))).toEqual(
+      PACK_ORDER.filter((id) => id !== arrival),
+    );
     // And the report says which door it chose and why.
     expect(rig.line).toContain(`boot-zone: ${arrival} (fresh_session spawn)`);
     expect(rig.line).toContain("save: nothing has recorded a zone yet");
@@ -168,7 +181,12 @@ describe("WRLD-006 — boot resolves its zone from the shipped pack", () => {
 
     expect(rig.zones.map((zone) => String(zone.zoneId))).toContain(first);
     expect(weighted(rig.zones)).not.toEqual([first]);
-    expect(rig.zones.find((zone) => String(zone.zoneId) === first)?.weight).toBe(0);
+    // RNDR-011 changed what "did not get the frame" looks like for this particular zone: today the pack's
+    // first zone is the hallway, and the hallway is the arrival's neighbour, so it is lit. The accident
+    // D-769 named is not "weight 0" — it is the pack's first zone owning the frame, which is what the head
+    // of the list and the first weight-1 entry now record.
+    expect(weighted(rig.zones)[0]).not.toBe(first);
+    expect(String(rig.zones[0]?.zoneId)).not.toBe(first);
   });
 
   it("still obeys a save that names a shipped zone, and prints the source", async () => {
@@ -180,14 +198,18 @@ describe("WRLD-006 — boot resolves its zone from the shipped pack", () => {
 
     const rig = await bootPackZones(SHIPPED_ZONES, { savedZoneId: saved });
 
-    expect(weighted(rig.zones)).toEqual([saved]);
+    // The save's zone owns the frame: it leads the list and leads the weighted ones. Its neighbour — here,
+    // the arrival zone the corridor's door opens into — rides with it at weight 1 (RNDR-011).
+    expect(weighted(rig.zones)[0]).toBe(saved);
+    expect(String(rig.zones[0]?.zoneId)).toBe(saved);
     expect(rig.line).toContain(`boot-zone: ${saved} (save)`);
   });
 
   it("ignores a save naming a zone the pack does not ship, and prints the rejection", async () => {
     const rig = await bootPackZones(SHIPPED_ZONES, { savedZoneId: "zone.vanished" });
 
-    expect(weighted(rig.zones)).toEqual([arrival]);
+    expect(weighted(rig.zones)[0]).toBe(arrival);
+    expect(String(rig.zones[0]?.zoneId)).toBe(arrival);
     expect(rig.line).toContain("the save names zone.vanished, which this pack does not ship");
   });
 
