@@ -441,7 +441,12 @@ describe("validateContentRoot — character placement (PLY-005)", () => {
     //
     // BARK-002 moves it by two: `json/barks/contact_reactions.json` is one wrapped document holding one
     // bark record (`bark.student_apologize`, D-763's contact line) — the same shape BARK-001 counted.
-    expect(report.recordCount).toBe(528);
+    //
+    // VIS-003 moves it by forty-five: nine courtyard prop records (`prop.planter.*`, `prop.shrub.*`,
+    // `prop.bench.*`, `prop.bollard.*`) at the five objects each weighs under the walker — the record, its
+    // position, its bounds, and the two corner objects inside those bounds. Nine records, no new file, no
+    // new placement: the canary above still reads clean at the new number.
+    expect(report.recordCount).toBe(573);
     expect(
       errorsOf(report)
         .filter((issue) => issue.message.includes("placement."))
@@ -920,9 +925,11 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
       "prank.": 2,
       // 26 → 52 in WRLD-003: both zones' floor slabs and perimeter walls landed as records, which is
       // what the containment pass in `validate.ts` probes. The split is 14 `floor` + 12 `wall` plus the
-      // 26 the pack already shipped; `world-colliders.ts` turns 51 of them into bodies — the bus stop is
-      // still the pack's only `decoration`.
-      "prop.": 52,
+      // 26 the pack already shipped; `world-colliders.ts` turns 51 of them into bodies — and at that point
+      // the bus stop was the pack's only `decoration`.
+      // 52 → 61 in VIS-003: the courtyard's green/entrance dressing (D-A02) — two planters, three shrubs,
+      // a two-record bench, two bollards. All nine are `decoration`, so the collider count stays 51 of 61.
+      "prop.": 61,
       "zone.": 2,
     });
   });
@@ -988,7 +995,9 @@ describe("the shipped pack — packages/content/json under the real schemas", ()
     // characters.
     // 60 → 63 in CRWD-002: the three crowd bodies (CR-5-5) are three more records, and a shared body is not
     // a shared label — the overlay names whichever one a lane was dealt.
-    expect(labels).toHaveLength(63); // 2 zones + 52 props + 1 flag + 8 characters
+    // 63 → 72 in VIS-003: the nine courtyard dressing records each carry their own label, so the arithmetic
+    // is now 2 zones + 61 props + 1 flag + 8 characters.
+    expect(labels).toHaveLength(72); // 2 zones + 61 props + 1 flag + 8 characters
     for (const label of labels) expect(label).toMatch(/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/);
     expect(new Set(labels).size).toBe(labels.length);
   });

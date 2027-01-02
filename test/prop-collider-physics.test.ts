@@ -251,11 +251,24 @@ describe("WRLD-001 — the shipped pack's props as bodies in a real Rapier world
     // Derived from the records, not typed in: the line stays true when Content tags another prop, and a
     // prop that silently lost its collider cannot keep the file green by a hard-coded total happening to
     // match. WRLD-003 took the pack from 26 records to 52 by authoring both zones' floor slabs, perimeter
-    // walls and wall-band strips; 51 of the 52 are blockable — the bus stop is still the one `decoration`
-    // — and pinning the plan's own size here is what turns "the pack changed" into a message rather than a
-    // mystery further down.
+    // walls and wall-band strips; 51 of them are blockable, and pinning the plan's own size here is what
+    // turns "the pack changed" into a message rather than a mystery further down.
     expect(PLAN.colliders.length).toBe(51);
-    expect(PLAN.skipped).toEqual([DECORATION_ID]);
+    // The skipped list is the pack's `decoration` records, in pack order: the bus stop, and VIS-003's nine
+    // courtyard records (D-A02 — planters, shrubs, the two bench halves, bollards). The blockable 51 is
+    // unchanged by all nine; dressing is paint, and paint stays paint (D-723's rule, extended).
+    expect(PLAN.skipped).toEqual([
+      DECORATION_ID,
+      "prop.planter.north_west",
+      "prop.shrub.north_west",
+      "prop.planter.north_east",
+      "prop.shrub.north_east",
+      "prop.shrub.hedge_west",
+      "prop.bench.north_east",
+      "prop.bench.north_east_back",
+      "prop.bollard.north_west",
+      "prop.bollard.north_east",
+    ]);
     expect(bodyCount(scene)).toBe(1 + PLAN.colliders.length);
 
     // The player capsule is still there beside them — the props are an addition to boot's world, not a

@@ -113,18 +113,20 @@ describe("BudgetMonitor", () => {
  *
  * `docs/design/06` owns the ceilings; this is the arithmetic that says the content-driven blockout
  * still fits under them. The histogram is the shipped pack's `semanticTag` distribution (CONTENT-001:
- * 15 records in `north_entrance`, 37 in `hallway_north_1`), the multipliers are the grammar's own part
+ * 24 records in `north_entrance`, 37 in `hallway_north_1`), the multipliers are the grammar's own part
  * table, and the additions are what the props share the scene with. The histogram is written as a
  * histogram — not read from the pack — because `packages/render-three` may not import `@rbr2/content`
  * (ESLint `SHARED_ONLY`); the records themselves are counted against the same table in
  * `test/boot-content.test.ts`, and if the two ever disagree that is a Content change nobody priced.
  *
- * ENVD-001 adds the second histogram: the same 52 records cut by `kind` instead of by tag, multiplied by
+ * ENVD-001 adds the second histogram: the same records cut by `kind` instead of by tag, multiplied by
  * `PROP_KIND_PART_COUNT`. Two tables rather than one bigger number, because they price two different things
  * — what WRLD-004's grammar costs, and what the dressing layer on top of it costs — and the row's whole
  * design rests on the second being additive (`docs/packets/ENVD-001.md` ED-1). A kind that adds a part
  * silently is a draw-call budget that grew silently, which is why the multiplier is the registry's own table
- * and not a number remembered from the packet.
+ * and not a number remembered from the packet. VIS-003 grew the entrance pack from 15 records to 24 with four
+ * courtyard kinds that arrive on `decoration` and add no dressing part of their own — which is also why the
+ * `decoration` row of the tag histogram is the one that moved.
  */
 describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
   const SHIPPED_TAG_HISTOGRAM = {
@@ -136,13 +138,16 @@ describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
     sign: 3,
     furniture: 2,
     stair: 1,
-    decoration: 1,
+    // 1 → 10 in VIS-003: the bus-stop pad plus the courtyard's planters, shrubs, bench and bollards, every
+    // one of them `decoration` so none of them is a collider (D-723).
+    decoration: 10,
   } as const;
 
   /**
-   * The same 52 records by `kind` — `docs/packets/ENVD-001.md`'s Background, and the census
+   * The same 61 records by `kind` — `docs/packets/ENVD-001.md`'s Background, and the census
    * `props/prop-visuals.test.ts` V-1 checks the registry against. 28 of them are `generic`, which is the
-   * pack's most common kind and, by ED-6, the cheapest: it adds nothing.
+   * pack's most common kind and, by ED-6, the cheapest: it adds nothing. The four VIS-003 kinds are the
+   * courtyard's dressing, and they are cheap for the same reason — a planter is a record, not a part list.
    */
   const SHIPPED_KIND_HISTOGRAM = {
     generic: 28,
@@ -150,11 +155,15 @@ describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
     pa_speaker: 4,
     notice_board: 3,
     door: 3,
+    shrub: 3,
     vehicle: 1,
     storage: 1,
     stairwell: 1,
     fire_alarm: 1,
     bus_stop: 1,
+    planter: 2,
+    bench: 2,
+    bollard: 2,
   } as const;
 
   type ShippedTag = keyof typeof SHIPPED_TAG_HISTOGRAM;
@@ -198,35 +207,40 @@ describe("the shipped prop scene against BACKEND_BUDGET_LIMITS", () => {
     vfxInstances: 24,
   });
 
-  it("turns 52 records into 143 base parts plus 35 dressings, which is what the arithmetic is built on", () => {
-    expect(propRecords).toBe(52);
+  it("turns 61 records into 152 base parts plus 35 dressings, which is what the arithmetic is built on", () => {
+    expect(propRecords).toBe(61);
     // The two histograms are the same records cut two ways — if they ever stop agreeing, one of them has
     // been left behind by Content, and the arithmetic below prices a scene that no longer exists.
     expect(kindRecords).toBe(propRecords);
-    expect(baseParts).toBe(143);
+    expect(baseParts).toBe(152);
     expect(dressingParts).toBe(35);
-    expect(propParts).toBe(178);
-    // ED-6's cost sentence: the pack's most common kind, and the one flat banner it dresses with colour
-    // rather than geometry, add no draw calls at all. 29 of 52 records are free.
+    expect(propParts).toBe(187);
+    // ED-6's cost sentence, widened by VIS-003: the pack's most common kind, the one flat banner it dresses
+    // with colour rather than geometry, and the nine courtyard records all add no draw call beyond their own
+    // box. 38 of 61 records are free of dressing parts.
     expect(
       SHIPPED_KIND_HISTOGRAM.generic * partCountOf("generic") +
-        SHIPPED_KIND_HISTOGRAM.bus_stop * partCountOf("bus_stop"),
+        SHIPPED_KIND_HISTOGRAM.bus_stop * partCountOf("bus_stop") +
+        SHIPPED_KIND_HISTOGRAM.planter * partCountOf("planter") +
+        SHIPPED_KIND_HISTOGRAM.shrub * partCountOf("shrub") +
+        SHIPPED_KIND_HISTOGRAM.bench * partCountOf("bench") +
+        SHIPPED_KIND_HISTOGRAM.bollard * partCountOf("bollard"),
     ).toBe(0);
   });
 
   it("fits both backends' limits alongside the blockout, the characters and the lights", () => {
-    // Dressed, not base: 178 prop parts + `HALLWAY_STUB_RENDERABLES` + 8 companions is 196 draw calls
-    // against WebGL2's 450 — under half the ceiling, so ENVD-001's 35 extra parts are paid for out of slack
-    // rather than out of the blockout's headroom.
+    // Dressed, not base: 187 prop parts + `HALLWAY_STUB_RENDERABLES` + 8 companions is 205 draw calls
+    // against WebGL2's 450 — under half the ceiling, so VIS-003's nine extra records are paid for out of
+    // slack rather than out of the blockout's headroom.
     expect(checkBudget(BACKEND_BUDGET_LIMITS.webgl2, companions(propParts))).toEqual([]);
     expect(checkBudget(BACKEND_BUDGET_LIMITS.webgpu, companions(propParts))).toEqual([]);
   });
 
   it("still trips when the prop load grows — the ceiling is a number, not a mood", () => {
-    // A scene four packs deep does not fit WebGL2, and nothing here makes that quiet. The dressed 178 makes
+    // A scene four packs deep does not fit WebGL2, and nothing here makes that quiet. The dressed 187 makes
     // it trip four packs sooner than the base 143 did: this is the row's own growth priced.
     expect(checkBudget(BACKEND_BUDGET_LIMITS.webgl2, companions(propParts * 4))).toEqual([
-      { dimension: "drawCalls", used: 730, limit: 450 },
+      { dimension: "drawCalls", used: 766, limit: 450 },
     ]);
   });
 

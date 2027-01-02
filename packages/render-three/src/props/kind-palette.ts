@@ -18,8 +18,8 @@
  *     `PropMaterialCache` still hands out one material per hex;
  *   - a kind cannot invent a colour for a part that does not exist — a slot it names has to be a `PROP_PALETTE`
  *     slot, which the type enforces and `prop-visuals.test.ts` re-checks at runtime;
- *   - a kind with nothing to say (`generic`, `door`, `locker`, `stairwell`) contributes an empty map, which is a
- *     documented answer rather than a missing entry.
+ *   - a kind with nothing to say (`generic`, `door`, `locker`, `stairwell`, `shrub`) contributes an empty map,
+ *     which is a documented answer rather than a missing entry.
  *
  * Dressing parts — the extras in `prop-dressing.ts` — belong to no base grammar, so they take their colours from
  * `PROP_KIND_ACCENTS` below instead of from a remap.
@@ -42,14 +42,21 @@ export type PropVisualKind =
   | "stairwell"
   | "vehicle"
   | "bus_stop"
+  | "planter"
+  | "shrub"
+  | "bench"
+  | "bollard"
   | "generic";
 
 /**
  * The base slots each kind recolors, and to what.
  *
- * Four kinds name nothing: `locker`'s teal and `door`'s wood already read as themselves, `stairwell` carries two
- * tones of its own, and `generic` is the "my tag is my shape" case (ED-6). The six that do are the pairs the tag
- * palette cannot tell apart, plus the two 06 asks for in words.
+ * Five kinds name nothing: `locker`'s teal and `door`'s wood already read as themselves, `stairwell` carries two
+ * tones of its own, `generic` is the "my tag is my shape" case (ED-6), and `shrub` is the case of a kind arriving
+ * on the colour it wants — D-750's `decoration` slot is already 0x6fae6b, the flattest green in the table, and a
+ * hedge that recolours itself can only recolour *away* from being a hedge. The nine that do are the pairs the tag
+ * palette cannot tell apart, the two 06 asks for in words, and the three VIS-003 courtyard objects that have to
+ * leave the entrance's flat green to read as a timber bed, a bench, and a painted steel post.
  */
 export const PROP_KIND_REMAP: Readonly<Record<PropVisualKind, Partial<Record<PropPaletteSlot, number>>>> = {
   /** Safety red on the housing, so the pull station is not a grey wall box beside the PA speaker's grey. */
@@ -64,6 +71,20 @@ export const PROP_KIND_REMAP: Readonly<Record<PropVisualKind, Partial<Record<Pro
   vehicle: { furniture: 0xdfe4ea, furnitureBase: 0x4a5260 },
   /** 06:209's black/yellow for the north entrance's banner, which the flat green decoration was not. */
   bus_stop: { decoration: 0x1f242c },
+  /**
+   * VIS-003: the three courtyard objects that must leave the entrance's flat green to read at all. Each
+   * borrows a colour the corridor already owns rather than minting a new one, so the forecourt shares the
+   * school's palette instead of sitting beside it — and none of the three adds a colour to a zone's batch
+   * beyond what `PROP_PALETTE` already holds.
+   */
+  /** A timber bed, the same wood as a corridor bench top — a green box on the walking plane reads as moss. */
+  planter: { decoration: 0xb98a54 },
+  /** The darker of the two wood tones: seating separates from the planters either side of it. */
+  bench: { decoration: 0x8c6639 },
+  /** Painted steel, borrowed from the sign posts: a short post at the door line should not read as signage. */
+  bollard: { decoration: 0x4c5563 },
+  /** Already 0x6fae6b by tag — see the header: a hedge recolours away from being a hedge. */
+  shrub: {},
   locker: {},
   door: {},
   stairwell: {},

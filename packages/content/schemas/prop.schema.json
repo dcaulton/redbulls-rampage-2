@@ -27,9 +27,13 @@
         "roof_interaction",
         "storage",
         "stairwell",
+        "planter",
+        "shrub",
+        "bench",
+        "bollard",
         "generic"
       ],
-      "description": "Canon categories from 05 \"Canon prop categories\" plus the three the north entrance card needs (05:58: doors, bus stop, notice boards) and the stairwell the hallway card needs (05:63)."
+      "description": "Canon categories from 05 \"Canon prop categories\" plus the three the north entrance card needs (05:58: doors, bus stop, notice boards), the stairwell the hallway card needs (05:63), and the four courtyard-dressing kinds VIS-003 ships so the entrance reads as an outdoor school (D-A02). The dressing kinds are a *read*: they carry no collider of their own, and each still needs a `semanticTag`."
     },
     "semanticTag": {
       "type": "string",
