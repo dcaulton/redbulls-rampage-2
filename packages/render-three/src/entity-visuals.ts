@@ -29,9 +29,16 @@ import {
   type BufferGeometry,
   type Object3D,
 } from "three";
-import type { CharacterStance, RenderEntity, RenderPrimitive, Transform } from "@rbr2/shared";
+import {
+  CHARACTER_SLOT_NAMES,
+  type CharacterSlotName,
+  type CharacterStance,
+  type RenderEntity,
+  type RenderPrimitive,
+  type Transform,
+} from "@rbr2/shared";
 
-import { CHARACTER_ASSET_ID_PREFIX } from "./gltf-character";
+import { CHARACTER_ASSET_ID_PREFIX, type CharacterSlotColor } from "./gltf-character";
 import type { ResourceLedger } from "./resources";
 
 /** Neutral grey for entities that omit `color` — visible, unbranded, no art implied. */
@@ -273,6 +280,62 @@ export function stanceOf(entity: RenderEntity): CharacterStance {
 }
 
 /**
+ * The colour form `CharacterVisualState.slots` documents in `packages/shared/src/renderer.ts`: a 24-bit
+ * `0xRRGGBB` integer, which is what three's `Color.setHex` consumes.
+ *
+ * Stated as a bound rather than trusted, because `slots` is typed `Partial<Record<CharacterSlotName, number>>`
+ * and a type is not a check at runtime: `0x1_000_000`, `-1`, `NaN` and a string all survive a cast, and
+ * `setHex` of the first three produces a colour nobody authored.
+ */
+export const CHARACTER_SLOT_COLOR_MAX = 0xffffff;
+
+/** The slot names the shared contract recognises, as a lookup. */
+const KNOWN_SLOT_NAMES = new Set<string>(CHARACTER_SLOT_NAMES);
+
+/** One `slots` entry's value as a colour three can be given, or `undefined` when it is not one. */
+function slotColorOf(value: unknown): number | undefined {
+  if (typeof value !== "number") return undefined;
+  if (!Number.isInteger(value) || value < 0 || value > CHARACTER_SLOT_COLOR_MAX) return undefined;
+  return value;
+}
+
+/**
+ * A descriptor's `visualState.slots` as {@link CharacterSlotColor}, or `undefined` when it carries none.
+ *
+ * CHAR-006's reader, and a reader rather than a cast: the map is authored in JSON and reaches this package
+ * from a descriptor, so an invented slot (`"shirt"`) and an unparseable colour (`"#ff0000"`) both survive a
+ * type check and neither means anything to a character binder. Those entries are dropped; a body whose
+ * remaining map is empty is `undefined`, which is the "no tint" answer, not an empty tint; and nothing here
+ * throws, because a wrong colour in a descriptor is a look that did not arrive, not a reason to stop drawing
+ * the body it belongs to.
+ */
+export function characterSlotColorOf(
+  slots: Readonly<Record<string, unknown>> | undefined,
+): CharacterSlotColor | undefined {
+  if (slots === undefined) return undefined;
+  let tint: CharacterSlotColor | undefined;
+  for (const [name, value] of Object.entries(slots)) {
+    if (KNOWN_SLOT_NAMES.has(name) === false) continue;
+    const color = slotColorOf(value);
+    if (color === undefined) continue;
+    (tint ??= {})[name as CharacterSlotName] = color;
+  }
+  return tint;
+}
+
+/**
+ * The per-slot tint the latest descriptor asks for, `undefined` when it asks for none (`CHAR-006`).
+ *
+ * Read next to {@link stanceOf} for the same reason: `applyEntityVisual` returns early for a character
+ * instance, so this is refreshed by `ThreeRenderer.createOrUpdateEntity` rather than there. Unlike the
+ * stance it is *only* meaningful for such an instance — a placeholder box has one material and takes
+ * `RenderEntity.color` whole, so a primitive descriptor's slots are carried harmlessly and unread.
+ */
+export function tintOf(entity: RenderEntity): CharacterSlotColor | undefined {
+  return characterSlotColorOf(entity.visualState?.slots);
+}
+
+/**
  * Applies a descriptor to an existing mesh, rebuilding nothing that did not change.
  *
  * `createOrUpdateEntity` may run for every entity every tick; reassigning
@@ -323,6 +386,14 @@ export interface EntityVisual {
    * it returns early for a character instance — and a rigged player is exactly one of those.
    */
   stance: CharacterStance;
+  /**
+   * The per-slot tint the latest descriptor asked for, `undefined` when it named none (`CHAR-006`).
+   *
+   * Held on the visual for the same reason as `stance`, and for one more: an instance usually arrives
+   * *after* the descriptor that asked for it — `ThreeRenderer.installCharacterInstances` runs in the
+   * load's continuation — so the tint has to be sitting on the visual when the clone shows up.
+   */
+  tint: CharacterSlotColor | undefined;
 }
 
 /**
@@ -340,6 +411,7 @@ export function createEntityVisual(entity: RenderEntity, resources: VisualResour
     assetId: characterAssetIdOf(entity.primitive),
     gltf: false,
     stance: stanceOf(entity),
+    tint: tintOf(entity),
   };
 }
 
@@ -349,9 +421,15 @@ export function createEntityVisual(entity: RenderEntity, resources: VisualResour
  * **Documented behaviour change (RNDR-002):** `RenderEntity.color` is ignored for glb
  * entities. An instance's materials are the asset's, shared by every entity that uses it,
  * and tinting one entity would mean cloning a material set per entity — precisely the cost
- * WS2 Q6's one-shared-generic-body rule exists to avoid. Slot colour waits for XWR-1's
- * `RenderEntity.visualState` (`slots`), which is the field that can name *which* part of a
- * character to tint.
+ * WS2 Q6's one-shared-generic-body rule exists to avoid.
+ *
+ * **CHAR-006 supersedes the last sentence of that note.** The field it was waiting for —
+ * `RenderEntity.visualState.slots` — arrived, and the route it needs now exists: `tintOf` reads it into
+ * `EntityVisual.tint` and `CharacterSlotTinter` paints a *named slot* with a per-instance material clone,
+ * which is the narrowed version of the cost this note refused to pay: one clone per tinted slot per body,
+ * not one material set per body, with the geometry still shared. What still holds is that this helper does
+ * not do it — `applyEntityVisual` has no asset to look a slot name up in, so the adapter applies the tint
+ * where it resolves the instance.
  *
  * Nor is an upgraded visual ever downgraded: changing `meshId` after the asset arrived would
  * need one asset's instance swapped for another's. `RenderEntity` describes one entity and an

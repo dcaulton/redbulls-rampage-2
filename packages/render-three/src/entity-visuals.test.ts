@@ -10,12 +10,15 @@ import {
   CHARACTER_PLACEHOLDER_LIFT,
   CHARACTER_PLACEHOLDER_STANCE,
   characterPlaceholderGeometry,
+  CHARACTER_SLOT_COLOR_MAX,
+  characterSlotColorOf,
   createEntityMesh,
   DEFAULT_ENTITY_COLOR,
   ENTITY_MATERIAL_STYLE,
   keysOf,
   primitiveKeyOf,
   primitiveScaleOf,
+  tintOf,
   VisualResources,
 } from "./entity-visuals";
 import { ResourceLedger } from "./resources";
@@ -300,5 +303,69 @@ describe("applyEntityDescriptor", () => {
     expect(mesh.visible).toBe(false);
     applyEntityDescriptor(mesh, RED, visuals, previous);
     expect(mesh.visible).toBe(true);
+  });
+});
+
+/**
+ * `RenderEntity.visualState.slots` is typed `Partial<Record<CharacterSlotName, number>>` and reaches this
+ * package through a descriptor the shell assembled, so the type is a promise nobody at the far end has kept:
+ * a hex string from an author who read the field as CSS, a float from a lerp that never rounded, `0x1000000`
+ * from one bit past the field, `-1` from a sentinel. `Color.setHex` accepts all of them and draws a colour no
+ * one authored, which is why the reader states its bound rather than trusting the annotation (`CHAR-006`).
+ */
+describe("descriptor slot colours (CHAR-006)", () => {
+  it("reads the 24-bit integers the contract documents, endpoints included", () => {
+    expect(characterSlotColorOf({ jersey: 0xf2c230, jumpsuit: 0x2b3a67 })).toEqual({
+      jersey: 0xf2c230,
+      jumpsuit: 0x2b3a67,
+    });
+    expect(characterSlotColorOf({ skin: 0 })).toEqual({ skin: 0 });
+    expect(characterSlotColorOf({ skin: CHARACTER_SLOT_COLOR_MAX })).toEqual({
+      skin: CHARACTER_SLOT_COLOR_MAX,
+    });
+  });
+
+  it("drops the values that are not colours and keeps the slots beside them", () => {
+    expect(
+      characterSlotColorOf({
+        jersey: "#f2c230",
+        jumpsuit: 0x2b3a67 + 0.5,
+        backpack: -1,
+        skin: CHARACTER_SLOT_COLOR_MAX + 1,
+        hair: Number.NaN,
+        cap: null,
+        shoe: "0xf2c230",
+        eye: true,
+        apron: 0x8f_a2_54,
+      }),
+    ).toEqual({ apron: 0x8fa254 });
+  });
+
+  it("drops a slot name a character binder has no material for, instead of throwing", () => {
+    // The sidecar pairs a tint with a material by slot name, so `"shirt"` has nothing to apply it to. Dropping
+    // it is the whole error policy: a look that cannot arrive is not a reason to stop drawing the body that
+    // carried it, and this is the negative case the packet's renderer gate asks for.
+    expect(characterSlotColorOf({ shirt: 0xf2c230, jersey: 0xf2c230 })).toEqual({ jersey: 0xf2c230 });
+    expect(characterSlotColorOf({ shirt: 0xf2c230 })).toBeUndefined();
+    expect(characterSlotColorOf({})).toBeUndefined();
+    expect(characterSlotColorOf(undefined)).toBeUndefined();
+  });
+
+  it("copies the map out of the descriptor rather than handing back the descriptor's own", () => {
+    // The contract's first line on `CharacterVisualState` is that no consumer writes back into a state it was
+    // given; the renderer is the consumer most likely to be tempted, so the reader's output is its own object.
+    const entity = entityWith({ visualState: { slots: { jersey: 0xf2c230 } } });
+    const tint = tintOf(entity);
+    expect(tint).toEqual({ jersey: 0xf2c230 });
+    expect(tint).not.toBe(entity.visualState?.slots);
+    (entity.visualState?.slots as Record<string, number>).jersey = 0;
+    expect(tint?.jersey).toBe(0xf2c230);
+  });
+
+  it("answers with no tint for a descriptor that never named a colour", () => {
+    expect(tintOf(entityWith())).toBeUndefined();
+    expect(tintOf(entityWith({ visualState: {} }))).toBeUndefined();
+    // A stance-only state is the shape every descriptor written before CHAR-006 already sends.
+    expect(tintOf(entityWith({ visualState: { morphs: { squash: 0.2 } } }))).toBeUndefined();
   });
 });
