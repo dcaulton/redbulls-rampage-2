@@ -225,6 +225,12 @@ class FakeControls implements DebugPanelControls {
     "char.generic_hall_monitor · authority: forced chase · busted: busted.started (caught, 30000 ms) → " +
     "cutscene: pause_catch playing · resume: pause_catch ran its authored timeline out · frames driven: 197";
   readonly sliceCalls: number[] = [];
+  // CUT-004: the cutscene seam, recorded the way the prank, authority and slice seams are. The panel forwards the
+  // selected id and prints the verdict it is handed, so the two facts worth asserting are that the click asked for
+  // that id and that the line on screen is the manager's answer — accepted or refused, verbatim.
+  cutsceneList: readonly string[] = ["cutscene.pause_catch"];
+  cutsceneVerdict = "playing cutscene.pause_catch · simulation paused until it ends or is skipped";
+  readonly playCutsceneCalls: string[] = [];
 
   heat(): number {
     return this.heatValue;
@@ -279,6 +285,15 @@ class FakeControls implements DebugPanelControls {
     this.sliceCalls.push(0);
     return this.sliceVerdict;
   }
+
+  cutsceneIds(): readonly string[] {
+    return this.cutsceneList;
+  }
+
+  playCutscene(cutsceneId: string): string {
+    this.playCutsceneCalls.push(cutsceneId);
+    return this.cutsceneVerdict;
+  }
 }
 /** Everything a test needs in hand after the panel has mounted. */
 interface Mounted {
@@ -297,8 +312,12 @@ interface MountOptions {
   noAuthority?: boolean;
   /** The authority states the shell offers, for the case where the shell's list is not the shipped trio. */
   authorityList?: readonly string[];
+  /** The cutscene ids the shell offers, for the case where the pack authored more than the shipped beat. */
+  cutsceneList?: readonly string[];
   /** Withhold the LOOP-001 seam — the shell of a build that booted without a slice harness. */
   noSlice?: boolean;
+  /** Withhold the CUT-004 seam — the shell of a build whose handle carries no cutscene door. */
+  noCutscene?: boolean;
   /** Leave `globalThis.window` unset, which is the headless page the panel has to tolerate. */
   withoutWindow?: boolean;
   /** Withhold `controls.storage` so the panel must find `globalThis.localStorage`, the way `main.ts` lets it. */
@@ -324,6 +343,7 @@ function mount(options: MountOptions = {}): Mounted {
   );
   if (options.noPranks === true) controls.prankList = [];
   if (options.authorityList !== undefined) controls.authorityList = options.authorityList;
+  if (options.cutsceneList !== undefined) controls.cutsceneList = options.cutsceneList;
   if (options.withoutWindow !== true) vi.stubGlobal("window", win);
   if (options.omitStorageField === true) {
     vi.stubGlobal("localStorage", storage);
@@ -333,6 +353,7 @@ function mount(options: MountOptions = {}): Mounted {
   let shell: DebugPanelControls = controls;
   if (options.noAuthority === true) shell = withoutAuthoritySeam(controls);
   if (options.noSlice === true) shell = withoutSliceSeam(controls);
+  if (options.noCutscene === true) shell = withoutCutsceneSeam(controls);
   attachDebugPanel(root as unknown as HTMLElement, shell);
   return { root, win, storage, controls };
 }
@@ -378,6 +399,29 @@ function withoutSliceSeam(controls: FakeControls): DebugPanelControls {
   };
 }
 
+/**
+ * The same controls minus the CUT-004 seam — a shell that reports and runs everything else but hands the panel no
+ * cutscene door. The row still mounts, because the panel cannot tell a shell that forgot the seam from one that
+ * never had it; what it must not do is offer a `play` button that could only ever answer a refusal.
+ */
+function withoutCutsceneSeam(controls: FakeControls): DebugPanelControls {
+  return {
+    heat: () => controls.heat(),
+    setHeat: (value) => controls.setHeat(value),
+    clearHeat: () => controls.clearHeat(),
+    score: () => controls.score(),
+    awardScore: (points) => controls.awardScore(points),
+    prankIds: () => controls.prankIds(),
+    firePrank: (prankId) => controls.firePrank(prankId),
+    statusLines: () => controls.statusLines(),
+    authorityStates: () => controls.authorityStates(),
+    authorityState: () => controls.authorityState(),
+    forceAuthorityState: (state) => controls.forceAuthorityState(state),
+    runSlice: () => controls.runSlice(),
+    ...(controls.storage === undefined ? {} : { storage: controls.storage }),
+  };
+}
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -389,7 +433,7 @@ function rows(root: FakeElement): FakeElement[] {
 
 function rowNamed(
   root: FakeElement,
-  label: "heat" | "score" | "prank" | "authority" | "loop → busted",
+  label: "heat" | "score" | "prank" | "authority" | "cutscene" | "loop → busted",
 ): FakeElement {
   const found = rows(root).find(
     (row) => row.childElements.find((child) => child.className === "debug-label")?.textContent === label,
@@ -523,17 +567,18 @@ describe("DEV-001 mounting the panel", () => {
     expect(childOnly.childNodes).toHaveLength(0);
   });
 
-  it("mounts the handle, the five control rows and the status readout", () => {
+  it("mounts the handle, the six control rows and the status readout", () => {
     const { root } = mount();
 
     expect(handleOf(root).textContent).toContain("drag");
-    // DEV-001's three rows keep their order; AUTH-004 appended a fourth and LOOP-001 a fifth rather than either
-    // renumbering the panel, so a developer's muscle memory for the heat row survives both packets.
+    // DEV-001's three rows keep their order; AUTH-004 appended a fourth, LOOP-001 a fifth and CUT-004 a sixth
+    // rather than any of them renumbering the panel, so a developer's muscle memory for the heat row survives.
     expect(rows(root).map((row) => row.childElements[0]?.textContent)).toEqual([
       "heat",
       "score",
       "prank",
       "authority",
+      "cutscene",
       "loop → busted",
     ]);
     expect(statusLine(root).textContent).toBe("heat 1.25 (CAUTION)\nscore 1234");
@@ -582,7 +627,7 @@ describe("DEV-001 mounting the panel", () => {
   it("builds the panel on a page with no window, and just cannot drag or poll", () => {
     const { root } = mount({ withoutWindow: true });
 
-    expect(rows(root)).toHaveLength(5);
+    expect(rows(root)).toHaveLength(6);
     expect(handleOf(root).listeners.get("mousedown")).toBeUndefined();
   });
 });
@@ -683,6 +728,97 @@ describe("LOOP-001 the slice row", () => {
     expect(sliceOutcome(root)).toBe("loop: no slice wired on this build");
     // And nothing on the shell was asked for a slice it never offered.
     expect(controls.sliceCalls).toEqual([]);
+  });
+});
+
+describe("CUT-004 the cutscene row", () => {
+  it("puts the shipped beat's own id on the panel, with the first selected", () => {
+    const { root } = mount();
+    const { control, outcome } = widgets(rowNamed(root, "cutscene"));
+
+    // D-A05's exit criterion is that `cutscene.pause_catch` is triggerable "in a way a developer can find without
+    // reading source". The id being legible on the open panel is the findable half of that; the loop row's `run`
+    // button reaches the same beat through four stages and never names it.
+    expect(control.childElements.map((option) => option.getAttribute("value"))).toEqual(["cutscene.pause_catch"]);
+    expect(control.value).toBe("cutscene.pause_catch");
+    expect(outcome.textContent).toBe("1 registered");
+  });
+
+  it("lists every registered id, in the order the manager listed them", () => {
+    const { root } = mount({
+      cutsceneList: ["cutscene.pause_catch", "cutscene.chase_transit", "cutscene.rival_arrives"],
+    });
+    const { control, outcome } = widgets(rowNamed(root, "cutscene"));
+
+    // The row is not a menu of beats someone remembered to wire: `main.ts` forwards `CutsceneManager.list()`, so a
+    // beat a content pack authors appears here by itself — and an id the manager would refuse is never offered.
+    expect(control.childElements.map((option) => option.getAttribute("value"))).toEqual([
+      "cutscene.pause_catch",
+      "cutscene.chase_transit",
+      "cutscene.rival_arrives",
+    ]);
+    expect(outcome.textContent).toBe("3 registered");
+  });
+
+  it("plays the selected id and prints the manager's verdict verbatim", () => {
+    const { root, controls } = mount({ cutsceneList: ["cutscene.pause_catch", "cutscene.chase_transit"] });
+    const { control, buttons, outcome } = widgets(rowNamed(root, "cutscene"));
+
+    control.value = "cutscene.chase_transit";
+    buttonNamed(buttons, "play").fire("click");
+
+    // The row's whole job is the forward: the selected id, unchanged, to the seam `main.ts` wires to
+    // `debugPlayCutscene(handle.cutscene, …)`. Whether the manager starts it is the manager's answer to print.
+    expect(controls.playCutsceneCalls).toEqual(["cutscene.chase_transit"]);
+    expect(outcome.textContent).toBe(
+      "playing cutscene.pause_catch · simulation paused until it ends or is skipped",
+    );
+  });
+
+  it("prints a refusal as a refusal, never as a run", () => {
+    const { root, controls } = mount();
+    controls.cutsceneVerdict = "refused: already playing (cutscene.pause_catch)";
+    const { buttons, outcome } = widgets(rowNamed(root, "cutscene"));
+
+    buttonNamed(buttons, "play").fire("click");
+
+    // The debug trigger's one risk is looking like it worked when the manager said no. Replaying is CUT-001's rule
+    // and the manager enforces it; the row only has to stop dressing the refusal up as a play.
+    expect(outcome.textContent).toBe("refused: already playing (cutscene.pause_catch)");
+  });
+
+  it("forwards every press — deduplicating is not this row's call", () => {
+    const { root, controls } = mount();
+    const { buttons } = widgets(rowNamed(root, "cutscene"));
+    const play = buttonNamed(buttons, "play");
+
+    play.fire("click");
+    play.fire("click");
+
+    // Two presses, two forwards. A row that decided "that one is already running" would be a second owner of the
+    // manager's refusal rule, and the developer would never see the answer that explains the unchanged screen.
+    expect(controls.playCutsceneCalls).toEqual(["cutscene.pause_catch", "cutscene.pause_catch"]);
+  });
+
+  it("disables play rather than reporting a run when the pack registered nothing", () => {
+    const { root, controls } = mount({ cutsceneList: [] });
+    const { control, buttons, outcome } = widgets(rowNamed(root, "cutscene"));
+
+    expect(control.childElements).toHaveLength(0);
+    expect(outcome.textContent).toBe("no cutscene definitions registered");
+    expect(buttonNamed(buttons, "play").getAttribute("disabled")).toBe("disabled");
+    expect(controls.playCutsceneCalls).toEqual([]);
+  });
+
+  it("still mounts the row against a shell with no cutscene seam, and says so", () => {
+    const { root, controls } = mount({ noCutscene: true });
+    const { buttons, outcome } = widgets(rowNamed(root, "cutscene"));
+
+    // The pre-CUT-004 handle is a shape the panel has to survive: the other five rows work, and this one answers
+    // in words instead of throwing on a seam that is not there — the same rule the slice row follows.
+    expect(outcome.textContent).toBe("cutscene not wired");
+    expect(buttonNamed(buttons, "play").getAttribute("disabled")).toBe("disabled");
+    expect(controls.playCutsceneCalls).toEqual([]);
   });
 });
 

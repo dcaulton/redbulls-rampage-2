@@ -163,6 +163,22 @@ export interface DebugPanelControls {
    * says so instead of a button that could only answer a refusal.
    */
   runSlice?(): string;
+  /**
+   * The cutscene ids the shell can play, read off the cutscene manager (`CutsceneManager.list()`), so the row
+   * names the beat a developer is allowed to start — `cutscene.pause_catch` on the screen, not in a source file
+   * (D-A05). Plain strings for {@link authorityStates}' reason: this module imports nothing, so no branded
+   * `CutsceneId` crosses into it. Optional like the other seams: a handle from before CUT-004 gets a row that
+   * says so instead of a button that could only answer a refusal.
+   */
+  cutsceneIds?(): readonly string[];
+  /**
+   * Ask the cutscene manager to play `cutsceneId` and get a one-line verdict back — `playing cutscene.pause_catch
+   * · simulation paused until it ends or is skipped` or `refused: already playing (cutscene.pause_catch)`. Printed
+   * verbatim, exactly as {@link firePrank}'s and {@link forceAuthorityState}'s verdicts are, so a beat the manager
+   * declined never looks like it ran. The refusal rules are the manager's (`packages/cutscene/src/manager.ts`);
+   * `apps/web/src/cutscene-trigger.ts` words them and this row only prints them. CUT-004.
+   */
+  playCutscene?(cutsceneId: string): string;
   /** The status readout's content, one entry per line — `main.ts` reads patrol/crowd off the handle. */
   statusLines?(): readonly string[];
   /**
@@ -468,6 +484,7 @@ function addControlRows(panel: HTMLElement, doc: DebugPanelDocument, controls: D
   addScoreRow(panel, doc, controls);
   addPrankRow(panel, doc, controls);
   addAuthorityRow(panel, doc, controls);
+  addCutsceneRow(panel, doc, controls);
   addSliceRow(panel, doc, controls);
 }
 
@@ -606,6 +623,54 @@ function addSliceRow(panel: HTMLElement, doc: DebugPanelDocument, controls: Debu
     controls.runSlice === undefined ? "loop: no slice wired on this build" : controls.runSlice(),
   );
   slotRow.outcome.textContent = controls.runSlice === undefined ? "loop slice not wired" : "ready";
+}
+
+/**
+ * Cutscene: a select of the **registered** ids and a `play` button that asks the cutscene manager to start one
+ * (CUT-004, D-A05).
+ *
+ * This is the prank row's shape on purpose, because it is the same problem: the row must name a thing the game can
+ * actually do without the shell knowing the thing. The ids come from {@link DebugPanelControls.cutsceneIds}, which
+ * `main.ts` reads off `CutsceneManager.list()`, so a beat a content pack adds appears here by itself and the row
+ * cannot offer an id the manager would answer `not_registered` for. That is why it is a select rather than a button
+ * labelled with a hard-coded id: D-A05's bar is "triggerable in a way a developer can find without reading source",
+ * and the string `cutscene.pause_catch` being *on the panel* is what clears it — muscle memory cannot find a row
+ * that is not there, and the loop row's `run` button reaches the same beat only after four other stages.
+ *
+ * `play` prints {@link DebugPanelControls.playCutscene}'s verdict verbatim, so a beat the manager declined — one
+ * already playing, in principle one already watched — reads as a refusal rather than as a run. The panel keeps no
+ * rule of its own here: it does not know what "watched" means, and {@link addPrankRow}'s empty-list rule is the only
+ * refusal this row makes, because a button with nothing to select could only ever answer `not_registered`.
+ */
+function addCutsceneRow(panel: HTMLElement, doc: DebugPanelDocument, controls: DebugPanelControls): void {
+  const slotRow = addRow(panel, doc, "cutscene");
+  const ids = controls.cutsceneIds?.() ?? [];
+  const select = doc.createElement("select") as unknown as ValueWidget;
+  select.className = SELECT_CLASS;
+  for (const id of ids) {
+    const option = doc.createElement("option");
+    // The attribute, not `option.value` — see `addButton` for why this module stays on attributes.
+    option.setAttribute("value", id);
+    option.textContent = id;
+    select.appendChild(option);
+  }
+  slotRow.controls.appendChild(select);
+  if (ids.length > 0) select.value = ids[0] ?? "";
+  const play = addButton(slotRow.controls, doc, "play", slotRow.outcome, () => {
+    if (controls.playCutscene === undefined) return "cutscene: no seam wired on this build";
+    const cutsceneId = select.value;
+    if (cutsceneId === "") return "cutscene: nothing selected";
+    return controls.playCutscene(cutsceneId);
+  });
+  slotRow.outcome.textContent =
+    controls.cutsceneIds === undefined
+      ? "cutscene not wired"
+      : ids.length > 0
+        ? `${String(ids.length)} registered`
+        : "no cutscene definitions registered";
+  // Nothing to play with is a disabled button, not a button that reports success: the shell handed over a handle
+  // without a cutscene seam, or the pack registered no beat, and a click could only answer a refusal.
+  if (ids.length === 0) play.setAttribute("disabled", "disabled");
 }
 
 /**
